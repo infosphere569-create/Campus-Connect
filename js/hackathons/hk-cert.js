@@ -485,6 +485,7 @@ export function openBulkGenerateModal({
                     </select>`}
                 ${isWinCat ? `<input class="hk-input" data-bgrank="${CC.escHtml(c.uid)}" value="${CC.escHtml(rankVal)}" placeholder="Rank / Award Title" style="max-width:190px;min-height:36px">` : ''}
                 ${issuedBadge}
+                <button type="button" class="hk-btn sm ghost" data-bgprev="${CC.escHtml(c.uid)}" title="Live certificate preview"><i data-lucide="eye"></i></button>
               </div>`;
             }).join('')}
           </div>` : `<div class="hk-card-s" style="text-align:center;padding:24px"><span class="hk-sm hk-muted">${candidates.length ? 'No candidates match this search or filter.' : 'No eligible participants or winners found yet.'}</span></div>`}
@@ -607,6 +608,34 @@ export function openBulkGenerateModal({
 
         root.querySelectorAll('[data-bgrank]').forEach(inp => {
           inp.oninput = () => { rankMap.set(inp.dataset.bgrank, inp.value); };
+        });
+
+        root.querySelectorAll('[data-bgprev]').forEach(btn => {
+          btn.onclick = () => {
+            const targetCand = candidates.find(c => c.uid === btn.dataset.bgprev);
+            if (!targetCand) return;
+            const cat = targetCand.isWinner ? 'winner' : (categoryMap.get(targetCand.uid) || targetCand.defaultCategory);
+            const rTitle = cat === 'winner' ? (rankMap.get(targetCand.uid) || targetCand.defaultRankTitle) : 'Participant';
+            openLiveCertPreviewModal({
+              h,
+              reg: targetCand.reg,
+              regs,
+              ownerProfile,
+              subs,
+              atts,
+              certs,
+              S,
+              initialCategory: cat,
+              initialRankTitle: rTitle,
+              initialDateLabel: String(eventDateLabel || '').trim() || CC.defaultEventDateLabel(h),
+              onGenerated: fresh => {
+                certs = fresh;
+                onGenerated?.(fresh);
+                render();
+              },
+              onSigSaved: () => render()
+            });
+          };
         });
 
         root.querySelector('#hkcBulkRunBtn')?.addEventListener('click', async ev => {
@@ -856,7 +885,7 @@ async function withBusy(btn, busyLabel, fn) {
   }
 }
 
-export function downloadCertPng(cert, btn, onMarked) {
+export function downloadCertPng(cert, btn, onMarked, { trackActivity = true } = {}) {
   return withBusy(btn, 'Rendering PNG…', async () => {
     const cv = await renderCertCanvas(cert);
     const a = document.createElement('a');
@@ -865,21 +894,25 @@ export function downloadCertPng(cert, btn, onMarked) {
     document.body.appendChild(a);
     a.click();
     setTimeout(() => a.remove(), 300);
-    await markCertActivity(cert, 'certDownloadAtMs');
-    onMarked?.('certDownloadAtMs');
+    if (trackActivity) {
+      await markCertActivity(cert, 'certDownloadAtMs');
+      onMarked?.('certDownloadAtMs');
+    }
     toast('Certificate PNG downloaded!');
   });
 }
 
-export function downloadCertPdf(cert, btn, onMarked) {
+export function downloadCertPdf(cert, btn, onMarked, { trackActivity = true } = {}) {
   return withBusy(btn, 'Building PDF…', async () => {
     await ensurePdf();
     const cv = await renderCertCanvas(cert);
     const pdf = new window.jspdf.jsPDF({ orientation: 'landscape', unit: 'px', format: [1123, 794] });
     pdf.addImage(cv.toDataURL('image/jpeg', 0.96), 'JPEG', 0, 0, 1123, 794);
     pdf.save(`${fileSlug(cert)}.pdf`);
-    await markCertActivity(cert, 'certDownloadAtMs');
-    onMarked?.('certDownloadAtMs');
+    if (trackActivity) {
+      await markCertActivity(cert, 'certDownloadAtMs');
+      onMarked?.('certDownloadAtMs');
+    }
     toast('Certificate PDF downloaded!');
   });
 }
@@ -1026,11 +1059,374 @@ export function openCertViewerModal(cert, { isOwner = true, onActivity } = {}) {
         const ok = await copyTextSafe(verify);
         toast(ok ? 'Verification URL copied!' : verify, ok ? 'success' : 'info');
       };
-      b.querySelector('#hkcDlPng').onclick = ev => downloadCertPng(cert, ev.currentTarget, isOwner ? refreshBadges : null);
-      b.querySelector('#hkcDlPdf').onclick = ev => downloadCertPdf(cert, ev.currentTarget, isOwner ? refreshBadges : null);
+      b.querySelector('#hkcDlPng').onclick = ev => downloadCertPng(cert, ev.currentTarget, isOwner ? refreshBadges : null, { trackActivity: isOwner });
+      b.querySelector('#hkcDlPdf').onclick = ev => downloadCertPdf(cert, ev.currentTarget, isOwner ? refreshBadges : null, { trackActivity: isOwner });
       b.querySelector('#hkcShareImg').onclick = ev => shareCertImage(cert, ev.currentTarget, isOwner ? refreshBadges : null);
       b.querySelector('#hkcPrint').onclick = ev => printCert(cert, ev.currentTarget, isOwner ? refreshBadges : null);
       b.querySelector('#hkcLinkedIn')?.addEventListener('click', ev => openLinkedInAdd(cert, ev.currentTarget, isOwner ? refreshBadges : null));
     }
   });
 }
+
+/* ---------------- Real-Time Live Certificate Preview Studio Modal (Admin / Host) ---------------- */
+export function openLiveCertPreviewModal({
+  h,
+  reg = null,
+  regs = [],
+  ownerProfile = null,
+  subs = [],
+  atts = [],
+  certs = [],
+  S = null,
+  initialCategory = '',
+  initialRankTitle = '',
+  initialDateLabel = '',
+  onGenerated,
+  onSigSaved
+} = {}) {
+  if (!h) return;
+  const hostUid = h.hostUid || S?.user?.uid || '';
+  const isStaffUser = typeof C.isStaff === 'function' ? C.isStaff(S?.site) : false;
+  const canEditSig = !!S?.user?.uid && (isStaffUser || S.user.uid === hostUid);
+
+  const rawPool = Array.isArray(regs) && regs.length ? regs.slice() : (reg ? [reg] : []);
+  if (reg && reg.uid && !rawPool.some(r => r.uid === reg.uid)) rawPool.unshift(reg);
+  const isSampleMode = rawPool.length === 0;
+  const poolRegs = isSampleMode
+    ? [{ uid: 'sample-preview', name: 'Sample Participant', email: '', college: h.city || 'Campus Connect One', teamMode: 'solo', teamName: '', status: 'shortlisted' }]
+    : rawPool;
+
+  let localCerts = Array.isArray(certs) ? certs.slice() : [];
+  let candidates = CC.buildBulkCertCandidates({ h, regs: poolRegs, subs, atts, certs: localCerts });
+  let activeUid = (reg?.uid && candidates.some(c => c.uid === reg.uid))
+    ? reg.uid
+    : (candidates[0]?.uid || poolRegs[0].uid);
+
+  const findCandidate = uid => candidates.find(c => c.uid === uid) || candidates[0];
+  const findIssued = uid => localCerts.find(c => c.uid === uid && c.status !== 'revoked') || null;
+  const resolveSig = () => CC.resolveHostSignature(ownerProfile, h, S?.hk);
+
+  let state = (() => {
+    const c = findCandidate(activeUid);
+    const issued = findIssued(activeUid);
+    const cat = initialCategory || (c?.isWinner ? 'winner' : (issued?.category || c?.defaultCategory || 'participant'));
+    const rTitle = initialRankTitle || (cat === 'winner'
+      ? (c?.defaultRankTitle || (issued?.category === 'winner' ? issued.rankTitle : '') || '1st Place · Hackathon Winner')
+      : 'Participant');
+    return {
+      category: cat,
+      rankTitle: rTitle,
+      name: c?.name || reg?.name || 'Participant',
+      teamName: c?.teamName ?? reg?.teamName ?? '',
+      eventDateLabel: initialDateLabel || issued?.eventDateLabel || CC.defaultEventDateLabel(h),
+      showSigEditor: false,
+      draftSigName: '',
+      draftSigTitle: ''
+    };
+  })();
+
+  const syncStateFromApplicant = uid => {
+    activeUid = uid;
+    const c = findCandidate(uid);
+    const issued = findIssued(uid);
+    const cat = c?.isWinner ? 'winner' : (issued?.category || c?.defaultCategory || 'participant');
+    state.category = cat;
+    state.rankTitle = cat === 'winner'
+      ? (c?.defaultRankTitle || (issued?.category === 'winner' ? issued.rankTitle : '') || '1st Place · Hackathon Winner')
+      : 'Participant';
+    state.name = c?.name || 'Participant';
+    state.teamName = c?.teamName || '';
+    state.eventDateLabel = issued?.eventDateLabel || state.eventDateLabel || CC.defaultEventDateLabel(h);
+  };
+
+  const buildDraftRecord = () => {
+    const c = findCandidate(activeUid);
+    const issued = findIssued(activeUid);
+    const sig = resolveSig();
+    const effectiveSigName = (state.showSigEditor && state.draftSigName.trim())
+      ? state.draftSigName.trim()
+      : (sig.name || ownerProfile?.organiserName || ownerProfile?.displayName || h.hostName || 'Host Signatory');
+    const effectiveSigTitle = (state.showSigEditor && state.draftSigTitle.trim())
+      ? state.draftSigTitle.trim()
+      : (sig.title || ownerProfile?.designation || (h.brandName ? `Organiser, ${h.brandName}` : 'Hackathon Organiser'));
+    const fakeReg = {
+      ...(c?.reg || {}),
+      uid: activeUid,
+      name: state.name.trim() || c?.name || 'Participant',
+      teamName: state.teamName.trim()
+    };
+    const rec = CC.buildCertificateRecord({
+      h,
+      reg: fakeReg,
+      category: state.category,
+      rankTitle: state.category === 'winner' ? (state.rankTitle.trim() || c?.defaultRankTitle || 'Hackathon Winner') : 'Participant',
+      prize: state.category === 'winner' ? (c?.prize || issued?.prize || '') : '',
+      projectTitle: c?.projectTitle || issued?.projectTitle || '',
+      eventDateLabel: state.eventDateLabel.trim() || CC.defaultEventDateLabel(h),
+      signatoryName: effectiveSigName,
+      signatoryTitle: effectiveSigTitle,
+      hostUid
+    });
+    if (issued?.id && issued.id === rec.id && issued.fingerprint) {
+      rec.fingerprint = issued.fingerprint;
+      rec.issuedAtMs = issued.issuedAtMs || rec.issuedAtMs;
+    }
+    return rec;
+  };
+
+  modal(`Live Certificate Preview · ${h.title || 'Hackathon'}`, `<div id="hkcLiveRoot" class="hkc-live-wrap"></div>`, {
+    wide: true,
+    onMount(box, close) {
+      const root = box.querySelector('#hkcLiveRoot');
+      if (!root) return;
+
+      let previewTimer = 0;
+      const updateStage = () => {
+        const stage = root.querySelector('#hkcLiveStage');
+        if (!stage) return;
+        const draft = buildDraftRecord();
+        mountCertPreview(stage, draft, { locked: false });
+      };
+
+      const scheduleStage = () => {
+        clearTimeout(previewTimer);
+        previewTimer = setTimeout(updateStage, 95);
+      };
+
+      const render = () => {
+        const sig = resolveSig();
+        const c = findCandidate(activeUid);
+        const issued = findIssued(activeUid);
+        const isWin = state.category === 'winner';
+        const initSigName = state.draftSigName || sig.name || ownerProfile?.organiserName || ownerProfile?.displayName || h?.hostName || '';
+        const initSigTitle = state.draftSigTitle || sig.title || ownerProfile?.designation || (ownerProfile?.org ? `Organiser, ${ownerProfile.org}` : (h?.brandName ? `Organiser, ${h.brandName}` : 'Hackathon Organiser'));
+
+        root.innerHTML = `
+          <div class="hkc-live-bar">
+            <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+              <div class="hkc-sig-preview" id="hkcLiveSigMini">${CC.signatureSvgHtml(initSigName || 'Host Signature', '#0C5535')}</div>
+              <div>
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                  <b>${sig.configured ? CC.escHtml(sig.name) : 'Host Signature Not Saved Yet'}</b>
+                  ${sig.configured
+                    ? '<span class="hk-chip hkc-green"><i data-lucide="badge-check"></i>Host-Saved Signature</span>'
+                    : '<span class="hk-chip warn"><i data-lucide="circle-alert"></i>Signature Unconfigured</span>'}
+                  ${issued
+                    ? `<span class="hk-chip hkc-green"><i data-lucide="shield-check"></i>Issued (${CC.escHtml(CC.certCode(issued.id))})</span>`
+                    : `<span class="hk-chip neutral">${isSampleMode ? 'Sample Layout' : 'Live Draft Preview'}</span>`}
+                </div>
+                <div class="hk-xs hk-muted">${sig.configured ? `${CC.escHtml(sig.title)} &middot; Live-rendered directly onto the certificate below` : 'Previewing with organiser fallback name. Save the host signature once to lock it onto issued certificates.'}</div>
+              </div>
+            </div>
+            ${canEditSig ? `<button type="button" class="hk-btn sm" id="hkcLiveToggleSig"><i data-lucide="${state.showSigEditor ? 'x' : 'pencil'}"></i>${state.showSigEditor ? 'Close Editor' : (sig.configured ? 'Update Host Signature' : 'Set Host Signature')}</button>` : ''}
+          </div>
+
+          ${state.showSigEditor && canEditSig ? `<div class="hk-card-s hkc-bulk-sigbox" style="padding:12px 14px">
+            <div class="hk-grid2" style="align-items:end">
+              <div class="hk-field" style="margin:0">
+                <label for="hkcLiveSigName">Host Signatory Full Name *</label>
+                <input class="hk-input" id="hkcLiveSigName" maxlength="60" value="${CC.escHtml(initSigName)}" placeholder="e.g. Dr. Riya Sharma">
+              </div>
+              <div class="hk-field" style="margin:0">
+                <label for="hkcLiveSigTitle">Designation / Title</label>
+                <input class="hk-input" id="hkcLiveSigTitle" maxlength="80" value="${CC.escHtml(initSigTitle)}" placeholder="e.g. Convenor, Coding Club">
+              </div>
+            </div>
+            <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:10px">
+              <button type="button" class="hk-btn sm primary" id="hkcLiveSaveSigBtn"><i data-lucide="badge-check"></i>Save Host Signature</button>
+            </div>
+          </div>` : ''}
+
+          <div class="hkc-live-controls">
+            ${poolRegs.length > 1 ? `<div class="hk-field" style="margin:0">
+              <label for="hkcLiveRegSel">Applicant (${poolRegs.length})</label>
+              <select class="hk-select" id="hkcLiveRegSel">
+                ${candidates.map(cand => {
+                  const tag = cand.isWinner ? `#${cand.winnerRank} Winner` : (cand.status || 'applied');
+                  return `<option value="${CC.escHtml(cand.uid)}" ${cand.uid === activeUid ? 'selected' : ''}>${CC.escHtml(cand.name)}${cand.teamName ? ' · ' + CC.escHtml(cand.teamName) : ''} (${CC.escHtml(tag)})</option>`;
+                }).join('')}
+              </select>
+            </div>` : `<div class="hk-field" style="margin:0">
+              <label>Applicant Record</label>
+              <div class="hkc-live-meta">
+                <b>${CC.escHtml(c?.name || 'Sample')}</b>
+                <span>${CC.escHtml(c?.email || c?.college || (isSampleMode ? 'No applicants yet' : 'Verified Applicant'))}</span>
+              </div>
+            </div>`}
+
+            <div class="hk-field" style="margin:0">
+              <label>Certificate Type ${c?.isWinner ? `<small>(#${c.winnerRank} Announced Winner)</small>` : ''}</label>
+              <div class="hk-chseg" role="group" aria-label="Certificate category">
+                <button type="button" class="${!isWin ? 'on' : ''}" data-live-cat="participant"><i data-lucide="award"></i>Participation</button>
+                <button type="button" class="${isWin ? 'on' : ''}" data-live-cat="winner"><i data-lucide="trophy"></i>Winner</button>
+              </div>
+            </div>
+
+            <div class="hk-field" style="margin:0">
+              <label for="hkcLiveName">Name on Certificate</label>
+              <input class="hk-input" id="hkcLiveName" maxlength="70" value="${CC.escHtml(state.name)}" placeholder="Recipient full name">
+            </div>
+
+            ${isWin ? `<div class="hk-field" style="margin:0">
+              <label for="hkcLiveRank">Award / Rank Title</label>
+              <input class="hk-input" id="hkcLiveRank" maxlength="64" value="${CC.escHtml(state.rankTitle)}" placeholder="e.g. 1st Place · Hackathon Winner">
+            </div>` : ''}
+
+            <div class="hk-field" style="margin:0">
+              <label for="hkcLiveTeam">Team Name <small>optional</small></label>
+              <input class="hk-input" id="hkcLiveTeam" maxlength="60" value="${CC.escHtml(state.teamName)}" placeholder="Solo / Leave blank if solo">
+            </div>
+
+            <div class="hk-field" style="margin:0">
+              <label for="hkcLiveDate">Official Event Date</label>
+              <input class="hk-input" id="hkcLiveDate" maxlength="64" value="${CC.escHtml(state.eventDateLabel)}" placeholder="e.g. 18 – 20 Nov 2026">
+            </div>
+          </div>
+
+          <div class="hkc-live-stage-box">
+            <div id="hkcLiveStage"></div>
+          </div>
+
+          <div class="hkc-live-foot">
+            <div class="hk-xs hk-muted">
+              <i data-lucide="sparkles" style="width:14px;height:14px;vertical-align:-2px;color:var(--hk-p)"></i>
+              Real-time preview rendered from <b>${CC.escHtml(sig.configured ? sig.name : 'organiser fallback')}</b> + <b>${CC.escHtml(c?.name || 'applicant')}</b> data. Preview downloads do not alter participant activity counters.
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <button type="button" class="hk-btn sm" id="hkcLiveDlPng"><i data-lucide="image"></i>Download PNG</button>
+              <button type="button" class="hk-btn sm" id="hkcLiveDlPdf"><i data-lucide="file-down"></i>Download PDF</button>
+              ${canEditSig && !isSampleMode ? `<button type="button" class="hk-btn sm primary" id="hkcLiveIssueBtn" ${sig.configured ? '' : 'disabled'} title="${sig.configured ? '' : 'Save host signature first'}">
+                <i data-lucide="badge-check"></i>${issued ? 'Update Issued Cert' : 'Issue Official Certificate'}
+              </button>` : ''}
+            </div>
+          </div>
+        `;
+
+        icons(root);
+        bindEvents();
+        updateStage();
+      };
+
+      const bindEvents = () => {
+        root.querySelector('#hkcLiveToggleSig')?.addEventListener('click', () => {
+          state.showSigEditor = !state.showSigEditor;
+          render();
+        });
+
+        const sigNameIn = root.querySelector('#hkcLiveSigName');
+        const sigTitleIn = root.querySelector('#hkcLiveSigTitle');
+        const sigMini = root.querySelector('#hkcLiveSigMini');
+        sigNameIn?.addEventListener('input', () => {
+          state.draftSigName = sigNameIn.value;
+          if (sigMini) sigMini.innerHTML = CC.signatureSvgHtml(sigNameIn.value || 'Host Signature', '#0C5535');
+          scheduleStage();
+        });
+        sigTitleIn?.addEventListener('input', () => {
+          state.draftSigTitle = sigTitleIn.value;
+          scheduleStage();
+        });
+
+        root.querySelector('#hkcLiveSaveSigBtn')?.addEventListener('click', async ev => {
+          const btn = ev.currentTarget;
+          const sName = String(sigNameIn?.value || '').trim();
+          const sTitle = String(sigTitleIn?.value || '').trim();
+          if (sName.length < 2) return toast('Enter host full name (at least 2 characters).', 'error');
+          btn.disabled = true;
+          btn.innerHTML = '<span class="hk-spin"></span> Saving…';
+          try {
+            const effectiveUid = (hostUid === S.user.uid || isStaffUser) ? hostUid : S.user.uid;
+            const saved = await saveHostSignature({
+              uid: effectiveUid,
+              hk: S.hk,
+              targetProfile: ownerProfile,
+              signatoryName: sName,
+              signatoryTitle: sTitle,
+              hackathon: h,
+              canPatchHackathon: isStaffUser
+            });
+            state.showSigEditor = false;
+            state.draftSigName = '';
+            state.draftSigTitle = '';
+            toast('Host digital signature saved!');
+            onSigSaved?.(saved);
+            render();
+          } catch (err) {
+            toast(err?.message || 'Could not save signature.', 'error');
+            btn.disabled = false;
+            btn.innerHTML = '<i data-lucide="badge-check"></i>Save Host Signature';
+            icons(btn);
+          }
+        });
+
+        root.querySelector('#hkcLiveRegSel')?.addEventListener('change', e => {
+          syncStateFromApplicant(e.target.value);
+          render();
+        });
+
+        root.querySelectorAll('[data-live-cat]').forEach(btn => {
+          btn.onclick = () => {
+            const nextCat = btn.dataset.liveCat;
+            if (state.category === nextCat) return;
+            state.category = nextCat;
+            if (nextCat === 'winner' && (!state.rankTitle || state.rankTitle === 'Participant')) {
+              const c = findCandidate(activeUid);
+              state.rankTitle = c?.defaultRankTitle || '1st Place · Hackathon Winner';
+            }
+            render();
+          };
+        });
+
+        root.querySelector('#hkcLiveName')?.addEventListener('input', e => {
+          state.name = e.target.value;
+          scheduleStage();
+        });
+        root.querySelector('#hkcLiveRank')?.addEventListener('input', e => {
+          state.rankTitle = e.target.value;
+          scheduleStage();
+        });
+        root.querySelector('#hkcLiveTeam')?.addEventListener('input', e => {
+          state.teamName = e.target.value;
+          scheduleStage();
+        });
+        root.querySelector('#hkcLiveDate')?.addEventListener('input', e => {
+          state.eventDateLabel = e.target.value;
+          scheduleStage();
+        });
+
+        root.querySelector('#hkcLiveDlPng')?.addEventListener('click', ev => {
+          downloadCertPng(buildDraftRecord(), ev.currentTarget, null, { trackActivity: false });
+        });
+        root.querySelector('#hkcLiveDlPdf')?.addEventListener('click', ev => {
+          downloadCertPdf(buildDraftRecord(), ev.currentTarget, null, { trackActivity: false });
+        });
+
+        root.querySelector('#hkcLiveIssueBtn')?.addEventListener('click', async ev => {
+          const btn = ev.currentTarget;
+          const sig = resolveSig();
+          if (!sig.configured) return toast('Save the host digital signature first.', 'error');
+          const record = buildDraftRecord();
+          btn.disabled = true;
+          btn.innerHTML = '<span class="hk-spin"></span> Issuing…';
+          try {
+            const [issuedRec] = await issueHackathonCerts([record], S.user.uid);
+            const idx = localCerts.findIndex(c => c.id === issuedRec.id);
+            if (idx >= 0) localCerts[idx] = { ...localCerts[idx], ...issuedRec };
+            else localCerts.unshift(issuedRec);
+            candidates = CC.buildBulkCertCandidates({ h, regs: poolRegs, subs, atts, certs: localCerts });
+            toast(`Official ${issuedRec.category === 'winner' ? 'Winner' : 'Participation'} certificate issued for ${issuedRec.name}!`);
+            onGenerated?.(localCerts.slice(), [issuedRec]);
+            close();
+          } catch (err) {
+            toast(err?.message || 'Could not issue certificate.', 'error');
+            btn.disabled = false;
+            btn.innerHTML = '<i data-lucide="badge-check"></i>Issue Official Certificate';
+            icons(btn);
+          }
+        });
+      };
+
+      render();
+    }
+  });
+}
+

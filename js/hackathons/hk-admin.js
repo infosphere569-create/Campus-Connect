@@ -569,7 +569,10 @@ async function viewOne(t, id){
             <td><span class="hk-chip ${chipCls}">${esc(r.status)}</span></td>
             <td class="hk-xs">${a?.submittedAtMs ? `<b>${a.score}/${a.total}</b>` : '<span class="hk-muted">—</span>'}</td>
             <td class="hk-xs">${s ? `<span class="hk-chip">${s.score != null ? 'Score ' + esc(s.score) : 'Submitted'}</span>` : '<span class="hk-muted">—</span>'}</td>
-            <td style="text-align:right"><button type="button" class="hk-btn sm" data-view-part="${esc(r.uid)}" data-hid="${esc(h.id)}"><i data-lucide="user-round"></i>Profile</button></td>
+            <td style="text-align:right;white-space:nowrap">
+              <button type="button" class="hk-btn sm primary" data-livecert-uid="${esc(r.uid)}" title="Live certificate preview with host signature"><i data-lucide="award"></i>Preview Cert</button>
+              <button type="button" class="hk-btn sm" data-view-part="${esc(r.uid)}" data-hid="${esc(h.id)}"><i data-lucide="user-round"></i>Profile</button>
+            </td>
           </tr>`;
         }).join('')}</tbody>
       </table></div>` : empty('users', regs.length ? 'No matching applicants' : 'No registrations yet', regs.length ? 'Try another search or status filter.' : 'Applicants will appear here as soon as teams register.')}
@@ -618,6 +621,27 @@ async function viewOne(t, id){
     });
   };
 
+  const openViewOneLivePreview = (targetReg = null) => {
+    HC.openLiveCertPreviewModal({
+      h,
+      reg: targetReg || regs[0] || null,
+      regs,
+      ownerProfile: host || null,
+      subs,
+      atts,
+      certs,
+      S,
+      onSigSaved: () => drawBody(),
+      onGenerated: fresh => {
+        certs = fresh;
+        const tabBtn = $('#vTabs [data-vtab="certs"]');
+        const activeN = certs.filter(c => c.status !== 'revoked').length;
+        if(tabBtn) tabBtn.textContent = `Certificates (${activeN})`;
+        drawBody();
+      }
+    });
+  };
+
   const renderCertsTab = () => {
     const sig = HC.resolveHostSignature(host, h, S.hk);
     const candidates = HC.buildBulkCertCandidates({ h, regs, subs, atts, certs });
@@ -661,6 +685,7 @@ async function viewOne(t, id){
           <div class="hk-xs hk-muted">${candidates.length} eligible recipients (${winnersN} Winner${winnersN === 1 ? '' : 's'} &middot; ${unissuedN} Unissued) &middot; Generates Winner &amp; Participation certificates in one batch using the stored host signature.</div>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button type="button" class="hk-btn sm" id="vLivePreviewBtn"><i data-lucide="eye"></i>Live Preview Studio</button>
           ${winnersN ? `<button type="button" class="hk-btn sm gold" id="vBulkWinBtn"><i data-lucide="trophy"></i>Winners (${winnersN})</button>` : ''}
           ${unissuedN ? `<button type="button" class="hk-btn sm" id="vBulkUnissuedBtn"><i data-lucide="sparkles"></i>Unissued (${unissuedN})</button>` : ''}
           <button type="button" class="hk-btn sm primary" id="vBulkAllBtn" ${candidates.length ? '' : 'disabled'}><i data-lucide="layers"></i>Bulk Generate (${candidates.length})</button>
@@ -741,6 +766,13 @@ async function viewOne(t, id){
     $('#vEditHostSigBtn')?.addEventListener('click', () => {
       HC.openSignatureConfigModal({ S, h, targetUid: h.hostUid, targetProfile: host || null, onSaved: () => drawBody() });
     });
+    $('#vLivePreviewBtn')?.addEventListener('click', () => openViewOneLivePreview(null));
+    $$('[data-livecert-uid]', bodyEl).forEach(b => {
+      b.onclick = () => {
+        const targetReg = regs.find(r => r.uid === b.dataset.livecertUid) || null;
+        openViewOneLivePreview(targetReg);
+      };
+    });
     $('#vBulkAllBtn')?.addEventListener('click', () => openAdminBulkModal('all'));
     $('#vBulkWinBtn')?.addEventListener('click', () => openAdminBulkModal('winners'));
     $('#vBulkUnissuedBtn')?.addEventListener('click', () => openAdminBulkModal('unissued'));
@@ -782,6 +814,7 @@ async function viewOne(t, id){
         ${h.status === 'pending' ? `<button class="hk-btn sm primary" data-dec="approved" data-id="${h.id}">Approve</button><button class="hk-btn sm" data-dec="changes_requested" data-id="${h.id}">Request changes</button><button class="hk-btn sm danger" data-dec="rejected" data-id="${h.id}">Reject</button>` : ''}
         ${h.status === 'approved' ? `<button class="hk-btn sm" data-feat="${h.id}">${h.featured ? 'Unfeature' : 'Feature'}</button><button class="hk-btn sm danger" data-close="${h.id}">Close</button>` : ''}
         ${h.status === 'closed' ? `<button class="hk-btn sm" data-reopen="${h.id}">Reopen</button>` : ''}
+        <button type="button" class="hk-btn sm" id="openAdminLivePreview"><i data-lucide="eye"></i>Live Cert Preview</button>
         <button type="button" class="hk-btn sm primary" id="openAdminBulkGen"><i data-lucide="layers"></i>Bulk Generate Certs</button>
         <button type="button" class="hk-btn sm" id="enterHostEdit"><i data-lucide="pencil"></i>Host Edit</button>
         <button type="button" class="hk-btn sm gold" id="enterHostView"><i data-lucide="shield-check"></i>Host View</button>
@@ -847,6 +880,7 @@ async function viewOne(t, id){
     $$('#vTabs button').forEach(x => x.classList.toggle('on', x === b));
     drawBody();
   };
+  $('#openAdminLivePreview').onclick = () => openViewOneLivePreview(null);
   $('#openAdminBulkGen').onclick = () => openAdminBulkModal('all');
   $('#enterHostView').onclick = () => {
     if(!can('view_delete')) return toast('Permission required: Inspection & Delete to enter Host View', 'error');
@@ -1056,9 +1090,9 @@ function viewParticipantModal(uid, preferredHackId = ''){
             ${(r.members || []).length ? `<div class="hk-xs hk-muted">Members: ${r.members.map(m => `${esc(m.name)}${m.college ? ' (' + esc(m.college) + ')' : ''}`).join(', ')}</div>` : ''}
             ${(r.customAnswers || []).length ? `<div class="hk-xs hk-muted">${r.customAnswers.map(c => `<b>${esc(c.label)}:</b> ${esc(c.value)}`).join(' · ')}</div>` : ''}
           </div>
-          <div style="display:flex;gap:6px;align-items:center;flex:none">
+          <div style="display:flex;gap:6px;align-items:center;flex:none;flex-wrap:wrap">
             <span class="hk-chip ${stCls}">${esc(r.status)}</span>
-            ${h ? `<a class="hk-btn sm" href="#/view/${esc(h.id)}" data-close-go>Open</a>` : ''}
+            ${h ? `<button type="button" class="hk-btn sm primary" data-admin-livecert="${esc(uid)}" data-hid="${esc(r.hackathonId)}"><i data-lucide="award"></i>Preview Cert</button><a class="hk-btn sm" href="#/view/${esc(h.id)}" data-close-go>Open</a>` : ''}
           </div>
         </div>`;
       }).join('')}</div>` : '<span class="hk-sm hk-muted">Has not applied to any hackathons yet.</span>'}
@@ -1285,7 +1319,7 @@ function regsView(){
   const l = S.regs.filter(r => (!S.hid || r.hackathonId === S.hid) && (!q || [r.name, r.email, r.phone, r.college, r.teamName].join(' ').toLowerCase().includes(q))).sort((a, b) => b.createdAtMs - a.createdAtMs);
   view.innerHTML = `<div class="hk-view"><div class="hk-page-h"><div><span class="hk-eyebrow">Data</span><h1>Registrations</h1><p>${l.length} record${l.length === 1 ? '' : 's'}</p></div><button class="hk-btn" data-csvall><i data-lucide="download"></i>Export CSV</button></div>
     <div class="hk-toolbar"><div class="hk-search"><i data-lucide="search"></i><input class="hk-input" id="rq" value="${esc(S.q)}" placeholder="Search participant, college, team…"></div><select class="hk-select" id="rh" style="width:auto;min-height:46px;max-width:100%"><option value="">All hackathons</option>${S.all.map(h => `<option value="${h.id}" ${h.id === S.hid ? 'selected' : ''}>${esc(h.title)}</option>`).join('')}</select></div>
-    ${l.length ? `<div class="hk-tablewrap"><table class="hk-table"><thead><tr><th>Participant</th><th>Hackathon</th><th>College</th><th>Team</th><th>Status</th><th>When</th><th></th></tr></thead><tbody>${l.slice(0, 300).map(r => `<tr><td><button type="button" class="hk-rowlink" data-view-part="${esc(r.uid)}" data-hid="${esc(r.hackathonId)}"><b>${esc(r.name)}</b></button><div class="hk-xs hk-muted">${esc(r.email)} · ${esc(r.phone)}</div></td><td><a href="#/view/${esc(r.hackathonId)}">${esc(titleOf(r.hackathonId))}</a></td><td>${esc(r.college)}</td><td>${r.teamMode === 'solo' ? 'Solo' : esc(r.teamName || '—')}</td><td><span class="hk-chip ${r.status === 'rejected' ? 'bad' : r.status === 'waitlisted' ? 'warn' : r.status === 'selected' ? 'gold' : ''}">${esc(r.status)}</span></td><td>${C.fmtDT(r.createdAtMs)}</td><td style="text-align:right"><button type="button" class="hk-btn sm" data-view-part="${esc(r.uid)}" data-hid="${esc(r.hackathonId)}"><i data-lucide="user-round"></i>Profile</button></td></tr>`).join('')}</tbody></table></div>${l.length > 300 ? '<p class="hk-sm hk-muted" style="margin-top:10px">Showing the latest 300. Export CSV for everything.</p>' : ''}` : empty('users', 'No registrations', 'Nothing matches this filter.')}</div>`;
+    ${l.length ? `<div class="hk-tablewrap"><table class="hk-table"><thead><tr><th>Participant</th><th>Hackathon</th><th>College</th><th>Team</th><th>Status</th><th>When</th><th></th></tr></thead><tbody>${l.slice(0, 300).map(r => `<tr><td><button type="button" class="hk-rowlink" data-view-part="${esc(r.uid)}" data-hid="${esc(r.hackathonId)}"><b>${esc(r.name)}</b></button><div class="hk-xs hk-muted">${esc(r.email)} · ${esc(r.phone)}</div></td><td><a href="#/view/${esc(r.hackathonId)}">${esc(titleOf(r.hackathonId))}</a></td><td>${esc(r.college)}</td><td>${r.teamMode === 'solo' ? 'Solo' : esc(r.teamName || '—')}</td><td><span class="hk-chip ${r.status === 'rejected' ? 'bad' : r.status === 'waitlisted' ? 'warn' : r.status === 'selected' ? 'gold' : ''}">${esc(r.status)}</span></td><td>${C.fmtDT(r.createdAtMs)}</td><td style="text-align:right;white-space:nowrap"><button type="button" class="hk-btn sm primary" data-admin-livecert="${esc(r.uid)}" data-hid="${esc(r.hackathonId)}" title="Live preview certificate with host signature"><i data-lucide="award"></i>Preview Cert</button> <button type="button" class="hk-btn sm" data-view-part="${esc(r.uid)}" data-hid="${esc(r.hackathonId)}"><i data-lucide="user-round"></i>Profile</button></td></tr>`).join('')}</tbody></table></div>${l.length > 300 ? '<p class="hk-sm hk-muted" style="margin-top:10px">Showing the latest 300. Export CSV for everything.</p>' : ''}` : empty('users', 'No registrations', 'Nothing matches this filter.')}</div>`;
   $('#rq').oninput = C.debounce(e => { S.q = e.target.value.trim(); keepFocus('rq', regsView); }, 250);
   $('#rh').onchange = e => { S.hid = e.target.value; regsView(); icons(); };
 }
@@ -1772,11 +1806,46 @@ async function revokeSubAdmin(uid){
   }
 }
 
+async function openAdminLiveCertForApplicant(uid, hid, btn){
+  if(!hid) return;
+  const oldHtml = btn ? btn.innerHTML : '';
+  if(btn){ btn.disabled = true; btn.innerHTML = '<span class="hk-spin"></span>'; }
+  try {
+    const h = S.all.find(x => x.id === hid) || await C.fetchOne(hid).catch(() => null);
+    if(!h){ toast('Hackathon record not found.', 'error'); return; }
+    const host = S.hosts.find(x => x.uid === h.hostUid) || null;
+    const regs = S.regs.filter(r => r.hackathonId === hid);
+    const subs = S.subs.filter(s => s.hackathonId === hid);
+    const atts = S.atts.filter(a => a.hackathonId === hid);
+    const certs = await HC.fetchHackathonCerts(hid).catch(() => []);
+    const targetReg = regs.find(r => r.uid === uid) || null;
+    HC.openLiveCertPreviewModal({
+      h,
+      reg: targetReg,
+      regs,
+      ownerProfile: host,
+      subs,
+      atts,
+      certs,
+      S
+    });
+  } catch(err){
+    toast(err?.message || 'Could not load live certificate preview.', 'error');
+  } finally {
+    if(btn){
+      btn.disabled = false;
+      btn.innerHTML = oldHtml;
+      icons(btn);
+    }
+  }
+}
+
 /* =====================================================================
    Global delegated actions
    ===================================================================== */
 document.addEventListener('click', async e => {
   const ov = e.target.closest('[data-open-view]'); if(ov){ nav(`#/view/${ov.dataset.openView}`); return; }
+  const alc = e.target.closest('[data-admin-livecert]'); if(alc){ openAdminLiveCertForApplicant(alc.dataset.adminLivecert, alc.dataset.hid || '', alc); return; }
   const vh = e.target.closest('[data-view-host]'); if(vh){ viewHostModal(vh.dataset.viewHost); return; }
   const eh = e.target.closest('[data-edit-host]'); if(eh){ if(!can('edit_profile')) return toast('Permission required: Edit Profiles', 'error'); const p = S.hosts.find(x => x.uid === eh.dataset.editHost); if(p) editHostModal(p); return; }
   const bh = e.target.closest('[data-ban-host]'); if(bh){ if(!can('ban_unban')) return toast('Permission required: Ban & Unban Users', 'error'); const p = S.hosts.find(x => x.uid === bh.dataset.banHost); if(p) toggleBan(p.uid, 'host', !(p.hostBlocked || p.banned), p.displayName || p.org || 'Host'); return; }
