@@ -583,9 +583,9 @@ export async function manage(cx, id){
     if(!keys?.questions?.length || !a.answers) return null;
     let right = 0, wrong = 0, skipped = 0;
     keys.questions.forEach(q => {
-      const pick = a.answers[q.id];
-      if(pick === undefined || pick === null) skipped++;
-      else if(+pick === +keys.answers[q.id]) right++;
+      const res = C.evalTestAttemptAnswer(q, a.answers[q.id], keys.answers?.[q.id]);
+      if(!res.answered) skipped++;
+      else if(res.correct) right++;
       else wrong++;
     });
     return { right, wrong, skipped };
@@ -613,23 +613,55 @@ export async function manage(cx, id){
         <span class="hk-chip neutral">${st.skipped} Skipped</span>
       </div>` : ''}
       ${qs.length ? `<div class="hk-stack" style="gap:10px">${qs.map((q, qi) => {
+        const qType = q.type || 'mcq';
         const picked = ans[q.id];
-        const correctIdx = keys.answers?.[q.id];
-        const isSkipped = picked === undefined || picked === null;
-        const isRight = !isSkipped && +picked === +correctIdx;
-        return `<div class="hk-qa-item ${isRight ? 'ok' : isSkipped ? 'skip' : 'bad'}">
-          <div class="qa-head">
-            <b>Q${qi + 1}. ${esc(q.text)}</b>
-            <span class="hk-chip ${isRight ? '' : isSkipped ? 'neutral' : 'bad'}">${isRight ? `+${q.marks || 1} Right ✓` : isSkipped ? 'Skipped' : '0 Wrong ✗'}</span>
-          </div>
-          <div class="qa-opts">${q.options.map((opt, oi) => {
-            const isC = oi === +correctIdx, isP = !isSkipped && oi === +picked;
+        const keyVal = keys.answers?.[q.id];
+        const ev = C.evalTestAttemptAnswer(q, picked, keyVal);
+        const isSkipped = !ev.answered;
+        const isRight = ev.correct;
+        let bodyHtml = '';
+        if(qType === 'integer' || qType === 'short'){
+          bodyHtml = `<div class="qa-ans-box">
+            <div class="qa-ans-cell ${isSkipped ? '' : isRight ? 'ok' : 'bad'}">
+              <small>Team Answered</small>
+              <b>${isSkipped ? 'Skipped' : esc(String(picked))}</b>
+            </div>
+            <div class="qa-ans-cell ok">
+              <small>Expected Answer</small>
+              <b>${esc(String(keyVal ?? ''))}</b>
+            </div>
+          </div>`;
+        } else if(qType === 'msq'){
+          const corrSet = new Set((Array.isArray(keyVal) ? keyVal : [keyVal]).map(Number));
+          const pickSet = new Set((Array.isArray(picked) ? picked : []).map(Number));
+          bodyHtml = `<div class="qa-opts">${(q.options || []).map((opt, oi) => {
+            const isC = corrSet.has(oi), isP = pickSet.has(oi);
+            return `<div class="qa-opt ${isC ? 'correct' : ''} ${isP && !isC ? 'picked-bad' : ''}">
+              <span>${String.fromCharCode(65 + oi)}</span>
+              <b>${esc(opt)}</b>
+              ${isC && isP ? '<small>Correct &amp; Picked</small>' : isC ? '<small>Correct (Missed)</small>' : isP ? '<small>Wrong Pick</small>' : ''}
+            </div>`;
+          }).join('')}</div>`;
+        } else {
+          const correctIdx = +keyVal;
+          bodyHtml = `<div class="qa-opts">${(q.options || []).map((opt, oi) => {
+            const isC = oi === correctIdx, isP = !isSkipped && oi === +picked;
             return `<div class="qa-opt ${isC ? 'correct' : ''} ${isP && !isC ? 'picked-bad' : ''}">
               <span>${String.fromCharCode(65 + oi)}</span>
               <b>${esc(opt)}</b>
               ${isC ? '<small>Correct answer</small>' : isP ? '<small>Team picked</small>' : ''}
             </div>`;
-          }).join('')}</div>
+          }).join('')}</div>`;
+        }
+        return `<div class="hk-qa-item ${isRight ? 'ok' : isSkipped ? 'skip' : 'bad'}">
+          <div class="qa-head">
+            <div>
+              <span class="hk-chip sm neutral" style="margin-bottom:4px">${esc(C.testQTypeLabel(qType))}</span>
+              <b style="display:block">Q${qi + 1}. ${esc(q.text)}</b>
+            </div>
+            <span class="hk-chip ${isRight ? '' : isSkipped ? 'neutral' : 'bad'}">${isRight ? `+${q.marks || 1} Right ✓` : isSkipped ? 'Skipped' : '0 Wrong ✗'}</span>
+          </div>
+          ${bodyHtml}
         </div>`;
       }).join('')}</div>` : '<p class="hk-sm hk-muted">Question breakdown is unavailable because test keys were not found.</p>'}
     </div>`, { wide: true });
@@ -655,7 +687,7 @@ export async function manage(cx, id){
             <b>${meta ? esc(meta.title) : 'No screening test yet'}</b>
             ${meta ? (revScheduled ? `<span class="hk-chip warn">Results hidden until ${C.fmtDT(revMs)}</span>` : '<span class="hk-chip">Results Visible</span>') : ''}
           </div>
-          <div class="hk-sm hk-muted">${meta ? `${meta.count} questions · ${meta.durationMin} min · ${meta.total} marks${meta.endMs ? ' · closes ' + C.fmtDT(meta.endMs) : ''}` : 'Create a timed MCQ test. Answers are graded automatically on the server.'}</div>
+          <div class="hk-sm hk-muted">${meta ? `${meta.count} questions · ${meta.durationMin} min · ${meta.total} marks${meta.endMs ? ' · closes ' + C.fmtDT(meta.endMs) : ''}` : 'Create a timed test manually or upload a CSV (MCQ, Multiple Select, Integer, True/False, Short Answer).'}</div>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
           ${revScheduled ? '<button type="button" class="hk-btn sm primary" data-revealtest><i data-lucide="eye"></i>Reveal Results Now</button>' : ''}
@@ -2038,26 +2070,271 @@ export async function manage(cx, id){
     w.document.close();
   }
 
-  /* ---------- test builder ---------- */
+  /* ---------- test builder (Manual + CSV Bulk Import + Multi-Type) ---------- */
   async function testBuilder(){
     const liveKeys = await C.getTestKeys(id).catch(() => null);
     if(liveKeys) keys = liveKeys;
-    const qs = keys ? keys.questions.map(x => ({ ...x, correct: keys.answers[x.id] })) : [{ text: '', options: ['', '', '', ''], correct: 0, marks: 1 }];
+    const blankQ = () => ({ type: 'mcq', text: '', options: ['', '', '', ''], correct: 0, marks: 1 });
+    const qs = keys?.questions?.length
+      ? keys.questions.map(x => C.normalizeTestQuestion({ ...x, correct: keys.answers?.[x.id] }))
+      : [blankQ()];
     const m = meta || { title: 'Screening test', durationMin: 30, startMs: 0, endMs: 0, resultRevealMs: 0 };
-    const qRow = (q, i) => `<div class="hk-card-s" data-q="${i}"><div style="display:flex;justify-content:space-between"><b>Question ${i + 1}</b><button type="button" class="hk-btn icon ghost" data-qdel="${i}" aria-label="Remove question"><i data-lucide="trash-2"></i></button></div>
-      <input class="hk-input" data-f="text" placeholder="Question" value="${esc(q.text)}" style="margin:8px 0">${q.options.map((o, k) => `<label class="hk-optrow"><input type="radio" name="c${i}" data-f="correct" value="${k}" ${+q.correct === k ? 'checked' : ''} aria-label="Correct answer ${k + 1}"><input class="hk-input" data-f="opt" data-k="${k}" placeholder="Option ${String.fromCharCode(65 + k)}" value="${esc(o)}"></label>`).join('')}
-      <div style="margin-top:8px"><label class="hk-sm">Marks <input class="hk-input" type="number" min="1" data-f="marks" value="${q.marks || 1}" style="width:80px;display:inline-block"></label></div></div>`;
-    modal(meta ? 'Edit screening test' : 'Create screening test', `<form class="hk-form" id="tf"><div class="hk-grid2"><div class="hk-field"><label>Title</label><input class="hk-input" name="title" value="${esc(m.title)}" maxlength="80"></div><div class="hk-field"><label>Result Reveal Time <small>blank = instant points</small></label><input class="hk-input" type="datetime-local" name="rev" value="${C.toLocalInput(m.resultRevealMs)}"></div></div>
+
+    const qRow = (q, i) => {
+      const qType = C.normalizeTestType(q.type) || 'mcq';
+      const opts = (q.options && q.options.length ? q.options : ['', '', '', '']);
+      let bodyHtml = '';
+      if(qType === 'integer'){
+        bodyHtml = `<div class="hk-field" style="margin:6px 0 0">
+          <label class="hk-xs">Exact Integer / Numeric Answer</label>
+          <input class="hk-input" data-f="intAns" type="text" inputmode="decimal" placeholder="e.g. 42, -5, or 3.14" value="${esc(q.correct ?? '')}">
+        </div>`;
+      } else if(qType === 'short'){
+        bodyHtml = `<div class="hk-field" style="margin:6px 0 0">
+          <label class="hk-xs">Expected Answer <small>case-insensitive · separate variants with | (e.g. FIFO|First In First Out)</small></label>
+          <input class="hk-input" data-f="shortAns" type="text" placeholder="e.g. Application Programming Interface" value="${esc(q.correct ?? '')}">
+        </div>`;
+      } else if(qType === 'true_false'){
+        const tfVal = +q.correct === 1 ? 1 : 0;
+        bodyHtml = `<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:6px">
+          <label class="hk-opt"><input type="radio" name="tf${i}" data-f="tfAns" value="0" ${tfVal === 0 ? 'checked' : ''}><span><b>True</b></span></label>
+          <label class="hk-opt"><input type="radio" name="tf${i}" data-f="tfAns" value="1" ${tfVal === 1 ? 'checked' : ''}><span><b>False</b></span></label>
+        </div>`;
+      } else if(qType === 'msq'){
+        const corrSet = new Set((Array.isArray(q.correct) ? q.correct : [q.correct]).map(Number));
+        bodyHtml = `<div style="margin-top:4px">
+          <div class="hk-xs hk-muted" style="margin-bottom:4px">Tick all correct options (Multiple Select):</div>
+          ${opts.map((o, k) => `<div class="hk-optrow" style="grid-template-columns:auto 1fr auto">
+            <input type="checkbox" data-f="corrects" value="${k}" ${corrSet.has(k) ? 'checked' : ''} aria-label="Correct option ${String.fromCharCode(65 + k)}">
+            <input class="hk-input" data-f="opt" data-k="${k}" placeholder="Option ${String.fromCharCode(65 + k)}" value="${esc(o)}">
+            ${opts.length > 2 ? `<button type="button" class="hk-btn icon sm ghost" data-optdel="${i}:${k}" aria-label="Remove option"><i data-lucide="x"></i></button>` : '<span></span>'}
+          </div>`).join('')}
+          ${opts.length < 6 ? `<button type="button" class="hk-btn sm ghost" data-optadd="${i}" style="margin-top:4px"><i data-lucide="plus"></i>Add option</button>` : ''}
+        </div>`;
+      } else {
+        bodyHtml = `<div style="margin-top:4px">
+          ${opts.map((o, k) => `<div class="hk-optrow" style="grid-template-columns:auto 1fr auto">
+            <input type="radio" name="c${i}" data-f="correct" value="${k}" ${+q.correct === k ? 'checked' : ''} aria-label="Correct option ${String.fromCharCode(65 + k)}">
+            <input class="hk-input" data-f="opt" data-k="${k}" placeholder="Option ${String.fromCharCode(65 + k)}" value="${esc(o)}">
+            ${opts.length > 2 ? `<button type="button" class="hk-btn icon sm ghost" data-optdel="${i}:${k}" aria-label="Remove option"><i data-lucide="x"></i></button>` : '<span></span>'}
+          </div>`).join('')}
+          ${opts.length < 6 ? `<button type="button" class="hk-btn sm ghost" data-optadd="${i}" style="margin-top:4px"><i data-lucide="plus"></i>Add option</button>` : ''}
+        </div>`;
+      }
+
+      return `<div class="hk-card-s" data-q="${i}" data-qid="${esc(q.id || '')}" data-qtype="${esc(qType)}">
+        <div class="hk-q-head">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <b>Question ${i + 1}</b>
+            <select class="hk-select sm" data-f="type" style="width:auto;min-height:34px" aria-label="Question type">
+              ${C.TEST_Q_TYPES.map(t => `<option value="${t.key}" ${qType === t.key ? 'selected' : ''}>${esc(t.label)}</option>`).join('')}
+            </select>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px">
+            <label class="hk-xs" style="display:inline-flex;align-items:center;gap:6px">Marks <input class="hk-input" type="number" min="1" data-f="marks" value="${q.marks || 1}" style="width:68px;min-height:34px;padding:4px 8px"></label>
+            <button type="button" class="hk-btn icon sm ghost" data-qdel="${i}" aria-label="Remove question"><i data-lucide="trash-2"></i></button>
+          </div>
+        </div>
+        <textarea class="hk-textarea" data-f="text" rows="2" placeholder="Enter question prompt…" style="margin:8px 0;min-height:60px">${esc(q.text)}</textarea>
+        ${bodyHtml}
+      </div>`;
+    };
+
+    const csvGuideHtml = `<div class="hk-csv-guide hk-hidden" id="csvGuide">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+        <b style="font-size:.86rem">CSV Format Specification</b>
+        <button type="button" class="hk-btn sm" id="csvCopyBtn"><i data-lucide="copy"></i>Copy Sample CSV</button>
+      </div>
+      <p class="hk-xs hk-muted" style="margin:0 0 8px">Header columns: <code>type,question,option_a,option_b,option_c,option_d,answer,marks</code> (optional: <code>option_e</code>, <code>option_f</code>)</p>
+      <div class="hk-tablewrap"><table class="hk-table hk-csv-table">
+        <thead><tr><th>Type</th><th>Value in <code>type</code></th><th>Options Needed</th><th>How to write <code>answer</code></th></tr></thead>
+        <tbody>
+          <tr><td><b>Single Choice</b></td><td><code>mcq</code></td><td><code>option_a</code> – <code>option_d</code> (2–6)</td><td><code>B</code>, <code>2</code>, or exact option text</td></tr>
+          <tr><td><b>Multiple Select</b></td><td><code>msq</code></td><td><code>option_a</code> – <code>option_d</code> (2–6)</td><td>Quoted list e.g. <code>"A,C,D"</code> or <code>"1,3"</code></td></tr>
+          <tr><td><b>Integer / Numeric</b></td><td><code>integer</code></td><td>Leave options blank</td><td>Exact number e.g. <code>42</code>, <code>-5</code>, <code>3.14</code></td></tr>
+          <tr><td><b>True / False</b></td><td><code>true_false</code></td><td>Leave options blank</td><td><code>True</code> / <code>False</code> (or <code>T</code>/<code>F</code>)</td></tr>
+          <tr><td><b>Short Answer</b></td><td><code>short</code></td><td>Leave options blank</td><td>Exact text (multiple valid: <code>"FIFO|Queue"</code>)</td></tr>
+        </tbody>
+      </table></div>
+      <pre class="hk-csv-pre">${esc(C.TEST_CSV_SAMPLE)}</pre>
+    </div>`;
+
+    modal(meta ? 'Edit screening test' : 'Create screening test', `<form class="hk-form" id="tf">
+      <div class="hk-grid2"><div class="hk-field"><label>Title</label><input class="hk-input" name="title" value="${esc(m.title)}" maxlength="80"></div><div class="hk-field"><label>Result Reveal Time <small>blank = instant points</small></label><input class="hk-input" type="datetime-local" name="rev" value="${C.toLocalInput(m.resultRevealMs)}"></div></div>
       <div class="hk-grid3"><div class="hk-field"><label>Duration (min)</label><input class="hk-input" type="number" min="5" name="dur" value="${m.durationMin}"></div><div class="hk-field"><label>Opens</label><input class="hk-input" type="datetime-local" name="st" value="${C.toLocalInput(m.startMs)}"></div><div class="hk-field"><label>Closes</label><input class="hk-input" type="datetime-local" name="en" value="${C.toLocalInput(m.endMs)}"></div></div>
-      <div id="qs" class="hk-stack">${qs.map(qRow).join('')}</div><button type="button" class="hk-btn sm" id="addQ"><i data-lucide="plus"></i>Add question</button>
+
+      <section class="hk-csv-box">
+        <div class="hk-csv-top">
+          <div>
+            <b><i data-lucide="file-spreadsheet" style="width:16px;height:16px;vertical-align:-3px;color:var(--hk-p)"></i> Bulk Upload Questions via CSV</b>
+            <div class="hk-xs hk-muted">Upload a <code>.csv</code> with MCQ, Multiple Select, Integer, True/False &amp; Short Answer questions — auto-builds your test below.</div>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+            <select class="hk-select sm" id="csvMode" style="width:auto;min-height:36px" aria-label="CSV import mode">
+              <option value="replace">Replace current questions</option>
+              <option value="append">Append to existing</option>
+            </select>
+            <input type="file" id="csvTestIn" accept=".csv,text/csv" hidden>
+            <button type="button" class="hk-btn sm primary" id="csvUpBtn"><i data-lucide="upload"></i>Upload CSV</button>
+            <button type="button" class="hk-btn sm" id="csvTplBtn"><i data-lucide="download"></i>Sample CSV</button>
+            <button type="button" class="hk-btn sm ghost" id="csvFmtBtn"><i data-lucide="info"></i>Format</button>
+          </div>
+        </div>
+        ${csvGuideHtml}
+        <div id="csvStat" class="hk-hidden" style="margin-top:8px"></div>
+      </section>
+
+      <div id="qSummaryBar" class="hk-xs hk-muted" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px"></div>
+      <div id="qs" class="hk-stack">${qs.map(qRow).join('')}</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <button type="button" class="hk-btn sm" id="addQ"><i data-lucide="plus"></i>Add MCQ</button>
+        <button type="button" class="hk-btn sm" data-add-type="msq"><i data-lucide="check-square"></i>+ Multi Select</button>
+        <button type="button" class="hk-btn sm" data-add-type="integer"><i data-lucide="hash"></i>+ Integer</button>
+        <button type="button" class="hk-btn sm" data-add-type="true_false"><i data-lucide="toggle-left"></i>+ True/False</button>
+        <button type="button" class="hk-btn sm" data-add-type="short"><i data-lucide="type"></i>+ Short Answer</button>
+      </div>
       <div id="tErr" class="hk-msg err hk-hidden"></div><button class="hk-btn gold lg block" type="submit">Save test</button></form>`, { wide: true, onMount(b, close){
-      const read = () => $$('[data-q]', b).map(el => ({ text: $('[data-f=text]', el).value, options: $$('[data-f=opt]', el).map(x => x.value), correct: +($('[data-f=correct]:checked', el)?.value ?? 0), marks: +$('[data-f=marks]', el).value || 1 }));
-      const draw = l => { $('#qs', b).innerHTML = l.map(qRow).join(''); icons(); };
-      $('#addQ', b).onclick = () => { const l = read(); l.push({ text: '', options: ['', '', '', ''], correct: 0, marks: 1 }); draw(l); };
-      $('#qs', b).onclick = e => { const d = e.target.closest('[data-qdel]'); if(d){ const l = read(); l.splice(+d.dataset.qdel, 1); draw(l.length ? l : [{ text: '', options: ['', '', '', ''], correct: 0, marks: 1 }]); } };
+      const read = () => $$('[data-q]', b).map(el => {
+        const type = el.dataset.qtype || $('[data-f=type]', el)?.value || 'mcq';
+        const qid = el.dataset.qid || '';
+        const text = $('[data-f=text]', el)?.value || '';
+        const marks = +($('[data-f=marks]', el)?.value || 1) || 1;
+        if(type === 'integer'){
+          const raw = $('[data-f=intAns]', el)?.value ?? '';
+          return { ...(qid ? { id: qid } : {}), type, text, options: [], correct: raw.trim(), marks };
+        }
+        if(type === 'short'){
+          const raw = $('[data-f=shortAns]', el)?.value ?? '';
+          return { ...(qid ? { id: qid } : {}), type, text, options: [], correct: raw, marks };
+        }
+        if(type === 'true_false'){
+          const val = +($('[data-f=tfAns]:checked', el)?.value ?? 0);
+          return { ...(qid ? { id: qid } : {}), type, text, options: ['True', 'False'], correct: val === 1 ? 1 : 0, marks };
+        }
+        const options = $$('[data-f=opt]', el).map(x => x.value);
+        if(type === 'msq'){
+          const correct = $$('[data-f=corrects]:checked', el).map(x => +x.value).sort((a, b) => a - b);
+          return { ...(qid ? { id: qid } : {}), type, text, options, correct, marks };
+        }
+        const correct = +($('[data-f=correct]:checked', el)?.value ?? 0);
+        return { ...(qid ? { id: qid } : {}), type: 'mcq', text, options, correct, marks };
+      });
+
+      const updateSummary = l => {
+        const el = $('#qSummaryBar', b); if(!el) return;
+        const pts = l.reduce((s, q) => s + (+q.marks || 1), 0);
+        const byType = l.reduce((acc, q) => { const t = q.type || 'mcq'; acc[t] = (acc[t] || 0) + 1; return acc; }, {});
+        const pills = Object.entries(byType).map(([k, v]) => `<span class="hk-chip sm neutral">${v} ${esc(C.testQTypeLabel(k))}</span>`).join(' ');
+        el.innerHTML = `<span><b>${l.length}</b> Question${l.length === 1 ? '' : 's'} &middot; <b>${pts}</b> Total Marks</span><div style="display:flex;gap:6px;flex-wrap:wrap">${pills}</div>`;
+      };
+
+      const draw = l => { $('#qs', b).innerHTML = l.map(qRow).join(''); updateSummary(l); icons(); };
+      updateSummary(qs);
+
+      const newQOfType = type => {
+        if(type === 'integer') return { type: 'integer', text: '', options: [], correct: '', marks: 1 };
+        if(type === 'short') return { type: 'short', text: '', options: [], correct: '', marks: 1 };
+        if(type === 'true_false') return { type: 'true_false', text: '', options: ['True', 'False'], correct: 0, marks: 1 };
+        if(type === 'msq') return { type: 'msq', text: '', options: ['', '', '', ''], correct: [0], marks: 1 };
+        return blankQ();
+      };
+
+      $('#addQ', b).onclick = () => { const l = read(); l.push(blankQ()); draw(l); };
+      $$('[data-add-type]', b).forEach(btn => {
+        btn.onclick = () => { const l = read(); l.push(newQOfType(btn.dataset.addType)); draw(l); };
+      });
+
+      $('#qs', b).onchange = e => {
+        const sel = e.target.closest('[data-f="type"]');
+        if(!sel) return;
+        const card = sel.closest('[data-q]');
+        const idx = +card.dataset.q;
+        const nextType = sel.value;
+        const l = read();
+        const prev = l[idx] || {};
+        const converted = newQOfType(nextType);
+        converted.id = prev.id;
+        converted.text = prev.text || '';
+        converted.marks = prev.marks || 1;
+        if((nextType === 'mcq' || nextType === 'msq') && Array.isArray(prev.options) && prev.options.length >= 2){
+          converted.options = [...prev.options];
+          if(nextType === 'msq') converted.correct = Number.isInteger(+prev.correct) ? [+prev.correct] : [0];
+          if(nextType === 'mcq') converted.correct = Array.isArray(prev.correct) ? (+prev.correct[0] || 0) : (+prev.correct || 0);
+        }
+        l[idx] = converted;
+        draw(l);
+      };
+
+      $('#qs', b).onclick = e => {
+        const d = e.target.closest('[data-qdel]');
+        if(d){ const l = read(); l.splice(+d.dataset.qdel, 1); draw(l.length ? l : [blankQ()]); return; }
+        const oa = e.target.closest('[data-optadd]');
+        if(oa){ const l = read(), q = l[+oa.dataset.optadd]; if(q && q.options.length < 6){ q.options.push(''); draw(l); } return; }
+        const od = e.target.closest('[data-optdel]');
+        if(od){
+          const [qi, oi] = od.dataset.optdel.split(':').map(Number);
+          const l = read(), q = l[qi];
+          if(q && q.options.length > 2){
+            q.options.splice(oi, 1);
+            if(q.type === 'msq'){
+              q.correct = (Array.isArray(q.correct) ? q.correct : []).filter(x => x !== oi).map(x => x > oi ? x - 1 : x);
+            } else {
+              if(q.correct === oi) q.correct = 0;
+              else if(q.correct > oi) q.correct--;
+            }
+            draw(l);
+          }
+        }
+      };
+
+      /* --- CSV upload, template download & format guide --- */
+      $('#csvFmtBtn', b).onclick = () => { $('#csvGuide', b)?.classList.toggle('hk-hidden'); };
+      $('#csvTplBtn', b).onclick = () => { C.downloadTestCsvSample(); toast('Sample CSV format downloaded!'); };
+      $('#csvCopyBtn', b).onclick = async () => {
+        try { await navigator.clipboard.writeText(C.TEST_CSV_SAMPLE); toast('Sample CSV copied to clipboard'); }
+        catch { toast('Could not copy automatically', 'error'); }
+      };
+      const csvIn = $('#csvTestIn', b);
+      $('#csvUpBtn', b).onclick = () => csvIn?.click();
+      csvIn.onchange = async () => {
+        const file = csvIn.files?.[0];
+        if(!file) return;
+        const statEl = $('#csvStat', b);
+        try {
+          const text = await file.text();
+          const res = C.parseTestCsv(text);
+          if(!res.questions.length){
+            statEl.className = 'hk-msg err';
+            statEl.innerHTML = `<i data-lucide="circle-alert"></i><span><b>Could not import CSV:</b> ${esc(res.errors[0] || 'No valid questions found.')}</span>`;
+            icons();
+            csvIn.value = '';
+            return;
+          }
+          const mode = $('#csvMode', b)?.value || 'replace';
+          const current = read();
+          const hasMeaningful = current.some(q => (q.text || '').trim().length > 0);
+          const nextList = (mode === 'append' && hasMeaningful) ? [...current, ...res.questions] : res.questions;
+          draw(nextList);
+
+          const parts = ['mcq', 'msq', 'integer', 'true_false', 'short']
+            .filter(k => res.summary[k] > 0)
+            .map(k => `${res.summary[k]} ${C.testQTypeLabel(k)}`);
+          statEl.className = res.errors.length ? 'hk-msg warn' : 'hk-msg ok';
+          statEl.innerHTML = `<i data-lucide="${res.errors.length ? 'triangle-alert' : 'circle-check'}"></i><div><b>Imported ${res.questions.length} question${res.questions.length === 1 ? '' : 's'}</b> (${esc(parts.join(' · '))}). Review below and click <b>Save test</b>.${res.errors.length ? `<div class="hk-xs" style="margin-top:4px">${res.errors.slice(0, 4).map(esc).join('<br>')}${res.errors.length > 4 ? `<br>+ ${res.errors.length - 4} more skipped rows` : ''}</div>` : ''}</div>`;
+          icons();
+          toast(`Imported ${res.questions.length} questions from CSV!`);
+        } catch(err){
+          statEl.className = 'hk-msg err';
+          statEl.innerHTML = `<i data-lucide="circle-alert"></i><span>${esc(err?.message || 'Failed to read CSV file.')}</span>`;
+          icons();
+        }
+        csvIn.value = '';
+      };
+
       $('#tf', b).onsubmit = async ev => {
         ev.preventDefault(); const f = new FormData(ev.target), l = read(), er = $('#tErr', b), fail = x => { er.classList.remove('hk-hidden'); er.innerHTML = `<i data-lucide="circle-alert"></i><span>${esc(x)}</span>`; icons(); };
-        if(l.some(x => x.text.trim().length < 3 || x.options.some(o => !o.trim()))) return fail('Every question needs text and four options.');
+        const qErr = C.validateTestQuestions(l);
+        if(qErr) return fail(qErr);
         const stM = C.fromLocalInput(f.get('st')), enM = C.fromLocalInput(f.get('en')), revM = C.fromLocalInput(f.get('rev'));
         if(stM && enM && enM <= stM) return fail('Closing time must be after opening time.');
         try {

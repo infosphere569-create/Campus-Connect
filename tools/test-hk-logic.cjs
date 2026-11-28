@@ -77,7 +77,7 @@ const seed = () => ({ hkHackathons: { h1: hk }, hkRegistrations: { h1_p1: reg },
   assert.strictEqual((await L.onRegistrationCreatedCore({ db, send, id: 'h1_p1', reg })).skipped, 'disabled');
   console.log('auto emails ok');
 
-  // tests
+  // tests (single MCQ legacy + multi-type mixed test)
   db = fakeDb(seed());
   await rej(L.startTestCore({ db, now: NOW, auth: { uid: 'nobody' }, data: { hackathonId: 'h1' } }), 'permission-denied');
   const st = await L.startTestCore({ db, now: NOW, auth: { uid: 'p1' }, data: { hackathonId: 'h1' } });
@@ -87,6 +87,45 @@ const seed = () => ({ hkHackathons: { h1: hk }, hkRegistrations: { h1_p1: reg },
   assert.deepStrictEqual(sub, { score: 2, total: 3 });
   await rej(L.submitTestCore({ db, now: NOW + 6 * 60 * 1000, auth: { uid: 'p1' }, data: { hackathonId: 'h1', answers: { q1: 1, q2: 0 } } }), 'already-exists');
   await rej(L.startTestCore({ db, now: NOW + 6 * 60 * 1000, auth: { uid: 'p1' }, data: { hackathonId: 'h1' } }), 'already-exists');
+
+  // multi-type screening test (mcq, msq, integer, true_false, short)
+  db = fakeDb(seed());
+  db._data.hkTestKeys.h1 = {
+    questions: [
+      { id: 'q1', type: 'mcq', text: 'HTTP status OK?', options: ['200', '404', '500'], marks: 2 },
+      { id: 'q2', type: 'msq', text: 'Prime numbers?', options: ['2', '3', '4', '5'], marks: 3 },
+      { id: 'q3', type: 'integer', text: 'Ports in a byte?', options: [], marks: 2 },
+      { id: 'q4', type: 'true_false', text: 'JS is single-threaded?', options: ['True', 'False'], marks: 1 },
+      { id: 'q5', type: 'short', text: 'Queue order?', options: [], marks: 2 }
+    ],
+    answers: { q1: 0, q2: [0, 1, 3], q3: 8, q4: 0, q5: 'FIFO|First In First Out' }
+  };
+  const st2 = await L.startTestCore({ db, now: NOW, auth: { uid: 'p1' }, data: { hackathonId: 'h1' } });
+  assert.deepStrictEqual(st2.questions.map(q => q.type), ['mcq', 'msq', 'integer', 'true_false', 'short']);
+  assert(!JSON.stringify(st2).includes('FIFO'), 'answer key must stay stripped');
+  // partial MSQ [0, 1] should fail; ' 8 ' and 'first  in first out' should pass
+  const sub2 = await L.submitTestCore({ db, now: NOW + 60000, auth: { uid: 'p1' }, data: { hackathonId: 'h1', answers: { q1: 0, q2: [0, 1], q3: ' 8 ', q4: 0, q5: 'first   in first out' } } });
+  assert.deepStrictEqual(sub2, { score: 7, total: 10 });
+  assert.strictEqual(db._data.hkAttempts.h1_p1.correctCount, 4);
+  assert.strictEqual(db._data.hkAttempts.h1_p1.wrongCount, 1);
+  assert.strictEqual(db._data.hkAttempts.h1_p1.skippedCount, 0);
+
+  // exact MSQ out-of-order [3, 0, 1] should pass & float integer check
+  db = fakeDb(seed());
+  db._data.hkTestKeys.h1 = {
+    questions: [
+      { id: 'q1', type: 'msq', text: 'Even?', options: ['2', '3', '4'], marks: 3 },
+      { id: 'q2', type: 'integer', text: 'Pi 2dp?', options: [], marks: 2 },
+      { id: 'q3', type: 'short', text: 'Blank?', options: [], marks: 1 }
+    ],
+    answers: { q1: [0, 2], q2: 3.14, q3: 'yes' }
+  };
+  await L.startTestCore({ db, now: NOW, auth: { uid: 'p1' }, data: { hackathonId: 'h1' } });
+  const sub3 = await L.submitTestCore({ db, now: NOW + 60000, auth: { uid: 'p1' }, data: { hackathonId: 'h1', answers: { q1: [2, 0], q2: '3.14', q3: '' } } });
+  assert.deepStrictEqual(sub3, { score: 5, total: 6 });
+  assert.strictEqual(db._data.hkAttempts.h1_p1.correctCount, 2);
+  assert.strictEqual(db._data.hkAttempts.h1_p1.wrongCount, 0);
+  assert.strictEqual(db._data.hkAttempts.h1_p1.skippedCount, 1);
   console.log('tests ok');
 
   // stats

@@ -104,6 +104,43 @@ async function loadTestFor({ db, auth, hid, now }) {
   return { reg, meta, keys };
 }
 
+function isTestAnswerCorrect(q, userAns, keyAns) {
+  const type = (q && q.type) || "mcq";
+  if (type === "msq") {
+    if (!Array.isArray(userAns) || userAns.length === 0) return { answered: false, correct: false };
+    const norm = arr => [...new Set((Array.isArray(arr) ? arr : [arr])
+      .filter(v => v !== "" && v !== null && v !== undefined && Number.isInteger(Number(v)))
+      .map(Number))].sort((a, b) => a - b);
+    const u = norm(userAns);
+    if (!u.length) return { answered: false, correct: false };
+    const k = norm(keyAns);
+    return { answered: true, correct: k.length > 0 && u.length === k.length && u.every((v, i) => v === k[i]) };
+  }
+  if (type === "integer") {
+    if (userAns === undefined || userAns === null || typeof userAns === "object" || typeof userAns === "boolean") {
+      return { answered: false, correct: false };
+    }
+    const rawU = String(userAns).trim();
+    if (!rawU) return { answered: false, correct: false };
+    const uNum = Number(rawU);
+    const kNum = Number(String(keyAns == null ? "" : keyAns).trim());
+    return { answered: true, correct: Number.isFinite(uNum) && Number.isFinite(kNum) && Math.abs(uNum - kNum) < 1e-9 };
+  }
+  if (type === "short") {
+    if (userAns === undefined || userAns === null || typeof userAns === "object" || typeof userAns === "boolean") {
+      return { answered: false, correct: false };
+    }
+    const normStr = s => String(s == null ? "" : s).trim().replace(/\s+/g, " ").toLowerCase();
+    const uStr = normStr(userAns);
+    if (!uStr) return { answered: false, correct: false };
+    const accepted = String(keyAns == null ? "" : keyAns).split("|").map(normStr).filter(Boolean);
+    return { answered: true, correct: accepted.includes(uStr) };
+  }
+  // mcq or true_false
+  if (typeof userAns !== "number" || !Number.isInteger(userAns)) return { answered: false, correct: false };
+  return { answered: true, correct: userAns === Number(keyAns) };
+}
+
 async function startTestCore({ db, now = Date.now(), auth, data }) {
   const hid = clean(data && data.hackathonId, 200);
   const { meta, keys } = await loadTestFor({ db, auth, hid, now });
@@ -115,7 +152,13 @@ async function startTestCore({ db, now = Date.now(), auth, data }) {
     await db.collection("hkAttempts").doc(aid).set(att);
   }
   const limit = (+meta.durationMin || 30) * 60 * 1000;
-  const questions = keys.questions.map(q => ({ id: q.id, text: q.text, options: q.options, marks: +q.marks || 1 }));
+  const questions = keys.questions.map(q => ({
+    id: q.id,
+    type: q.type || "mcq",
+    text: q.text,
+    options: Array.isArray(q.options) ? q.options : [],
+    marks: +q.marks || 1
+  }));
   return { questions, startedAtMs: att.startedAtMs, deadlineMs: Math.min(att.startedAtMs + limit, meta.endMs || Infinity), title: meta.title || "Screening test", resultRevealMs: +meta.resultRevealMs || 0 };
 }
 
@@ -133,8 +176,9 @@ async function submitTestCore({ db, now = Date.now(), auth, data }) {
   for (const q of keys.questions) {
     const m = +q.marks || 1;
     total += m;
-    if (!Number.isInteger(ans[q.id])) { skippedCount++; continue; }
-    if (ans[q.id] === keys.answers[q.id]) { score += m; correctCount++; }
+    const res = isTestAnswerCorrect(q, ans[q.id], keys.answers[q.id]);
+    if (!res.answered) { skippedCount++; continue; }
+    if (res.correct) { score += m; correctCount++; }
     else { wrongCount++; }
   }
   const tabSwitches = Math.max(0, Math.min(99, Number(data && data.tabSwitches) || 0));

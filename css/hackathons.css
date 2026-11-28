@@ -761,6 +761,7 @@ i[data-lucide],.hk-ic{width:18px;height:18px;flex:none;stroke-width:2.1}
 .hk-auth-form{max-width:440px;margin:0 auto;animation:hkRise .45s var(--hk-ease) both}
 .hk-msg{padding:12px 14px;border-radius:14px;font-size:.88rem;font-weight:600;display:flex;gap:10px;align-items:flex-start}
 .hk-msg.err{background:color-mix(in srgb,var(--hk-bad) 10%,var(--hk-surface));color:var(--hk-bad)}
+.hk-msg.warn{background:color-mix(in srgb,var(--hk-warn) 12%,var(--hk-surface));color:var(--hk-warn)}
 .hk-msg.ok{background:color-mix(in srgb,var(--hk-p) 11%,var(--hk-surface));color:var(--hk-p)}
 
 /* ---------- App shell ---------- */
@@ -1083,7 +1084,7 @@ i[data-lucide]>svg{width:100%;height:100%;display:block}
 .hk-opts{display:grid;gap:10px}.hk-opts .hk-opt{width:100%;text-align:left;background:var(--hk-surface);color:var(--hk-ink)}
 .hk-opts .hk-opt span{flex:none;width:26px;height:26px;border-radius:8px;display:grid;place-items:center;background:var(--hk-surface2);font-weight:800;font-size:.8rem}
 .hk-opts .hk-opt.on{border-color:var(--hk-p);background:color-mix(in srgb,var(--hk-p) 9%,var(--hk-surface))}.hk-opts .hk-opt.on span{background:var(--hk-p);color:var(--hk-on-p)}
-.hk-optrow{display:grid;grid-template-columns:auto 1fr;gap:10px;align-items:center;margin:6px 0}.hk-optrow input[type=radio]{accent-color:var(--hk-p);width:18px;height:18px}
+.hk-optrow{display:grid;grid-template-columns:auto 1fr;gap:10px;align-items:center;margin:6px 0}.hk-optrow input[type=radio],.hk-optrow input[type=checkbox]{accent-color:var(--hk-p);width:18px;height:18px;cursor:pointer}
 .hk-onb{max-width:760px;margin-inline:auto}.hk-onb-head{display:flex;gap:14px;align-items:center;margin-bottom:14px}.hk-onb-head .ic{width:54px;height:54px;border-radius:16px;display:grid;place-items:center;flex:none;background:var(--hk-p);color:var(--hk-on-p)}.hk-onb-head .ic.g{background:var(--hk-gold);color:#fff}
 .hk-progress{height:6px;border-radius:99px;background:var(--hk-line);overflow:hidden;margin-bottom:18px}.hk-progress i{display:block;height:100%;background:var(--hk-p);transition:width .3s}
 .hk-fs{border:1px solid var(--hk-line);border-radius:16px;padding:16px;display:grid;gap:12px;min-width:0}.hk-fs legend{padding:0 8px;font-weight:800;font-size:.9rem;color:var(--hk-p)}
@@ -1469,8 +1470,10 @@ i[data-lucide]>svg{width:100%;height:100%;display:block}
 .hk-qdot.ans{background:color-mix(in srgb,var(--hk-p) 15%,var(--hk-surface));border-color:color-mix(in srgb,var(--hk-p) 45%,var(--hk-line));color:var(--hk-p)}
 .hk-qdot.cur{background:var(--hk-p);border-color:var(--hk-p);color:var(--hk-on-p);box-shadow:0 4px 10px -4px color-mix(in srgb,var(--hk-p) 70%,transparent)}
 
-.hk-test-qbox .q-meta{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
+.hk-test-qbox .q-meta{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px}
+.hk-test-qbox .q-meta>:last-child{margin-left:auto}
 .hk-test-qbox .q-title{font-size:1.05rem;line-height:1.45;margin:0 0 14px;color:var(--hk-ink)}
+.hk-test-txtin{font-size:1rem;font-weight:600;padding:14px 16px;border-radius:14px;background:var(--hk-surface2)}
 
 /* ---------- Host Q&A Breakdown Modal ---------- */
 .hk-qa-item{padding:12px 14px;border-radius:14px;border:1.5px solid var(--hk-line);background:var(--hk-surface2);display:grid;gap:9px}
@@ -1806,4 +1809,29 @@ i[data-lucide]>svg{width:100%;height:100%;display:block}
   .hkc-act-bar .hk-btn{min-width:100%}
   .hkc-bulk-foot .hk-btn,.hkc-live-foot .hk-btn{flex:1}
   .hkc-live-controls{grid-template-columns:1fr}
+}
+
+/* ---------- Screening Test CSV Uploader & Multi-Type Question Builder ---------- */
+.hk-q-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.hk-csv-box{padding:14px 16px;border-radius:16px;border:1.5px dashed color-mix(in srgb,var(--hk-p) 42%,var(--hk-line));background:color-mix(in srgb,var(--hk-p) 5%,var(--hk-surface2))}
+.hk-csv-top{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.hk-csv-top code,.hk-csv-guide code{padding:1px 6px;border-radius:6px;background:var(--hk-surface);border:1px solid var(--hk-line);font-family:var(--hk-mono);font-size:.76em;color:var(--hk-deep)}
+.hk-csv-guide{margin-top:12px;padding-top:12px;border-top:1px solid var(--hk-line)}
+.hk-csv-table{font-size:.8rem}
+.hk-csv-table th,.hk-csv-table td{padding:8px 10px}
+.hk-csv-pre{margin:10px 0 0;padding:10px 12px;border-radius:12px;background:var(--hk-surface);border:1px solid var(--hk-line);font-family:var(--hk-mono);font-size:.74rem;line-height:1.5;overflow-x:auto;white-space:pre;color:var(--hk-ink)}
+
+/* Host Q&A Breakdown Cards (Integer / Short Answer comparison) */
+.hk-qa-item .qa-ans-box{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.hk-qa-item .qa-ans-cell{padding:8px 11px;border-radius:10px;border:1px solid var(--hk-line);background:var(--hk-surface);display:grid;gap:2px}
+.hk-qa-item .qa-ans-cell small{font-size:.68rem;font-weight:800;letter-spacing:.05em;text-transform:uppercase;color:var(--hk-muted)}
+.hk-qa-item .qa-ans-cell b{font-size:.86rem;word-break:break-word}
+.hk-qa-item .qa-ans-cell.ok{border-color:color-mix(in srgb,var(--hk-p) 55%,var(--hk-line));background:color-mix(in srgb,var(--hk-p) 10%,var(--hk-surface))}
+.hk-qa-item .qa-ans-cell.ok small{color:var(--hk-p)}
+.hk-qa-item .qa-ans-cell.bad{border-color:color-mix(in srgb,var(--hk-bad) 55%,var(--hk-line));background:color-mix(in srgb,var(--hk-bad) 9%,var(--hk-surface))}
+.hk-qa-item .qa-ans-cell.bad small{color:var(--hk-bad)}
+
+@media (max-width:640px){
+  .hk-qa-item .qa-ans-box{grid-template-columns:1fr}
+  .hk-csv-top .hk-select.sm{width:100%!important}
 }

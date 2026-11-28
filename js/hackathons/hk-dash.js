@@ -378,7 +378,7 @@ export async function dash(cx, hid, opts = {}){
       if(att?.submittedAtMs){
         const total = att.total ?? meta.total ?? 0;
         const pct = total ? Math.round(((att.score ?? 0) / total) * 100) : 0;
-        const ansCount = att.answers ? Object.keys(att.answers).length : (att.correctCount != null ? (att.correctCount + (att.wrongCount || 0)) : null);
+        const ansCount = att.answers ? Object.values(att.answers).filter(v => v !== undefined && v !== null && v !== '' && (!Array.isArray(v) || v.length > 0)).length : (att.correctCount != null ? (att.correctCount + (att.wrongCount || 0)) : null);
         const reasonChip = att.submitReason === 'time_up'
           ? '<span class="hk-chip gold"><i data-lucide="timer"></i>Auto-submitted · Time Up</span>'
           : att.submitReason === 'tab_switch'
@@ -415,7 +415,7 @@ export async function dash(cx, hid, opts = {}){
       } else if(notYet){
         body = `<div class="hk-stack" style="gap:10px">
           <div class="hk-kv-grid">
-            <div class="hk-kv-item"><small>Questions &amp; Marks</small><b>${meta.count} MCQs · ${meta.total} Marks</b></div>
+            <div class="hk-kv-item"><small>Questions &amp; Marks</small><b>${meta.count} Questions · ${meta.total} Marks</b></div>
             <div class="hk-kv-item"><small>Duration</small><b>${meta.durationMin} minutes</b></div>
           </div>
           <div class="hk-countdown"><i data-lucide="clock"></i><span>Test starts at ${C.fmtDT(meta.startMs)}</span><span class="tval" data-cd="${meta.startMs}">${C.countdownText(meta.startMs, now)}</span></div>
@@ -1006,11 +1006,21 @@ async function runTest(cx, h, meta, done){
     if(saved && typeof saved === 'object'){
       const loadedAns = saved.answers && typeof saved.answers === 'object' ? saved.answers : saved;
       Object.entries(loadedAns).forEach(([k, v]) => {
-        if(Number.isInteger(v)) ans[k] = v;
+        if(Number.isInteger(v) || (Array.isArray(v) && v.length) || (typeof v === 'string' && v.trim() !== '') || (typeof v === 'number' && Number.isFinite(v))){
+          ans[k] = v;
+        }
       });
       if(Number.isInteger(saved.i) && saved.i >= 0 && saved.i < qs.length) i = saved.i;
     }
   } catch {}
+
+  const isAnswered = q => {
+    const v = ans[q.id];
+    if(v === undefined || v === null) return false;
+    if((q.type || 'mcq') === 'msq') return Array.isArray(v) && v.length > 0;
+    if(q.type === 'integer' || q.type === 'short') return String(v).trim() !== '';
+    return Number.isInteger(v);
+  };
 
   const left = () => Math.max(0, Math.floor((t.deadlineMs - Date.now()) / 1000));
   const fmt = s => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
@@ -1048,7 +1058,7 @@ async function runTest(cx, h, meta, done){
       </div>
     </div>
     <div class="hk-progress"><i id="qBar" style="width:${Math.round(((i + 1) / Math.max(1, qs.length)) * 100)}%"></i></div>
-    <div class="hk-qpal" id="qPal">${qs.map((q, idx) => `<button type="button" class="hk-qdot ${idx === i ? 'cur' : ''} ${ans[q.id] !== undefined ? 'ans' : ''}" data-qidx="${idx}">${idx + 1}</button>`).join('')}</div>
+    <div class="hk-qpal" id="qPal">${qs.map((q, idx) => `<button type="button" class="hk-qdot ${idx === i ? 'cur' : ''} ${isAnswered(q) ? 'ans' : ''}" data-qidx="${idx}">${idx + 1}</button>`).join('')}</div>
     <section class="hk-card-s hk-dcard hk-test-qbox" id="qBox"></section>
     <div class="hk-test-nav">
       <button type="button" class="hk-btn" data-prev disabled><i data-lucide="arrow-left"></i>Previous</button>
@@ -1063,25 +1073,45 @@ async function runTest(cx, h, meta, done){
   const prevBtn = $('[data-prev]', view), nextBtn = $('[data-next]', view);
 
   const updateCounts = () => {
-    const c = qs.filter(q => ans[q.id] !== undefined).length;
+    const c = qs.filter(isAnswered).length;
     if(ansCountEl) ansCountEl.textContent = `${c}/${qs.length} answered`;
   };
 
   const renderQuestion = () => {
     const q = qs[i];
     if(!q || !qBox) return;
+    const qType = q.type || 'mcq';
     qProg.textContent = `Question ${i + 1} of ${qs.length}`;
     qBar.style.width = `${Math.round(((i + 1) / Math.max(1, qs.length)) * 100)}%`;
     updateCounts();
 
     $$('.hk-qdot', qPal).forEach((dot, idx) => {
       dot.classList.toggle('cur', idx === i);
-      dot.classList.toggle('ans', ans[qs[idx].id] !== undefined);
+      dot.classList.toggle('ans', isAnswered(qs[idx]));
     });
 
-    qBox.innerHTML = `<div class="q-meta"><span class="hk-chip neutral">Q${i + 1}</span><span class="hk-xs hk-muted">${q.marks} mark${q.marks > 1 ? 's' : ''}</span></div>
-      <h3 class="q-title">${esc(q.text)}</h3>
-      <div class="hk-opts">${q.options.map((o, k) => `<button type="button" class="hk-opt ${ans[q.id] === k ? 'on' : ''}" data-k="${k}"><span>${String.fromCharCode(65 + k)}</span><div>${esc(o)}</div></button>`).join('')}</div>`;
+    let inputArea = '';
+    if(qType === 'integer'){
+      inputArea = `<div class="hk-field" style="margin-top:6px">
+        <label class="hk-xs hk-muted" for="qTxtAns">Enter exact integer or numerical value</label>
+        <input class="hk-input hk-test-txtin" id="qTxtAns" data-txtans="integer" type="text" inputmode="decimal" autocomplete="off" placeholder="Type number (e.g. 42, -5, 3.14)…" value="${esc(ans[q.id] ?? '')}">
+      </div>`;
+    } else if(qType === 'short'){
+      inputArea = `<div class="hk-field" style="margin-top:6px">
+        <label class="hk-xs hk-muted" for="qTxtAns">Type your short answer (case-insensitive)</label>
+        <input class="hk-input hk-test-txtin" id="qTxtAns" data-txtans="short" type="text" autocomplete="off" placeholder="Type your answer here…" value="${esc(ans[q.id] ?? '')}">
+      </div>`;
+    } else if(qType === 'msq'){
+      const picked = new Set((Array.isArray(ans[q.id]) ? ans[q.id] : []).map(Number));
+      inputArea = `<div class="hk-xs hk-muted" style="margin-bottom:8px">Select all correct options:</div>
+        <div class="hk-opts">${(q.options || []).map((o, k) => `<button type="button" class="hk-opt msq ${picked.has(k) ? 'on' : ''}" data-mk="${k}"><span>${picked.has(k) ? '✓' : String.fromCharCode(65 + k)}</span><div>${esc(o)}</div></button>`).join('')}</div>`;
+    } else {
+      inputArea = `<div class="hk-opts">${(q.options || []).map((o, k) => `<button type="button" class="hk-opt ${ans[q.id] === k ? 'on' : ''}" data-k="${k}"><span>${String.fromCharCode(65 + k)}</span><div>${esc(o)}</div></button>`).join('')}</div>`;
+    }
+
+    qBox.innerHTML = `<div class="q-meta"><span class="hk-chip neutral">Q${i + 1}</span><span class="hk-chip sm ${qType === 'msq' ? 'gold' : 'neutral'}">${esc(C.testQTypeLabel(qType))}</span><span class="hk-xs hk-muted">${q.marks} mark${q.marks > 1 ? 's' : ''}</span></div>
+      <h3 class="q-title" style="white-space:pre-wrap">${esc(q.text)}</h3>
+      ${inputArea}`;
 
     prevBtn.disabled = i <= 0;
     if(i >= qs.length - 1){
@@ -1178,7 +1208,7 @@ async function runTest(cx, h, meta, done){
     saveDraft();
     teardownListeners();
 
-    const answeredCount = qs.filter(q => ans[q.id] !== undefined).length;
+    const answeredCount = qs.filter(isAnswered).length;
     const revMs = Number(t.resultRevealMs || meta?.resultRevealMs || 0);
     const submittingMsg = reason === 'time_up'
       ? 'Time hit 00:00 — saving progress & finalizing submission…'
@@ -1295,6 +1325,20 @@ async function runTest(cx, h, meta, done){
   window.addEventListener('hashchange', onHash);
   window.addEventListener('beforeunload', onBeforeUnload);
 
+  view.oninput = e => {
+    if(over) return;
+    const inp = e.target.closest('[data-txtans]');
+    if(!inp) return;
+    const q = qs[i];
+    if(!q) return;
+    const val = inp.value;
+    if(val.trim() === '') delete ans[q.id];
+    else ans[q.id] = val;
+    saveDraft();
+    qPal.children[i]?.classList.toggle('ans', isAnswered(q));
+    updateCounts();
+  };
+
   view.onclick = e => {
     if(over) return;
     const o = e.target.closest('[data-k]');
@@ -1309,6 +1353,28 @@ async function runTest(cx, h, meta, done){
       updateCounts();
       return;
     }
+    const mo = e.target.closest('[data-mk]');
+    if(mo){
+      const k = +mo.dataset.mk;
+      const q = qs[i];
+      const set = new Set((Array.isArray(ans[q.id]) ? ans[q.id] : []).map(Number));
+      if(set.has(k)) set.delete(k);
+      else set.add(k);
+      const next = [...set].sort((a, b) => a - b);
+      if(next.length) ans[q.id] = next;
+      else delete ans[q.id];
+      saveDraft();
+      $$('.hk-opt', qBox).forEach(btn => {
+        const idx = +btn.dataset.mk;
+        const on = set.has(idx);
+        btn.classList.toggle('on', on);
+        const badge = btn.querySelector('span');
+        if(badge) badge.textContent = on ? '✓' : String.fromCharCode(65 + idx);
+      });
+      qPal.children[i]?.classList.toggle('ans', isAnswered(q));
+      updateCounts();
+      return;
+    }
     const qd = e.target.closest('[data-qidx]');
     if(qd){
       i = +qd.dataset.qidx;
@@ -1319,14 +1385,22 @@ async function runTest(cx, h, meta, done){
     if(e.target.closest('[data-clear]')){
       delete ans[qs[i].id];
       saveDraft();
-      $$('.hk-opt', qBox).forEach(btn => btn.classList.remove('on'));
+      const txt = $('[data-txtans]', qBox);
+      if(txt) txt.value = '';
+      $$('.hk-opt', qBox).forEach(btn => {
+        btn.classList.remove('on');
+        if(btn.dataset.mk != null){
+          const badge = btn.querySelector('span');
+          if(badge) badge.textContent = String.fromCharCode(65 + +btn.dataset.mk);
+        }
+      });
       qPal.children[i]?.classList.remove('ans');
       updateCounts();
       return;
     }
     if(e.target.closest('[data-prev]') && i > 0){ i--; saveDraft(); renderQuestion(); return; }
     if(e.target.closest('[data-finish]')){
-      const un = qs.filter(q => ans[q.id] === undefined).length;
+      const un = qs.filter(q => !isAnswered(q)).length;
       if(!un){ finish(false, 'manual'); return; }
       C.modal('Submit Test?', `<div class="hk-stack">
         <p class="hk-sm">${un} question${un === 1 ? ' is' : 's are'} still unanswered out of ${qs.length}. Are you sure you want to submit now?</p>
@@ -1368,6 +1442,7 @@ async function runTest(cx, h, meta, done){
       stopFinalCd?.();
     }
     view.onclick = null;
+    view.oninput = null;
   };
   updateCounts();
   renderQuestion();

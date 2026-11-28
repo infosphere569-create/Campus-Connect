@@ -989,11 +989,283 @@ export const reviewSubmission = (id, patch) => FS.updateDoc(FS.doc(db, 'hkSubmis
 export const isUrl = v => /^https?:\/\/[^\s]+\.[^\s]+$/i.test(String(v || '').trim());
 
 /* ---------------- screening test ---------------- */
+export const TEST_Q_TYPES = [
+  { key: 'mcq', label: 'MCQ (Single Choice)', short: 'Single Choice' },
+  { key: 'msq', label: 'Multiple Select (Many Answers)', short: 'Multiple Select' },
+  { key: 'integer', label: 'Integer / Numeric', short: 'Integer / Numeric' },
+  { key: 'true_false', label: 'True / False', short: 'True / False' },
+  { key: 'short', label: 'Short Answer / Fill-in-Blank', short: 'Short Answer' }
+];
+export const testQTypeLabel = t => (TEST_Q_TYPES.find(x => x.key === (t || 'mcq')) || TEST_Q_TYPES[0]).short;
+
+export const TEST_CSV_SAMPLE = [
+  'type,question,option_a,option_b,option_c,option_d,answer,marks',
+  'mcq,"Which data structure uses LIFO (Last In First Out)?",Queue,Stack,Linked List,Heap,B,2',
+  'msq,"Which of the following are JavaScript primitive types? (Multiple correct)",String,Array,Boolean,Number,"A,C,D",3',
+  'integer,"What is the output of (2 ** 5) - 4?",,,,,28,2',
+  'true_false,"HTTP status code 404 indicates Resource Not Found.",,,,,True,1',
+  'short,"What does API stand for?",,,,,"Application Programming Interface",2'
+].join('\n');
+
+export function downloadTestCsvSample(filename = 'hackathon-test-format.csv'){
+  const blob = new Blob(['\uFEFF' + TEST_CSV_SAMPLE + '\n'], { type: 'text/csv;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+}
+
+export function normalizeTestType(raw){
+  const t = String(raw || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
+  if(!t || ['mcq', 'scq', 'single', 'single_choice', 'choice', 'radio'].includes(t)) return 'mcq';
+  if(['msq', 'multi', 'multiple', 'many', 'multi_select', 'multiple_select', 'multiple_choice', 'multiple_correct', 'checkbox'].includes(t)) return 'msq';
+  if(['integer', 'int', 'numeric', 'number', 'num', 'numerical'].includes(t)) return 'integer';
+  if(['true_false', 'true/false', 'tf', 'boolean', 'bool', 'yes_no'].includes(t)) return 'true_false';
+  if(['short', 'short_answer', 'text', 'fill', 'fib', 'one_word', 'fill_in_blank', 'fill_blank'].includes(t)) return 'short';
+  return '';
+}
+
+export function normalizeTestQuestion(q = {}){
+  const type = normalizeTestType(q.type) || 'mcq';
+  const text = String(q.text || '').trim();
+  const marks = Math.max(1, Math.round(Number(q.marks) || 1));
+  if(type === 'true_false'){
+    const rawC = String(q.correct ?? '').trim().toLowerCase();
+    const correct = (q.correct === 1 || rawC === '1' || rawC === 'b' || rawC === 'false' || rawC === 'f' || rawC === 'no') ? 1 : 0;
+    return { ...(q.id ? { id: q.id } : {}), type, text, options: ['True', 'False'], correct, marks };
+  }
+  if(type === 'integer'){
+    const raw = String(q.correct ?? '').trim();
+    const num = Number(raw);
+    return { ...(q.id ? { id: q.id } : {}), type, text, options: [], correct: raw !== '' && Number.isFinite(num) ? num : raw, marks };
+  }
+  if(type === 'short'){
+    return { ...(q.id ? { id: q.id } : {}), type, text, options: [], correct: String(q.correct ?? '').trim(), marks };
+  }
+  let opts = (Array.isArray(q.options) ? q.options : []).map(o => String(o ?? '').trim());
+  while(opts.length > 2 && !opts[opts.length - 1]) opts.pop();
+  if(type === 'msq'){
+    const arr = Array.isArray(q.correct) ? q.correct : [q.correct];
+    const correct = [...new Set(arr.filter(v => v !== '' && v !== null && v !== undefined && Number.isInteger(Number(v))).map(Number))]
+      .filter(i => i >= 0 && i < opts.length).sort((a, b) => a - b);
+    return { ...(q.id ? { id: q.id } : {}), type, text, options: opts, correct, marks };
+  }
+  const idx = Number.isInteger(Number(q.correct)) ? Number(q.correct) : 0;
+  return { ...(q.id ? { id: q.id } : {}), type: 'mcq', text, options: opts, correct: idx >= 0 && idx < opts.length ? idx : 0, marks };
+}
+
+export function validateTestQuestions(questions = []){
+  if(!Array.isArray(questions) || !questions.length) return 'Add at least 1 question.';
+  for(let i = 0; i < questions.length; i++){
+    const q = normalizeTestQuestion(questions[i]);
+    const label = `Question ${i + 1}`;
+    if(q.text.length < 3) return `${label}: Enter question text (3+ characters).`;
+    if(q.type === 'integer'){
+      if(q.correct === '' || !Number.isFinite(Number(q.correct))) return `${label} (Integer): Enter a valid numeric answer.`;
+    } else if(q.type === 'short'){
+      if(!String(q.correct || '').trim()) return `${label} (Short Answer): Enter the expected answer.`;
+    } else if(q.type === 'true_false'){
+      if(q.correct !== 0 && q.correct !== 1) return `${label} (True/False): Select True or False.`;
+    } else if(q.type === 'msq'){
+      if(q.options.length < 2 || q.options.some(o => !o)) return `${label} (Multiple Select): Fill at least 2 options with no blank gaps.`;
+      if(!Array.isArray(q.correct) || !q.correct.length) return `${label} (Multiple Select): Tick at least 1 correct option.`;
+    } else {
+      if(q.options.length < 2 || q.options.some(o => !o)) return `${label} (MCQ): Fill at least 2 options with no blank gaps.`;
+      if(!Number.isInteger(q.correct) || q.correct < 0 || q.correct >= q.options.length) return `${label} (MCQ): Choose the correct option.`;
+    }
+  }
+  return null;
+}
+
+export function parseCsvRows(text = ''){
+  const clean = String(text || '').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  const rows = [];
+  let row = [], cell = '', inQuotes = false;
+  for(let i = 0; i < clean.length; i++){
+    const ch = clean[i];
+    if(inQuotes){
+      if(ch === '"'){
+        if(clean[i + 1] === '"'){ cell += '"'; i++; }
+        else inQuotes = false;
+      } else cell += ch;
+    } else {
+      if(ch === '"') inQuotes = true;
+      else if(ch === ','){ row.push(cell); cell = ''; }
+      else if(ch === '\n'){ row.push(cell); rows.push(row); row = []; cell = ''; }
+      else cell += ch;
+    }
+  }
+  if(cell.length || row.length){ row.push(cell); rows.push(row); }
+  return rows.filter(r => r.some(c => String(c || '').trim() !== ''));
+}
+
+export function parseTestCsv(csvText = ''){
+  const rows = parseCsvRows(csvText);
+  if(rows.length < 2) return { questions: [], errors: ['CSV needs a header row and at least 1 question row.'], summary: {} };
+  const normHead = h => String(h || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
+  const hdrs = rows[0].map(normHead);
+  const findCol = aliases => hdrs.findIndex(h => aliases.includes(h));
+  const cType = findCol(['type', 'question_type', 'qtype', 'kind', 'format']);
+  const cText = findCol(['question', 'question_text', 'text', 'prompt', 'q']);
+  const cOpts = [
+    findCol(['option_a', 'optiona', 'option_1', 'option1', 'opt_a', 'a']),
+    findCol(['option_b', 'optionb', 'option_2', 'option2', 'opt_b', 'b']),
+    findCol(['option_c', 'optionc', 'option_3', 'option3', 'opt_c', 'c']),
+    findCol(['option_d', 'optiond', 'option_4', 'option4', 'opt_d', 'd']),
+    findCol(['option_e', 'optione', 'option_5', 'option5', 'opt_e', 'e']),
+    findCol(['option_f', 'optionf', 'option_6', 'option6', 'opt_f', 'f'])
+  ];
+  const cAns = findCol(['answer', 'correct', 'correct_answer', 'correct_answers', 'ans', 'key']);
+  const cMarks = findCol(['marks', 'mark', 'points', 'point', 'score']);
+
+  if(cText < 0 || cAns < 0){
+    return {
+      questions: [],
+      errors: ['Missing required columns. Expected at least "question" and "answer" columns (recommended: type,question,option_a,option_b,option_c,option_d,answer,marks).'],
+      summary: {}
+    };
+  }
+
+  const resolveOptionIndex = (token, opts) => {
+    const raw = String(token || '').trim();
+    if(!raw) return -1;
+    const upper = raw.toUpperCase();
+    if(/^[A-F]$/.test(upper)){
+      const idx = upper.charCodeAt(0) - 65;
+      if(idx >= 0 && idx < opts.length) return idx;
+    }
+    const textIdx = opts.findIndex(o => o.toLowerCase() === raw.toLowerCase());
+    if(textIdx >= 0) return textIdx;
+    if(/^[1-6]$/.test(raw)){
+      const idx = Number(raw) - 1;
+      if(idx >= 0 && idx < opts.length) return idx;
+    }
+    return -1;
+  };
+
+  const questions = [], errors = [];
+  const summary = { total: 0, mcq: 0, msq: 0, integer: 0, true_false: 0, short: 0 };
+
+  for(let r = 1; r < rows.length; r++){
+    const row = rows[r];
+    const rowNum = r + 1;
+    const get = idx => idx >= 0 && idx < row.length ? String(row[idx] ?? '').trim() : '';
+    const text = get(cText);
+    const ansRaw = get(cAns);
+    const rawOpts = cOpts.map(get);
+    let opts = [...rawOpts];
+    while(opts.length > 0 && !opts[opts.length - 1]) opts.pop();
+    const nonEmptyOpts = opts.filter(Boolean);
+    const marksRaw = get(cMarks);
+    const marks = Math.max(1, Math.round(Number(marksRaw) || 1));
+
+    if(!text){ errors.push(`Row ${rowNum}: Question text is empty.`); continue; }
+    if(text.length < 3){ errors.push(`Row ${rowNum}: Question text must be at least 3 characters.`); continue; }
+    if(!ansRaw){ errors.push(`Row ${rowNum}: Answer is empty.`); continue; }
+
+    let rawType = get(cType);
+    let type = rawType ? normalizeTestType(rawType) : '';
+    if(rawType && !type){
+      errors.push(`Row ${rowNum}: Unsupported type "${rawType}". Use mcq, msq, integer, true_false, or short.`);
+      continue;
+    }
+    if(!type){
+      if(!nonEmptyOpts.length){
+        const low = ansRaw.toLowerCase();
+        if(['true', 'false', 't', 'f', 'yes', 'no'].includes(low)) type = 'true_false';
+        else if(Number.isFinite(Number(ansRaw))) type = 'integer';
+        else type = 'short';
+      } else {
+        const exactSingle = opts.some(o => o.toLowerCase() === ansRaw.toLowerCase());
+        type = (!exactSingle && /[,;|]/.test(ansRaw)) ? 'msq' : 'mcq';
+      }
+    }
+
+    if(type === 'integer'){
+      const num = Number(ansRaw);
+      if(!Number.isFinite(num)){ errors.push(`Row ${rowNum}: "${ansRaw}" is not a valid integer/numeric answer.`); continue; }
+      questions.push({ type: 'integer', text, options: [], correct: num, marks });
+    } else if(type === 'short'){
+      questions.push({ type: 'short', text, options: [], correct: ansRaw, marks });
+    } else if(type === 'true_false'){
+      const low = ansRaw.toLowerCase();
+      let idx = -1;
+      if(['true', 't', '1', 'a', 'yes'].includes(low)) idx = 0;
+      else if(['false', 'f', '0', '2', 'b', 'no'].includes(low)) idx = 1;
+      if(idx < 0){ errors.push(`Row ${rowNum}: Invalid True/False answer "${ansRaw}". Use True or False.`); continue; }
+      questions.push({ type: 'true_false', text, options: ['True', 'False'], correct: idx, marks });
+    } else if(type === 'msq'){
+      if(opts.length < 2 || opts.some(o => !o)){ errors.push(`Row ${rowNum} (msq): Fill at least 2 options with no blank gaps.`); continue; }
+      const tokens = ansRaw.split(/[,;|]+/).map(x => x.trim()).filter(Boolean);
+      const idxs = [...new Set(tokens.map(tok => resolveOptionIndex(tok, opts)).filter(idx => idx >= 0))].sort((a, b) => a - b);
+      if(!idxs.length || idxs.length !== tokens.length){
+        errors.push(`Row ${rowNum} (msq): Could not match answer "${ansRaw}" to provided options.`);
+        continue;
+      }
+      questions.push({ type: 'msq', text, options: opts, correct: idxs, marks });
+    } else {
+      if(opts.length < 2 || opts.some(o => !o)){ errors.push(`Row ${rowNum} (mcq): Fill at least 2 options with no blank gaps.`); continue; }
+      const idx = resolveOptionIndex(ansRaw, opts);
+      if(idx < 0){ errors.push(`Row ${rowNum} (mcq): Could not match answer "${ansRaw}" to options A–${String.fromCharCode(64 + opts.length)}.`); continue; }
+      questions.push({ type: 'mcq', text, options: opts, correct: idx, marks });
+    }
+    summary.total++;
+    summary[type]++;
+  }
+  return { questions, errors, summary };
+}
+
+export function evalTestAttemptAnswer(q, userAns, keyAns){
+  const type = (q && q.type) || 'mcq';
+  if(type === 'msq'){
+    if(!Array.isArray(userAns) || !userAns.length) return { answered: false, correct: false };
+    const norm = arr => [...new Set((Array.isArray(arr) ? arr : [arr])
+      .filter(v => v !== '' && v !== null && v !== undefined && Number.isInteger(Number(v)))
+      .map(Number))].sort((a, b) => a - b);
+    const u = norm(userAns);
+    if(!u.length) return { answered: false, correct: false };
+    const k = norm(keyAns);
+    return { answered: true, correct: k.length > 0 && u.length === k.length && u.every((v, i) => v === k[i]) };
+  }
+  if(type === 'integer'){
+    if(userAns === undefined || userAns === null || typeof userAns === 'object' || typeof userAns === 'boolean') return { answered: false, correct: false };
+    const rawU = String(userAns).trim();
+    if(!rawU) return { answered: false, correct: false };
+    const uNum = Number(rawU), kNum = Number(String(keyAns ?? '').trim());
+    return { answered: true, correct: Number.isFinite(uNum) && Number.isFinite(kNum) && Math.abs(uNum - kNum) < 1e-9 };
+  }
+  if(type === 'short'){
+    if(userAns === undefined || userAns === null || typeof userAns === 'object' || typeof userAns === 'boolean') return { answered: false, correct: false };
+    const normStr = s => String(s ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
+    const uStr = normStr(userAns);
+    if(!uStr) return { answered: false, correct: false };
+    const accepted = String(keyAns ?? '').split('|').map(normStr).filter(Boolean);
+    return { answered: true, correct: accepted.includes(uStr) };
+  }
+  if(userAns === undefined || userAns === null || userAns === '' || !Number.isInteger(Number(userAns))) return { answered: false, correct: false };
+  return { answered: true, correct: Number(userAns) === Number(keyAns) };
+}
+
 export async function getTestMeta(hid){ try { const s = await FS.getDoc(FS.doc(db, 'hkTests', hid)); return s.exists() ? { id: s.id, ...s.data() } : null; } catch { return null; } }
 export async function getTestKeys(hid){ try { const s = await FS.getDoc(FS.doc(db, 'hkTestKeys', hid)); return s.exists() ? s.data() : null; } catch { return null; } }
 export async function saveTest(h, user, meta, questions){
   const ownerUid = h.hostUid || user.uid;
-  const answers = {}, qs = questions.map((q, i) => { const id = q.id || 'q' + (i + 1); answers[id] = +q.correct; return { id, text: q.text.trim(), options: q.options.map(o => o.trim()), marks: +q.marks || 1 }; });
+  const reservedIds = new Set(questions.map(q => String(q?.id || '').trim()).filter(Boolean));
+  const usedIds = new Set();
+  let seq = 1;
+  const answers = {}, qs = questions.map(rawQ => {
+    const q = normalizeTestQuestion(rawQ);
+    let id = String(q.id || '').trim();
+    if(!id || usedIds.has(id)){
+      while(usedIds.has('q' + seq) || reservedIds.has('q' + seq)) seq++;
+      id = 'q' + seq;
+    }
+    usedIds.add(id);
+    answers[id] = q.correct;
+    return { id, type: q.type, text: q.text, options: q.options, marks: q.marks };
+  });
   await FS.setDoc(FS.doc(db, 'hkTestKeys', h.id), { hostUid: ownerUid, questions: qs, answers });
   await FS.setDoc(FS.doc(db, 'hkTests', h.id), { hostUid: ownerUid, hackathonId: h.id, title: meta.title, durationMin: +meta.durationMin || 30, startMs: meta.startMs || 0, endMs: meta.endMs || 0, resultRevealMs: +meta.resultRevealMs || 0, count: qs.length, total: qs.reduce((s, q) => s + q.marks, 0), updatedAtMs: Date.now() });
 }
