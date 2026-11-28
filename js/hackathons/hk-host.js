@@ -10,7 +10,11 @@ const { $, $$, esc, icons, toast, modal, FS } = C;
    ===================================================================== */
 export async function hostDash(cx){
   const { S, view } = cx;
+  const freshHk = await C.refreshHkProfile(S.user.uid).catch(() => null);
+  if(cx.stale()) return;
+  if(freshHk) S.hk = freshHk;
   const blocked = !!(S.hk?.hostBlocked || S.hk?.banned) && !C.isStaff(S.site);
+  const trusted = C.isStaff(S.site) || C.isTrustedHost(S.hk);
   const mine = await cx.refreshMine(); if(cx.stale()) return;
   const now = Date.now();
   const liveN = mine.filter(h => h.status === 'approved' && !(h.endMs && now > h.endMs)).length;
@@ -59,7 +63,7 @@ export async function hostDash(cx){
   </section>`;
 
   view.innerHTML = `<div class="hk-view">
-    <div class="hk-page-h"><div><span class="hk-eyebrow" style="color:var(--hk-gold)">Host dashboard</span><h1>Your hackathons</h1><p>Create, get approved, go live and manage registrations.</p></div>${blocked ? `<button type="button" class="hk-btn" data-blocked-info><i data-lucide="shield-alert"></i>Creation paused</button>` : `<a class="hk-btn gold lg" href="#/host/new"><i data-lucide="circle-plus"></i>Create hackathon</a>`}</div>
+    <div class="hk-page-h"><div><span class="hk-eyebrow" style="color:var(--hk-gold)">Host dashboard</span><h1>Your hackathons</h1><p>${blocked ? 'Hosting actions are currently paused for this account.' : trusted ? 'First-time approval verified · edits & new hackathons go live immediately.' : 'Create and submit your first hackathon for one-time admin approval.'}</p></div>${blocked ? `<button type="button" class="hk-btn" data-blocked-info><i data-lucide="shield-alert"></i>Creation paused</button>` : `<a class="hk-btn gold lg" href="#/host/new"><i data-lucide="circle-plus"></i>Create hackathon</a>`}</div>
     ${blockedBanner}
     ${needSetup ? `<div class="hk-banner"><i data-lucide="building-2" style="width:28px;height:28px;color:var(--hk-gold)"></i><div class="grow"><b>Finish your host profile</b><div class="hk-sm hk-muted">Add your organisation / club name and a contact number so participants and admins can trust your events.</div></div><button class="hk-btn gold sm" data-setup>Complete now</button></div>` : ''}
     <div class="hk-kpis">
@@ -257,6 +261,9 @@ const SUGGEST = ['AI/ML', 'Web', 'App', 'IoT', 'Web3', 'Open Innovation', 'Cyber
 
 export async function wizard(cx, id){
   const { S, view } = cx;
+  const freshHk = await C.refreshHkProfile(S.user.uid).catch(() => null);
+  if(cx.stale()) return;
+  if(freshHk) S.hk = freshHk;
   const hk = S.hk || {};
   const blocked = !!(hk.hostBlocked || hk.banned) && !C.isStaff(S.site);
   if(blocked && !id){
@@ -290,6 +297,7 @@ export async function wizard(cx, id){
   }
   let step = 1, dirty = false, saving = false, errs = [];
   const live = D.status === 'approved';
+  const curPlan = () => C.resolvePublishStatus(D, hk, C.isStaff(S.site));
 
   /* --- tiny field builders --- */
   const attr = (k, t) => `data-k="${k}"${t ? ` data-t="${t}"` : ''}`;
@@ -429,11 +437,13 @@ export async function wizard(cx, id){
         <div><small>Organised by · live preview</small><b>${esc(hostOrgName)}</b>${hostOrgEmail ? `<span>${esc(hostOrgEmail)}</span>` : ''}</div>
       </div>
       <div class="hk-field"><label>FAQs <small>optional</small></label>${listEd('faqs', [{ f: 'q', ph: 'Question' }, { f: 'a', ph: 'Answer', area: true }], 'Add FAQ')}</div></div>`,
-    6: () => { errs = C.validateForSubmit({ ...D, agree: true }); const ok = !errs.length;
-      return `<h2 style="margin-bottom:4px">Review & submit</h2><p class="hk-muted hk-sm" style="margin-bottom:18px">${live ? 'Saving updated details will re-verify your live listing.' : 'Check your details carefully before submitting your hackathon.'}</p>
+    6: () => { errs = C.validateForSubmit({ ...D, agree: true }); const ok = !errs.length; const plan = curPlan(); const direct = plan.status === 'approved';
+      return `<h2 style="margin-bottom:4px">Review & ${direct ? 'publish' : 'submit'}</h2><p class="hk-muted hk-sm" style="margin-bottom:18px">${live ? 'Review your changes before updating the live listing.' : direct ? 'Check your details carefully before publishing live.' : 'Check your details carefully before submitting for admin approval.'}</p>
       <div class="hk-form">${blocked ? `<div class="hk-msg err"><i data-lucide="shield-alert"></i><span><b>Hosting paused:</b> You cannot publish or submit drafts until admin restores your access. Email support@campusconnectone.online.</span></div>` : ''}
-      <div class="hk-card-s" style="padding:16px"><b>Checklist</b><div class="hk-checklist" style="margin-top:10px">${ok ? '<div class="ok"><i data-lucide="circle-check"></i>Everything looks good. Ready to submit.</div>' : errs.map(e => `<div class="no"><i data-lucide="circle-x"></i><span>${esc(e.msg)} · <a href="#" data-jump="${e.step}">fix in step ${e.step}</a></span></div>`).join('')}</div></div>
-      ${live ? '<div class="hk-banner" style="margin:0"><i data-lucide="triangle-alert" style="color:var(--hk-warn)"></i><div class="grow"><b>This hackathon is live</b><div class="hk-sm hk-muted">Updated details are verified before returning to the live feed.</div></div></div>' : ''}
+      <div class="hk-card-s" style="padding:16px"><b>Checklist</b><div class="hk-checklist" style="margin-top:10px">${ok ? `<div class="ok"><i data-lucide="circle-check"></i>Everything looks good. Ready to ${live ? 'save changes' : direct ? 'publish live' : 'submit for approval'}.</div>` : errs.map(e => `<div class="no"><i data-lucide="circle-x"></i><span>${esc(e.msg)} · <a href="#" data-jump="${e.step}">fix in step ${e.step}</a></span></div>`).join('')}</div></div>
+      ${live && !blocked ? '<div class="hk-banner" style="margin:0"><i data-lucide="radio" style="color:var(--hk-ok)"></i><div class="grow"><b>This hackathon is live</b><div class="hk-sm hk-muted">Updated details publish directly and stay live — no admin re-approval needed.</div></div></div>' : ''}
+      ${!live && direct && !blocked ? '<div class="hk-banner" style="margin:0"><i data-lucide="badge-check" style="color:var(--hk-ok)"></i><div class="grow"><b>Direct publishing active</b><div class="hk-sm hk-muted">Your first hackathon is already approved, so this event goes live immediately without waiting for admin approval.</div></div></div>' : ''}
+      ${!live && !direct && !blocked ? `<div class="hk-banner" style="margin:0"><i data-lucide="shield-check" style="color:var(--hk-gold)"></i><div class="grow"><b>One-time admin approval</b><div class="hk-sm hk-muted">${['rejected', 'changes_requested'].includes(D.status) ? 'Please address the admin note above and resubmit for approval.' : 'First-time publishing (or publishing after an account block) requires one-time admin approval. Future edits and new events publish directly once approved.'}</div></div></div>` : ''}
       <label class="hk-check"><input type="checkbox" ${attr('agree', 'bool')} ${D.agree ? 'checked' : ''}><span>I confirm the details are accurate, I'm authorised to host this event and I'll follow the platform's community guidelines.</span></label></div>`; }
   }[n]());
   const locText = () => D.lat != null ? `<span style="color:var(--hk-ok);font-weight:700"><i data-lucide="circle-check" class="hk-ic" style="vertical-align:-4px"></i> Located · ${(+D.lat).toFixed(4)}, ${(+D.lng).toFixed(4)}</span>` : '<span class="hk-muted">Not located yet. Tap “Locate venue” so nearby students can find you.</span>';
@@ -451,8 +461,11 @@ export async function wizard(cx, id){
   const paintStep = () => {
     $$('#stepper button').forEach((b, i) => { b.classList.toggle('on', i + 1 === step); b.classList.toggle('done', i + 1 < step); });
     const last = step === 6;
+    const plan = curPlan();
+    const direct = plan.status === 'approved';
+    const submitLbl = blocked ? 'Publishing paused' : live ? 'Save changes' : direct ? 'Publish live' : 'Submit for approval';
     $('#stepBody').innerHTML = body(step) + `<div class="hk-wiz-nav"><div style="display:flex;gap:8px">${step > 1 ? '<button type="button" class="hk-btn" data-go="-1"><i data-lucide="arrow-left"></i>Back</button>' : ''}${!live && !blocked ? '<button type="button" class="hk-btn ghost" data-save>Save draft</button>' : ''}</div>
-      ${last ? `<button type="button" class="hk-btn gold lg" data-submit ${blocked ? 'disabled title="Hosting paused — publishing disabled"' : ''}><i data-lucide="send"></i>${blocked ? 'Publishing paused' : live ? 'Save & resubmit' : 'Submit for approval'}</button>` : '<button type="button" class="hk-btn primary" data-go="1">Next<i data-lucide="arrow-right"></i></button>'}</div>`;
+      ${last ? `<button type="button" class="hk-btn gold lg" data-submit ${blocked ? 'disabled title="Hosting paused — publishing disabled"' : ''}><i data-lucide="send"></i>${submitLbl}</button>` : '<button type="button" class="hk-btn primary" data-go="1">Next<i data-lucide="arrow-right"></i></button>'}</div>`;
     preview(); icons();
     $('#stepper button.on')?.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' });
   };
@@ -466,11 +479,18 @@ export async function wizard(cx, id){
     }
     if(saving) return false; saving = true;
     try {
-      const status = kind === 'submit' ? 'pending' : (['approved', 'pending'].includes(D.status) ? D.status : 'draft');
-      if(kind === 'submit'){ await C.submitForApproval({ ...D, agree: true }, S.user, S.hk); D.status = 'pending'; D.adminNote = ''; }
-      else { await C.saveHackathon({ ...D, status }, S.user, S.hk); D.status = status; }
+      if(kind === 'submit'){
+        const res = await C.submitForApproval({ ...D, agree: true }, S.user, S.hk, { isStaff: C.isStaff(S.site) });
+        D.status = res.status;
+        if(res.status === 'pending') D.adminNote = '';
+        if(res.approvedAtMs) D.approvedAtMs = res.approvedAtMs;
+      } else {
+        const status = ['approved', 'pending'].includes(D.status) ? D.status : 'draft';
+        await C.saveHackathon({ ...D, status }, S.user, S.hk);
+        D.status = status;
+      }
       if(isNew){ isNew = false; try { localStorage.removeItem(BK); } catch {} }
-      dirty = false; S.mine = null; return true;
+      dirty = false; S.mine = null; S.all = null; return true;
     } catch(e){
       if(e.errs){ errs = e.errs; throw e; }
       toast(/permission|insufficient/i.test(e.message) ? 'Could not save. Hackathon rules may not be deployed yet.' : e.message, 'error'); return false;
@@ -602,8 +622,14 @@ export async function wizard(cx, id){
     if(sb){
       if(blocked) return toast('Hosting is paused. You cannot publish or submit drafts.', 'error');
       if(!D.agree){ errs = C.validateForSubmit(D); }
-      sb.disabled = true; const o = sb.innerHTML; sb.innerHTML = '<span class="hk-spin"></span> Submitting…';
-      try { if(await persist('submit')){ toast(live ? 'Resubmitted for approval' : 'Submitted for approval. We will notify you.'); cx.nav(cx.backHash || '#/host'); } }
+      const plan = curPlan();
+      sb.disabled = true; const o = sb.innerHTML; sb.innerHTML = `<span class="hk-spin"></span> ${plan.status === 'approved' ? (live ? 'Saving…' : 'Publishing…') : 'Submitting…'}`;
+      try {
+        if(await persist('submit')){
+          toast(live ? 'Live hackathon updated!' : D.status === 'approved' ? 'Hackathon published and live!' : 'Submitted for approval. We will notify you.');
+          cx.nav(cx.backHash || '#/host');
+        }
+      }
       catch(err){ if(err.errs){ toast('Please complete the checklist first.', 'error'); step = 6; paintStep(); } }
       sb.disabled = false; sb.innerHTML = o; icons();
     }

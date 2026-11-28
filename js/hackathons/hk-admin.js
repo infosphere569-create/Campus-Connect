@@ -314,7 +314,7 @@ async function decide(id, decision){
   if(!can('approve')) return toast('Permission required: Approve & Decisions', 'error');
   const h = S.all.find(x => x.id === id); if(!h) return;
   const needNote = decision !== 'approved', label = { approved: 'Approve', changes_requested: 'Request changes', rejected: 'Reject' }[decision];
-  modal(`${label} · ${h.title}`, `<form class="hk-form" id="dec"><p class="hk-sm hk-muted">${decision === 'approved' ? 'This makes the hackathon visible to all students immediately and adds it to the Approved section.' : 'The host will see your note and be notified.'}</p>
+  modal(`${label} · ${h.title}`, `<form class="hk-form" id="dec"><p class="hk-sm hk-muted">${decision === 'approved' ? 'This makes the hackathon visible to all students immediately, adds it to the Approved section, and lets this host publish edits and new events directly unless blocked.' : 'The host will see your note and be notified.'}</p>
     <div class="hk-field"><label>${needNote ? 'Note to host' : 'Note to host <small>optional</small>'}</label><textarea class="hk-textarea" name="note" maxlength="600" ${needNote ? 'required' : ''} placeholder="${decision === 'rejected' ? 'Why is this not approved?' : decision === 'changes_requested' ? 'What should the host fix?' : 'e.g. Looks great!'}"></textarea></div>
     ${decision === 'approved' ? '<label class="hk-check"><input type="checkbox" name="feat"><span>Feature this hackathon (boosts it in Trending)</span></label><label class="hk-check"><input type="checkbox" name="ver" checked><span>Mark host as verified</span></label>' : ''}
     <button class="hk-btn ${decision === 'rejected' ? 'danger' : 'primary'} lg block" type="submit">${label}</button></form>`, { onMount(b, close){
@@ -325,9 +325,13 @@ async function decide(id, decision){
       try {
         const now = Date.now();
         const patch = { status: decision, adminNote: note, reviewedBy: S.user.uid, reviewedAtMs: now, updatedAtMs: now, updatedAt: FS.serverTimestamp() };
-        if(decision === 'approved'){ patch.featured = !!fd.get('feat'); patch.approvedAtMs = now; if(fd.get('ver')) patch.hostVerified = true; }
+        if(decision === 'approved'){ patch.featured = !!fd.get('feat'); patch.approvedAtMs = h.approvedAtMs || now; if(fd.get('ver')) patch.hostVerified = true; }
         await FS.updateDoc(FS.doc(C.db, 'hkHackathons', id), patch);
-        if(decision === 'approved' && fd.get('ver')) FS.updateDoc(FS.doc(C.db, 'hkProfiles', h.hostUid), { hostVerified: true }).catch(() => {});
+        if(decision === 'approved' && h.hostUid){
+          const profPatch = { uid: h.hostUid, hostAutoApprove: true, updatedAt: FS.serverTimestamp() };
+          if(fd.get('ver')) profPatch.hostVerified = true;
+          await FS.setDoc(FS.doc(C.db, 'hkProfiles', h.hostUid), profPatch, { merge: true }).catch(() => {});
+        }
         await C.notify({ toUid: h.hostUid, fromUid: S.user.uid, hackathonId: id, type: decision, title: decision === 'approved' ? 'Your hackathon is live!' : decision === 'rejected' ? 'Hackathon not approved' : 'Changes requested', body: `${h.title}${note ? ': ' + note : ' has been approved and is now visible to students.'}` }).catch(() => {});
         C.audit(S.user.uid, `hackathon.${decision}`, id, { title: h.title, note });
         close(); toast(`${label}d`.replace('Request changesd', 'Changes requested').replace('Rejectd', 'Rejected').replace('Approved', 'Approved')); await reload();
@@ -1161,10 +1165,15 @@ function editParticipantModal(p){
 async function hostFlag(uid, data, action, msg){
   if(!isAdmin()) return toast('Only platform admins can change host status.', 'error');
   try {
-    await FS.setDoc(FS.doc(C.db, 'hkProfiles', uid), { uid, ...data, updatedAt: FS.serverTimestamp() }, { merge: true });
+    const patch = { ...data };
+    if(patch.hostBlocked === true){
+      patch.hostAutoApprove = false;
+      patch.hostVerified = false;
+    }
+    await FS.setDoc(FS.doc(C.db, 'hkProfiles', uid), { uid, ...patch, updatedAt: FS.serverTimestamp() }, { merge: true });
     const meta = action === 'host.verify'
-      ? { type: 'verified', title: data.hostVerified ? 'Host profile verified' : 'Host verification updated', body: data.hostVerified ? 'Your organiser profile now carries the verified host badge.' : 'Your verified host badge was removed.' }
-      : { type: data.hostBlocked ? 'rejected' : 'approved', title: data.hostBlocked ? 'Hosting paused' : 'Hosting access restored', body: data.hostBlocked ? 'Your hosting access has been paused by an admin.' : 'Your hosting access has been restored.' };
+      ? { type: 'verified', title: patch.hostVerified ? 'Host profile verified' : 'Host verification updated', body: patch.hostVerified ? 'Your organiser profile now carries the verified host badge.' : 'Your verified host badge was removed.' }
+      : { type: patch.hostBlocked ? 'rejected' : 'approved', title: patch.hostBlocked ? 'Hosting paused' : 'Hosting access restored', body: patch.hostBlocked ? 'Your hosting access has been paused by an admin. After access is restored, your next hackathon creation will require admin approval.' : 'Your hosting access has been restored. Your next hackathon publish will require one-time admin approval.' };
     C.notify({ toUid: uid, fromUid: S.user.uid, ...meta }).catch(() => {});
     C.audit(S.user.uid, action, uid); toast(msg); await reload();
   } catch(e){ toast(e.message, 'error'); }
@@ -1175,8 +1184,8 @@ function toggleBan(uid, roleKind, ban, label){
   const isHost = roleKind === 'host';
   modal(`${ban ? 'Ban' : 'Unban'} ${isHost ? 'Host' : 'Participant'} · ${label}`, `<form class="hk-form" id="banForm">
     <p class="hk-sm hk-muted">${ban
-      ? (isHost ? 'Banning stops this host from creating new hackathons or publishing drafts, while keeping their existing dashboard visible.' : 'Banning prevents this participant from participating in new hackathons or being added to teams.')
-      : 'Restoring removes the ban and lets this account participate normally.'}</p>
+      ? (isHost ? 'Banning stops this host from creating new hackathons or publishing drafts, resets direct-publish approval so future first-time creation requires admin approval if restored, and keeps their existing dashboard visible.' : 'Banning prevents this participant from participating in new hackathons or being added to teams.')
+      : (isHost ? 'Restoring removes the block and lets this host create hackathons again. Their first newly published hackathon will require one-time admin approval.' : 'Restoring removes the ban and lets this account participate normally.')}</p>
     ${ban ? '<div class="hk-field"><label>Reason <small>optional, shown to user</small></label><input class="hk-input" name="reason" maxlength="200" placeholder="e.g. Policy violation / spam"></div>' : ''}
     <button type="submit" class="hk-btn ${ban ? 'danger' : 'primary'} lg block">${ban ? 'Confirm Ban' : 'Confirm Unban'}</button>
   </form>`, {
@@ -1187,7 +1196,7 @@ function toggleBan(uid, roleKind, ban, label){
         const btn = $('button[type=submit]', b); btn.disabled = true; btn.innerHTML = '<span class="hk-spin"></span> Updating…';
         try {
           const patchData = isHost
-            ? { uid, hostBlocked: ban, banned: ban, banReason: ban ? reason : '', updatedAt: FS.serverTimestamp() }
+            ? { uid, hostBlocked: ban, banned: ban, banReason: ban ? reason : '', ...(ban ? { hostAutoApprove: false, hostVerified: false } : {}), updatedAt: FS.serverTimestamp() }
             : { uid, participantBlocked: ban, banned: ban, banReason: ban ? reason : '', updatedAt: FS.serverTimestamp() };
           await FS.setDoc(FS.doc(C.db, 'hkProfiles', uid), patchData, { merge: true });
           if(!isHost){

@@ -197,6 +197,34 @@ export function watchUser(cb){
   });
 }
 
+export async function refreshHkProfile(uid){
+  if(!uid) return null;
+  try {
+    const s = await freshGetDoc(FS.doc(db, 'hkProfiles', uid));
+    return s.exists() ? { uid: s.id, ...s.data() } : null;
+  } catch { return null; }
+}
+
+export function isTrustedHost(hk = {}){
+  if(!hk || hk.hostBlocked || hk.banned) return false;
+  if(hk.hostAutoApprove === true) return true;
+  if(hk.hostAutoApprove === false) return false;
+  return !!hk.hostVerified;
+}
+
+export function resolvePublishStatus(h = {}, hk = {}, isStaffUser = false){
+  const blocked = !!(hk?.hostBlocked || hk?.banned) && !isStaffUser;
+  if(blocked) return { status: 'pending', direct: false, isLiveEdit: false, blocked: true };
+  if(['rejected', 'changes_requested'].includes(h.status)){
+    return { status: 'pending', direct: false, isLiveEdit: false, blocked: false };
+  }
+  if(h.status === 'approved'){
+    return { status: 'approved', direct: true, isLiveEdit: true, blocked: false };
+  }
+  const trusted = isStaffUser || isTrustedHost(hk);
+  return { status: trusted ? 'approved' : 'pending', direct: trusted, isLiveEdit: false, blocked: false };
+}
+
 export async function ensureHkProfile(user, site, role, extra = {}){
   const rf = FS.doc(db, 'hkProfiles', user.uid);
   const snap = await safeGetDoc(rf);
@@ -206,7 +234,7 @@ export async function ensureHkProfile(user, site, role, extra = {}){
       photoURL: user.photoURL || site?.photoURL || '', college: extra.college || site?.college || '', city: extra.city || '',
       course: site?.course || '', branch: site?.branch || '', year: site?.year || '', bio: site?.bio || '',
       github: site?.githubURL || '', linkedin: site?.linkedinURL || '', portfolio: site?.websiteURL || '',
-      phone: '', org: '', roles: [role], activeRole: role, hostVerified: false, hostBlocked: false, onboarded: false, hostOnboarded: false,
+      phone: '', org: '', roles: [role], activeRole: role, hostVerified: false, hostAutoApprove: false, hostBlocked: false, onboarded: false, hostOnboarded: false,
       createdAtMs: Date.now(), createdAt: FS.serverTimestamp(), updatedAt: FS.serverTimestamp()
     };
     await FS.setDoc(rf, data);
@@ -569,7 +597,7 @@ export function validateForSubmit(h){
   need(h.lat != null && h.lng != null, 3, 'Locate the venue so nearby students can find it');
   need(h.startMs && h.endMs && h.endMs > h.startMs, 3, 'Set valid start and end dates');
   need(h.regDeadlineMs && h.startMs && h.regDeadlineMs <= h.startMs, 3, 'Registration deadline must be on/before the start');
-  need(h.startMs > Date.now(), 3, 'Start date must be in the future');
+  need(h.status === 'approved' || h.startMs > Date.now(), 3, 'Start date must be in the future');
   need(/^\S+@\S+\.\S+$/.test(h.contactEmail || h.hostEmail || h.organiser?.email || ''), 5, 'Add a valid contact email');
   need((h.rounds || []).every(r => !r.name || (r.startMs ? r.endMs > r.startMs : true)), 4, 'Each round must end after it starts');
   need(!(h.submission?.open) || (h.submission?.deadlineMs > 0), 4, 'Set a project submission deadline (or switch submissions off)');
@@ -577,10 +605,27 @@ export function validateForSubmit(h){
   return e;
 }
 
-export async function submitForApproval(h, user, hk){
+export async function submitForApproval(h, user, hk, opts = {}){
   const errs = validateForSubmit(h);
   if(errs.length) throw Object.assign(new Error('Complete the highlighted items first.'), { errs });
-  await saveHackathon({ ...h, status: 'pending', adminNote: '', submittedAtMs: Date.now() }, user, hk);
+  const plan = resolvePublishStatus(h, hk, !!opts.isStaff);
+  if(plan.blocked) throw new Error('Hosting is paused by admin. You cannot publish or submit hackathons.');
+  const now = Date.now();
+  const next = {
+    ...h,
+    status: plan.status,
+    updatedAtMs: now
+  };
+  if(plan.status === 'approved'){
+    next.approvedAtMs = h.approvedAtMs || now;
+    next.reviewedAtMs = h.reviewedAtMs || now;
+    if(!plan.isLiveEdit) next.submittedAtMs = h.submittedAtMs || now;
+  } else {
+    next.adminNote = '';
+    next.submittedAtMs = now;
+  }
+  await saveHackathon(next, user, hk);
+  return { status: plan.status, direct: plan.direct, isLiveEdit: plan.isLiveEdit, approvedAtMs: next.approvedAtMs || 0 };
 }
 
 export async function myRegistrations(uid){ return mapDocs(await FS.getDocs(FS.query(FS.collection(db, 'hkRegistrations'), FS.where('uid', '==', uid), FS.limit(200)))).sort((a, b) => b.createdAtMs - a.createdAtMs); }

@@ -465,6 +465,16 @@ service cloud.firestore {
     function hkSubAdminPerm(perm) {
       return isHkSubAdmin() && get(/databases/$(database)/documents/hkSubAdmins/$(request.auth.uid)).data.get('permissions', {}).get(perm, false) == true;
     }
+    function isTrustedHkHost(uid) {
+      let p = hkProfile(uid);
+      return exists(/databases/$(database)/documents/hkProfiles/$(uid))
+        && p.get('hostBlocked', false) == false
+        && p.get('banned', false) == false
+        && (
+          p.get('hostAutoApprove', null) == true
+          || (p.get('hostAutoApprove', null) == null && p.get('hostVerified', false) == true)
+        );
+    }
 
     match /hkSubAdmins/{uid} {
       allow read: if signedIn();
@@ -479,23 +489,30 @@ service cloud.firestore {
             && exists(/databases/$(database)/documents/hkProfiles/$(request.auth.uid))
             && hkProfile(request.auth.uid).hostOnboarded == true);
 
-      // A user can only create their own profile and cannot self-verify or self-unblock.
-      allow create: if self(uid)
-        && request.resource.data.uid == uid
-        && request.resource.data.hostVerified == false
-        && request.resource.data.hostBlocked == false
-        && request.resource.data.get('participantBlocked', false) == false
-        && request.resource.data.get('banned', false) == false;
+      // A user can only create their own profile and cannot self-verify, self-approve, or self-unblock.
+      allow create: if (self(uid)
+          && request.resource.data.uid == uid
+          && request.resource.data.hostVerified == false
+          && request.resource.data.hostBlocked == false
+          && request.resource.data.get('hostAutoApprove', false) == false
+          && request.resource.data.get('participantBlocked', false) == false
+          && request.resource.data.get('banned', false) == false)
+        || ((admin() || staff() || hkSubAdminPerm('approve'))
+            && request.resource.data.uid == uid
+            && request.resource.data.keys().hasOnly(['uid', 'hostVerified', 'hostAutoApprove', 'updatedAt']));
 
       // Owner may edit their profile but never the trust/ban flags; platform admin or authorized sub-admin can update.
       allow update: if (self(uid)
           && request.resource.data.hostVerified == resource.data.hostVerified
           && request.resource.data.hostBlocked == resource.data.hostBlocked
+          && request.resource.data.get('hostAutoApprove', false) == resource.data.get('hostAutoApprove', false)
           && request.resource.data.get('participantBlocked', false) == resource.data.get('participantBlocked', false)
           && request.resource.data.get('banned', false) == resource.data.get('banned', false))
         || admin()
         || hkSubAdminPerm('ban_unban')
-        || hkSubAdminPerm('edit_profile');
+        || hkSubAdminPerm('edit_profile')
+        || ((staff() || hkSubAdminPerm('approve'))
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['uid', 'hostVerified', 'hostAutoApprove', 'updatedAt']));
 
       allow delete: if admin();
     }
@@ -514,7 +531,10 @@ service cloud.firestore {
 
       allow create: if signedIn()
         && request.resource.data.hostUid == request.auth.uid
-        && request.resource.data.status in ['draft', 'pending']
+        && (
+          request.resource.data.status in ['draft', 'pending']
+          || (request.resource.data.status == 'approved' && (isTrustedHkHost(request.auth.uid) || staff()))
+        )
         && request.resource.data.regCount == 0
         && request.resource.data.featured == false
         && request.resource.data.hostVerified == hkProfile(request.auth.uid).get('hostVerified', false)
@@ -530,17 +550,20 @@ service cloud.firestore {
             && resource.data.status != 'closed'
             && hkProfile(request.auth.uid).get('hostBlocked', false) == false
             && hkProfile(request.auth.uid).get('banned', false) == false
+            && hkProfile(resource.data.hostUid).get('hostBlocked', false) == false
+            && hkProfile(resource.data.hostUid).get('banned', false) == false
             && request.resource.data.get('regCount', 0) == resource.data.get('regCount', 0)
-            && request.resource.data.featured == resource.data.featured
-            && request.resource.data.hostVerified == resource.data.hostVerified
+            && request.resource.data.get('featured', false) == resource.data.get('featured', false)
+            && request.resource.data.get('hostVerified', false) == resource.data.get('hostVerified', false)
             && request.resource.data.get('coHostEmails', []) == resource.data.get('coHostEmails', [])
             && request.resource.data.get('coHostUids', []) == resource.data.get('coHostUids', [])
             && (
               request.resource.data.status in ['draft', 'pending']
-              || (resource.data.status == 'approved'
+              || (resource.data.status == 'approved' && request.resource.data.status == 'approved')
+              || (resource.data.status in ['draft', 'pending']
                   && request.resource.data.status == 'approved'
-                  && request.resource.data.diff(resource.data).affectedKeys()
-                       .hasOnly(['registrationClosed', 'announcement', 'announcementAtMs', 'autoEmail', 'rounds', 'submission', 'updatedAtMs', 'updatedAt'])))
+                  && isTrustedHkHost(resource.data.hostUid))
+            )
           )
         // Primary owner managing collaborator emails / UIDs for shared access.
         || (signedIn()
