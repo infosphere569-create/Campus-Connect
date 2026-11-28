@@ -16,8 +16,8 @@ export function countdownHtml(h, reg = null, gold = false){
 export function startCountdowns(root = document){
   const tick = () => {
     const now = Date.now();
-    root.querySelectorAll('[data-countdown]').forEach(el => {
-      const target = +el.dataset.countdown;
+    root.querySelectorAll('[data-countdown],[data-cd]').forEach(el => {
+      const target = +(el.dataset.countdown || el.dataset.cd);
       el.textContent = target > now ? countdownText(target, now) : '00h 00m 00s';
     });
   };

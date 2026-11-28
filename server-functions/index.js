@@ -243,9 +243,9 @@ const wrap=fn=>async(request)=>{
   }
 };
 
-exports.hkNotifyTeam=onCall({cors:true,secrets:[SMTP_PASS]},wrap(r=>hk.notifyTeamCore({db,send,auth:r.auth,data:r.data})));
-exports.hkStartTest=onCall({cors:true},wrap(r=>hk.startTestCore({db,auth:r.auth,data:r.data})));
-exports.hkSubmitTest=onCall({cors:true},wrap(r=>hk.submitTestCore({db,auth:r.auth,data:r.data})));
+exports.hkNotifyTeam=onCall({cors:true,invoker:"public",secrets:[SMTP_PASS]},wrap(r=>hk.notifyTeamCore({db,send,auth:r.auth,data:r.data})));
+exports.hkStartTest=onCall({cors:true,invoker:"public"},wrap(r=>hk.startTestCore({db,auth:r.auth,data:r.data})));
+exports.hkSubmitTest=onCall({cors:true,invoker:"public"},wrap(r=>hk.submitTestCore({db,auth:r.auth,data:r.data})));
 exports.hkPublicStats=onCall({cors:true,invoker:"public"},wrap(()=>hk.publicStatsCore({db})));
 
 exports.hkOnRegistrationCreated=onDocumentCreated({document:"hkRegistrations/{id}",secrets:[SMTP_PASS]},async(event)=>{
@@ -264,7 +264,7 @@ exports.hkOnRegistrationUpdated=onDocumentUpdated({document:"hkRegistrations/{id
    ===================================================================== */
 const emailTriggers=require("./email-triggers");
 
-exports.previewOrSendAutoEmail=onCall({cors:true,secrets:[SMTP_PASS]},safe(async(request)=>{
+exports.previewOrSendAutoEmail=onCall({cors:true,invoker:"public",secrets:[SMTP_PASS]},safe(async(request)=>{
   const {uid:actor}=await requireStaff(request);
   const d=request.data||{};
   let payload=d.payload&&typeof d.payload==="object"?d.payload:{};

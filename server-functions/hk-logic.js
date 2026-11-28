@@ -92,16 +92,29 @@ async function onRegistrationUpdatedCore({ db, send, now = Date.now(), id, befor
 }
 
 /* ---------------- tests (screening quizzes) ---------------- */
-async function loadTestFor({ db, auth, hid, now }) {
+function toMsVal(v) {
+  if (!v) return 0;
+  if (typeof v === "number") return Number.isFinite(v) && v > 0 ? v : 0;
+  if (typeof v === "object") {
+    if (typeof v.toMillis === "function") return v.toMillis() || 0;
+    if (typeof v.seconds === "number") return v.seconds * 1000 + Math.round((v.nanoseconds || 0) / 1e6);
+  }
+  const n = new Date(v).getTime();
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+async function loadTestFor({ db, auth, hid, now, skipStartCheck = false, endGraceMs = 0 }) {
   if (!auth) throw new HkError("unauthenticated", "Sign in required.");
   const reg = await getDoc(db, "hkRegistrations", `${hid}_${auth.uid}`);
   if (!reg || reg.status === "rejected") throw new HkError("permission-denied", "Only registered participants can take this test.");
   const meta = await getDoc(db, "hkTests", hid);
   const keys = await getDoc(db, "hkTestKeys", hid);
   if (!meta || !keys || !Array.isArray(keys.questions) || !keys.questions.length) throw new HkError("not-found", "No test is set up for this hackathon.");
-  if (meta.startMs && now < meta.startMs) throw new HkError("failed-precondition", "The test has not started yet.");
-  if (meta.endMs && now > meta.endMs) throw new HkError("failed-precondition", "The test window is over.");
-  return { reg, meta, keys };
+  const startMs = toMsVal(meta.startMs);
+  const endMs = toMsVal(meta.endMs);
+  if (!skipStartCheck && startMs && now < startMs) throw new HkError("failed-precondition", "The test has not started yet.");
+  if (endMs && now > endMs + endGraceMs) throw new HkError("failed-precondition", "The test window is over.");
+  return { reg, meta, keys, startMs, endMs };
 }
 
 function isTestAnswerCorrect(q, userAns, keyAns) {
@@ -143,7 +156,7 @@ function isTestAnswerCorrect(q, userAns, keyAns) {
 
 async function startTestCore({ db, now = Date.now(), auth, data }) {
   const hid = clean(data && data.hackathonId, 200);
-  const { meta, keys } = await loadTestFor({ db, auth, hid, now });
+  const { meta, keys, endMs } = await loadTestFor({ db, auth, hid, now });
   const aid = `${hid}_${auth.uid}`;
   let att = await getDoc(db, "hkAttempts", aid);
   if (att && att.submittedAtMs) throw new HkError("already-exists", "You have already submitted this test.");
@@ -152,6 +165,9 @@ async function startTestCore({ db, now = Date.now(), auth, data }) {
     await db.collection("hkAttempts").doc(aid).set(att);
   }
   const limit = (+meta.durationMin || 30) * 60 * 1000;
+  const startedAtMs = toMsVal(att.startedAtMs) || now;
+  const rawDeadline = startedAtMs + limit;
+  const deadlineMs = endMs > 0 ? Math.min(rawDeadline, endMs) : rawDeadline;
   const questions = keys.questions.map(q => ({
     id: q.id,
     type: q.type || "mcq",
@@ -159,19 +175,28 @@ async function startTestCore({ db, now = Date.now(), auth, data }) {
     options: Array.isArray(q.options) ? q.options : [],
     marks: +q.marks || 1
   }));
-  return { questions, startedAtMs: att.startedAtMs, deadlineMs: Math.min(att.startedAtMs + limit, meta.endMs || Infinity), title: meta.title || "Screening test", resultRevealMs: +meta.resultRevealMs || 0 };
+  return {
+    questions,
+    startedAtMs,
+    deadlineMs,
+    endMs,
+    title: meta.title || "Screening test",
+    resultRevealMs: toMsVal(meta.resultRevealMs)
+  };
 }
 
 async function submitTestCore({ db, now = Date.now(), auth, data }) {
   const hid = clean(data && data.hackathonId, 200);
-  const { meta, keys } = await loadTestFor({ db, auth, hid, now: now - 60 * 1000 }); // 1 min grace after the window
+  const { meta, keys, endMs } = await loadTestFor({ db, auth, hid, now, skipStartCheck: true, endGraceMs: 2 * 60 * 1000 });
   const aid = `${hid}_${auth.uid}`;
   const att = await getDoc(db, "hkAttempts", aid);
   if (!att) throw new HkError("failed-precondition", "Start the test first.");
   if (att.submittedAtMs) throw new HkError("already-exists", "You have already submitted this test.");
   const limit = (+meta.durationMin || 30) * 60 * 1000;
-  if (now > att.startedAtMs + limit + 60 * 1000) throw new HkError("deadline-exceeded", "Time is up. Your attempt was not accepted.");
-  const ans = (data && data.answers) || {};
+  const startedAtMs = toMsVal(att.startedAtMs) || now;
+  const effectiveDeadline = endMs > 0 ? Math.min(startedAtMs + limit, endMs) : (startedAtMs + limit);
+  if (now > effectiveDeadline + 2 * 60 * 1000) throw new HkError("deadline-exceeded", "Time is up. Your attempt was not accepted.");
+  const ans = (data && data.answers && typeof data.answers === "object") ? data.answers : {};
   let score = 0, total = 0, correctCount = 0, wrongCount = 0, skippedCount = 0;
   for (const q of keys.questions) {
     const m = +q.marks || 1;
@@ -183,7 +208,10 @@ async function submitTestCore({ db, now = Date.now(), auth, data }) {
   }
   const tabSwitches = Math.max(0, Math.min(99, Number(data && data.tabSwitches) || 0));
   const submitReason = clean(data && data.submitReason, 30) || "manual";
-  await db.collection("hkAttempts").doc(aid).update({ answers: ans, score, total, correctCount, wrongCount, skippedCount, tabSwitches, submitReason, submittedAtMs: now });
+  await db.collection("hkAttempts").doc(aid).update({
+    answers: ans, score, total, correctCount, wrongCount, skippedCount,
+    tabSwitches, submitReason, pendingGrade: false, submittedAtMs: now
+  });
   return { score, total };
 }
 

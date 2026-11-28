@@ -35,6 +35,14 @@ export async function manage(cx, id){
       : (S.user?.uid === hostUid ? Promise.resolve(S.hk) : C.fetchParticipantProfile(hostUid).catch(() => null))
   ]);
   if(cx.stale()) return;
+  if(meta && keys?.questions?.length){
+    if(!Array.isArray(meta.questions) || !meta.questions.length){
+      C.syncTestPublicQuestions(id, keys.questions).catch(() => {});
+    }
+    if(atts.some(a => a && a.submittedAtMs && (a.pendingGrade || a.score == null))){
+      await C.gradePendingAttempts(keys, atts).catch(() => {});
+    }
+  }
 
   const org = {
     name: ownerProfile?.organiserName || ownerProfile?.displayName || S.hk?.organiserName || S.hk?.displayName || h.organiser?.name || S.site?.displayName || 'The organiser',
@@ -677,17 +685,21 @@ export async function manage(cx, id){
     const pendCount = regs.filter(r => r.status !== 'rejected' && !done.some(a => a.uid === r.uid)).length;
     const testQualCount = done.filter(a => ['shortlisted', 'selected'].includes(regOf(a.uid)?.status)).length;
     const rows = meta ? getFilteredTestRows() : [];
+    const nowMs = Date.now();
     const revMs = Number(meta?.resultRevealMs || 0);
-    const revScheduled = revMs > Date.now();
+    const revScheduled = revMs > nowMs;
+    const isUpcoming = !!(meta?.startMs && nowMs < meta.startMs);
+    const isClosed = !!(meta?.endMs && nowMs > meta.endMs);
 
     return `<div class="hk-stack">
       <div class="hk-card-s" style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:center">
         <div>
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
             <b>${meta ? esc(meta.title) : 'No screening test yet'}</b>
+            ${meta ? (isUpcoming ? `<span class="hk-chip sky">Opens ${C.fmtDT(meta.startMs)}</span>` : isClosed ? '<span class="hk-chip bad">Window Closed</span>' : '<span class="hk-chip">Test Live</span>') : ''}
             ${meta ? (revScheduled ? `<span class="hk-chip warn">Results hidden until ${C.fmtDT(revMs)}</span>` : '<span class="hk-chip">Results Visible</span>') : ''}
           </div>
-          <div class="hk-sm hk-muted">${meta ? `${meta.count} questions · ${meta.durationMin} min · ${meta.total} marks${meta.endMs ? ' · closes ' + C.fmtDT(meta.endMs) : ''}` : 'Create a timed test manually or upload a CSV (MCQ, Multiple Select, Integer, True/False, Short Answer).'}</div>
+          <div class="hk-sm hk-muted">${meta ? `${meta.count} questions · ${meta.durationMin} min · ${meta.total} marks${meta.startMs ? ' · opens ' + C.fmtDT(meta.startMs) : ''}${meta.endMs ? ' · closes ' + C.fmtDT(meta.endMs) : ''}${revMs ? ' · reveals ' + C.fmtDT(revMs) : ' · instant reveal'}` : 'Create a timed test manually or upload a CSV (MCQ, Multiple Select, Integer, True/False, Short Answer).'}</div>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
           ${revScheduled ? '<button type="button" class="hk-btn sm primary" data-revealtest><i data-lucide="eye"></i>Reveal Results Now</button>' : ''}
@@ -755,7 +767,7 @@ export async function manage(cx, id){
           <td>${r ? `<input type="checkbox" data-testsel="${esc(r.id)}" ${testSel.has(r.id) ? 'checked' : ''} aria-label="Select ${esc(r.name)}">` : ''}</td>
           <td>${a ? `<span class="hk-rank ${rankCls}">#${i + 1}</span>` : '<span class="hk-muted">—</span>'}</td>
           <td>${r ? `<button type="button" class="hk-rowlink" data-prof="${esc(r.id)}"><b>${esc(r.teamMode === 'solo' ? r.name : (r.teamName || r.name))}</b></button><div class="hk-xs hk-muted">${r.teamMode !== 'solo' ? esc(r.name) + ' · ' : ''}${esc(r.college || r.email)}</div>` : `<b>${esc(a?.uid || 'Unknown')}</b>`}</td>
-          <td>${a ? `<div><b>${a.score}</b> / ${a.total} <span class="hk-chip ${pctCls}" style="margin-left:4px">${pct != null ? pct + '%' : 'Done'}</span></div>
+          <td>${a ? `<div>${(a.score != null && !a.pendingGrade) ? `<b>${a.score}</b> / ${a.total} <span class="hk-chip ${pctCls}" style="margin-left:4px">${pct != null ? pct + '%' : 'Done'}</span>` : '<span class="hk-chip warn">Pending grade</span>'}</div>
             <div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:4px;align-items:center">
               ${st ? `<span class="hk-chip"><i data-lucide="check"></i>${st.right}</span><span class="hk-chip bad"><i data-lucide="x"></i>${st.wrong}</span>` : ''}
               ${a.tabSwitches ? `<span class="hk-chip warn">${a.tabSwitches} alert</span>` : ''}
@@ -2059,7 +2071,7 @@ export async function manage(cx, id){
   }
 
   /* ---------- exports ---------- */
-  const flat = r => [r.name, r.email, r.phone, r.college, r.year || '', r.teamMode === 'solo' ? 'Solo' : 'Team', r.teamName || '', (r.members || []).map(m => `${m.name}${m.email ? ' <' + m.email + '>' : ''}${m.college ? ' [' + [m.college, m.course, m.year].filter(Boolean).join(', ') + ']' : ''}`).join('; '), roundName(r.stage || 0), r.status, subOf(r.uid)?.title || '', subOf(r.uid)?.score ?? '', attOf(r.uid)?.submittedAtMs ? `${attOf(r.uid).score}/${attOf(r.uid).total}` : '', C.fmtDT(r.createdAtMs)];
+  const flat = r => [r.name, r.email, r.phone, r.college, r.year || '', r.teamMode === 'solo' ? 'Solo' : 'Team', r.teamName || '', (r.members || []).map(m => `${m.name}${m.email ? ' <' + m.email + '>' : ''}${m.college ? ' [' + [m.college, m.course, m.year].filter(Boolean).join(', ') + ']' : ''}`).join('; '), roundName(r.stage || 0), r.status, subOf(r.uid)?.title || '', subOf(r.uid)?.score ?? '', attOf(r.uid)?.submittedAtMs ? ((attOf(r.uid).score != null && !attOf(r.uid).pendingGrade) ? `${attOf(r.uid).score}/${attOf(r.uid).total}` : 'Pending grade') : '', C.fmtDT(r.createdAtMs)];
   const HEAD = ['Leader', 'Email', 'Phone', 'College', 'Year', 'Mode', 'Team', 'Members', 'Round', 'Status', 'Project', 'Score', 'Test', 'Registered'];
   function pdf(){
     const w = window.open('', '_blank'); if(!w) return toast('Allow pop-ups to export the PDF.', 'error');

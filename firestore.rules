@@ -716,7 +716,36 @@ service cloud.firestore {
             || isHkHost(hkHack(resource.data.hackathonId))
             || staff()
             || isHkSubAdmin());
-      allow write: if false;
+      // Primary path is Cloud Functions (hkStartTest / hkSubmitTest); fallback allows participants to start/submit
+      // safely without ever setting a score or overwriting a submitted attempt, while hosts/staff finalize pending grades.
+      allow create: if signedIn()
+        && request.resource.data.hackathonId is string
+        && aid == request.resource.data.hackathonId + '_' + request.auth.uid
+        && request.resource.data.uid == request.auth.uid
+        && exists(/databases/$(database)/documents/hkRegistrations/$(aid))
+        && get(/databases/$(database)/documents/hkRegistrations/$(aid)).data.status != 'rejected'
+        && request.resource.data.hostUid == hkHack(request.resource.data.hackathonId).hostUid
+        && request.resource.data.submittedAtMs == 0
+        && request.resource.data.score == null;
+      allow update: if signedIn()
+        && (
+          (resource.data.uid == request.auth.uid
+            && resource.data.submittedAtMs == 0
+            && request.resource.data.uid == resource.data.uid
+            && request.resource.data.hackathonId == resource.data.hackathonId
+            && request.resource.data.hostUid == resource.data.hostUid
+            && request.resource.data.startedAtMs == resource.data.startedAtMs
+            && request.resource.data.score == null
+            && request.resource.data.submittedAtMs > 0)
+          ||
+          ((resource.data.hostUid == request.auth.uid
+              || isHkHost(hkHack(resource.data.hackathonId))
+              || staff())
+            && resource.data.get('pendingGrade', false) == true
+            && request.resource.data.diff(resource.data).affectedKeys()
+                 .hasOnly(['score', 'total', 'correctCount', 'wrongCount', 'skippedCount', 'pendingGrade', 'gradedAtMs']))
+        );
+      allow delete: if false;
     }
 
     // Written by Cloud Functions and logged by staff in Admin Studio.

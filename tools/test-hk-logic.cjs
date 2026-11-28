@@ -126,6 +126,25 @@ const seed = () => ({ hkHackathons: { h1: hk }, hkRegistrations: { h1_p1: reg },
   assert.strictEqual(db._data.hkAttempts.h1_p1.correctCount, 2);
   assert.strictEqual(db._data.hkAttempts.h1_p1.wrongCount, 0);
   assert.strictEqual(db._data.hkAttempts.h1_p1.skippedCount, 1);
+
+  // submitting within 10s of meta.startMs + unset endMs finite deadline + close window 2-min grace
+  db = fakeDb(seed());
+  db._data.hkTests.h1 = { hostUid: 'host', title: 'Quick Window', durationMin: 30, startMs: NOW, endMs: 0, resultRevealMs: NOW + 3600000 };
+  const stEarly = await L.startTestCore({ db, now: NOW + 5000, auth: { uid: 'p1' }, data: { hackathonId: 'h1' } });
+  assert.strictEqual(stEarly.deadlineMs, NOW + 5000 + 30 * 60000, 'unset endMs must yield finite duration deadline');
+  assert.strictEqual(stEarly.resultRevealMs, NOW + 3600000);
+  const subEarly = await L.submitTestCore({ db, now: NOW + 15000, auth: { uid: 'p1' }, data: { hackathonId: 'h1', answers: { q1: 1, q2: 0 }, submitReason: 'tab_switch' } });
+  assert.deepStrictEqual(subEarly, { score: 3, total: 3 });
+
+  // close-window grace: endMs caps deadline; +60s allowed, +121s rejected
+  db = fakeDb(seed());
+  db._data.hkTests.h1 = { hostUid: 'host', title: 'Closing Window', durationMin: 30, startMs: NOW - 60000, endMs: NOW + 300000 };
+  const stClose = await L.startTestCore({ db, now: NOW, auth: { uid: 'p1' }, data: { hackathonId: 'h1' } });
+  assert.strictEqual(stClose.deadlineMs, NOW + 300000, 'endMs earlier than duration caps deadlineMs');
+  await rej(L.submitTestCore({ db, now: NOW + 300000 + 121000, auth: { uid: 'p1' }, data: { hackathonId: 'h1', answers: { q1: 1 } } }), 'failed-precondition');
+  const subGrace = await L.submitTestCore({ db, now: NOW + 300000 + 60000, auth: { uid: 'p1' }, data: { hackathonId: 'h1', answers: { q1: 1, q2: 0 }, submitReason: 'window_closed' } });
+  assert.deepStrictEqual(subGrace, { score: 3, total: 3 });
+  assert.strictEqual(db._data.hkAttempts.h1_p1.submitReason, 'window_closed');
   console.log('tests ok');
 
   // stats

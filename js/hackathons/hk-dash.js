@@ -29,7 +29,7 @@ export async function dash(cx, hid, opts = {}){
   let editingProto = false, justSubmittedProto = false;
   let pendingFocusCert = focusSection === 'cert', highlightCertSection = focusSection === 'cert', pendingFocusId = focusCertId || '';
   let h = null, reg = null, sub = null, meta = null, att = null, myCerts = [], selectedCertIdx = 0;
-  let stopTimer = null, unsubReg = null, unsubHack = null, unsubSub = null, unsubCerts = null, revealReloadTimer = 0, highlightClearTimer = 0;
+  let stopTimer = null, unsubReg = null, unsubHack = null, unsubSub = null, unsubCerts = null, unsubTest = null, unsubAtt = null, revealReloadTimer = 0, highlightClearTimer = 0;
   const viewedCertIds = new Set();
 
   const sortCerts = list => [...(list || [])]
@@ -238,10 +238,15 @@ export async function dash(cx, hid, opts = {}){
     const canEditSub = subOpen && !isSubReviewed;
     const members = reg.members || [];
 
-    // Schedule auto re-render when resultRevealMs or winnerReveal.revealAtMs hits while user is viewing dashboard
-    const nextRevealAt = [meta?.resultRevealMs, winCfg?.revealAtMs].filter(ms => ms && ms > now).sort((a, b) => a - b)[0];
-    if(nextRevealAt && nextRevealAt - now < 3600000){
-      revealReloadTimer = setTimeout(() => { if(!cx.stale()) loadAll().then(ok => { if(ok) render(); }); }, (nextRevealAt - now) + 600);
+    // Schedule auto re-render when test opens/closes, resultRevealMs, or winnerReveal.revealAtMs hits
+    const nextBoundary = [meta?.startMs, meta?.endMs, meta?.resultRevealMs, winCfg?.revealAtMs].map(C.toMs).filter(ms => ms > now).sort((a, b) => a - b)[0];
+    if(nextBoundary){
+      const waitMs = Math.min((nextBoundary - now) + 600, 3600000);
+      revealReloadTimer = setTimeout(() => {
+        if(cx.stale()) return;
+        if(Date.now() >= nextBoundary) loadAll().then(ok => { if(ok) render(); });
+        else render();
+      }, waitMs);
     }
 
     const tracker = rounds.length
@@ -369,21 +374,26 @@ export async function dash(cx, hid, opts = {}){
     /* ---------- 3. Clean Screening Test Card ---------- */
     let testCard = '';
     if(meta){
-      const closed = meta.endMs && now > meta.endMs;
-      const notYet = meta.startMs && now < meta.startMs;
-      const revMs = Number(meta.resultRevealMs || 0);
+      const tStart = C.toMs(meta.startMs);
+      const tEnd = C.toMs(meta.endMs);
+      const closed = tEnd > 0 && now > tEnd;
+      const notYet = tStart > 0 && now < tStart;
+      const revMs = C.toMs(meta.resultRevealMs);
       const scoreHidden = revMs > 0 && now < revMs;
 
       let body;
       if(att?.submittedAtMs){
         const total = att.total ?? meta.total ?? 0;
-        const pct = total ? Math.round(((att.score ?? 0) / total) * 100) : 0;
+        const hasScore = att.score != null && !att.pendingGrade;
+        const pct = hasScore && total ? Math.round((att.score / total) * 100) : 0;
         const ansCount = att.answers ? Object.values(att.answers).filter(v => v !== undefined && v !== null && v !== '' && (!Array.isArray(v) || v.length > 0)).length : (att.correctCount != null ? (att.correctCount + (att.wrongCount || 0)) : null);
-        const reasonChip = att.submitReason === 'time_up'
-          ? '<span class="hk-chip gold"><i data-lucide="timer"></i>Auto-submitted · Time Up</span>'
-          : att.submitReason === 'tab_switch'
-            ? '<span class="hk-chip bad"><i data-lucide="log-out"></i>Auto-submitted · Left Tab</span>'
-            : '<span class="hk-chip"><i data-lucide="circle-check"></i>Test Submitted</span>';
+        const reasonChip = att.submitReason === 'window_closed'
+          ? '<span class="hk-chip gold"><i data-lucide="timer-off"></i>Auto-submitted · Window Closed</span>'
+          : att.submitReason === 'time_up'
+            ? '<span class="hk-chip gold"><i data-lucide="timer"></i>Auto-submitted · Time Up</span>'
+            : att.submitReason === 'tab_switch'
+              ? '<span class="hk-chip bad"><i data-lucide="log-out"></i>Auto-submitted · Left Tab</span>'
+              : '<span class="hk-chip"><i data-lucide="circle-check"></i>Test Submitted</span>';
 
         body = `<div class="hk-test-done">
           <div class="td-head">
@@ -396,38 +406,48 @@ export async function dash(cx, hid, opts = {}){
           </div>` : `<div class="hk-kv-grid"><div class="hk-kv-item"><small>Result Reveal Time</small><b>${revMs > 0 ? C.fmtDT(revMs) : 'Immediate'}</b></div></div>`}
           ${scoreHidden
             ? `<div class="hk-countdown gold"><i data-lucide="clock"></i><span>Results &amp; points reveal on ${C.fmtDT(revMs)}</span><span class="tval" data-cd="${revMs}">${C.countdownText(revMs, now)}</span></div>`
-            : `<div class="hk-test-scorebox">
-                <div class="ts-main">
-                  <small class="hk-eyebrow">Your Test Result</small>
-                  <b>${att.score ?? 0} <small>/ ${total} pts (${pct}%)</small></b>
-                </div>
-                ${(att.correctCount != null) ? `<div class="ts-pills">
-                  <span class="hk-chip"><i data-lucide="check"></i>${att.correctCount} Right</span>
-                  <span class="hk-chip bad"><i data-lucide="x"></i>${att.wrongCount || 0} Wrong</span>
-                  ${att.skippedCount ? `<span class="hk-chip neutral">${att.skippedCount} Skipped</span>` : ''}
-                </div>` : ''}
-              </div>`}
+            : !hasScore
+              ? `<div class="hk-msg warn"><i data-lucide="hourglass"></i><span>Submission recorded. Score is awaiting verification from the organiser.</span></div>`
+              : `<div class="hk-test-scorebox">
+                  <div class="ts-main">
+                    <small class="hk-eyebrow">Your Test Result</small>
+                    <b>${att.score} <small>/ ${total} pts (${pct}%)</small></b>
+                  </div>
+                  ${(att.correctCount != null) ? `<div class="ts-pills">
+                    <span class="hk-chip"><i data-lucide="check"></i>${att.correctCount} Right</span>
+                    <span class="hk-chip bad"><i data-lucide="x"></i>${att.wrongCount || 0} Wrong</span>
+                    ${att.skippedCount ? `<span class="hk-chip neutral">${att.skippedCount} Skipped</span>` : ''}
+                  </div>` : ''}
+                </div>`}
         </div>`;
       } else if(reg.status === 'rejected'){
         body = '<p class="hk-sm hk-muted">Tests are not available for this registration.</p>';
       } else if(closed && !att){
-        body = '<div class="hk-msg err"><i data-lucide="timer-off"></i><span>The test window has closed.</span></div>';
+        body = `<div class="hk-msg err"><i data-lucide="timer-off"></i><span>The test window closed on ${C.fmtDT(meta.endMs)}.</span></div>`;
       } else if(notYet){
         body = `<div class="hk-stack" style="gap:10px">
           <div class="hk-kv-grid">
             <div class="hk-kv-item"><small>Questions &amp; Marks</small><b>${meta.count} Questions · ${meta.total} Marks</b></div>
-            <div class="hk-kv-item"><small>Duration</small><b>${meta.durationMin} minutes</b></div>
+            <div class="hk-kv-item"><small>Duration · Reveal</small><b>${meta.durationMin} min · ${revMs > 0 ? C.fmtDT(revMs) : 'Instant'}</b></div>
           </div>
+          ${meta.endMs ? `<div class="hk-kv-grid"><div class="hk-kv-item"><small>Test Window</small><b>${C.fmtDT(meta.startMs)} &rarr; ${C.fmtDT(meta.endMs)}</b></div></div>` : ''}
           <div class="hk-countdown"><i data-lucide="clock"></i><span>Test starts at ${C.fmtDT(meta.startMs)}</span><span class="tval" data-cd="${meta.startMs}">${C.countdownText(meta.startMs, now)}</span></div>
         </div>`;
       } else {
-        const attDeadline = att ? Math.min(att.startedAtMs + ((+meta.durationMin || 30) * 60000), meta.endMs || Infinity) : 0;
-        const attExpiredGrace = att && attDeadline && now > attDeadline && now <= attDeadline + 60000;
-        const attExpiredLost = att && attDeadline && now > attDeadline + 60000;
+        const tLimit = (+meta.durationMin || 30) * 60000;
+        const attStart = C.toMs(att?.startedAtMs);
+        const attDeadline = att && attStart ? (tEnd > 0 ? Math.min(attStart + tLimit, tEnd) : (attStart + tLimit)) : 0;
+        const attExpiredGrace = att && attDeadline && now > attDeadline && now <= attDeadline + 120000;
+        const attExpiredLost = att && attDeadline && now > attDeadline + 120000;
         if(attExpiredLost){
           body = `<div class="hk-stack" style="gap:10px">
             <div class="hk-msg err"><i data-lucide="timer-off"></i><span>Your test timer ended on ${C.fmtDT(attDeadline)} before final submission completed.</span></div>
             ${revMs > 0 ? `<div class="hk-kv-grid"><div class="hk-kv-item"><small>Scheduled Result Reveal</small><b>${C.fmtDT(revMs)}</b></div></div>` : ''}
+          </div>`;
+        } else if(attExpiredGrace){
+          body = `<div class="hk-stack" style="gap:12px">
+            <div class="hk-msg warn"><i data-lucide="timer"></i><span>Your test window ended on ${C.fmtDT(attDeadline)}. Tap below right away to submit your saved progress.</span></div>
+            <button type="button" class="hk-btn gold lg block" data-finalize-att><i data-lucide="send"></i>Finalize Saved Progress Now</button>
           </div>`;
         } else {
           body = `<div class="hk-stack" style="gap:12px">
@@ -439,9 +459,9 @@ export async function dash(cx, hid, opts = {}){
             <ul class="hk-test-rules">
               <li><i data-lucide="zap"></i><span>Single attempt per team; answers auto-save continuously as you mark them.</span></li>
               <li><i data-lucide="shield-alert"></i><span>Leaving the test tab or closing the window immediately saves your progress and auto-submits your test.</span></li>
-              <li><i data-lucide="clock"></i><span>Automatically saves &amp; finalizes when the timer hits 00:00, then displays your result reveal time.</span></li>
+              <li><i data-lucide="clock"></i><span>Automatically saves &amp; finalizes when the timer hits 00:00 or when the window closes, then displays your result reveal time.</span></li>
             </ul>
-            <button type="button" class="hk-btn primary lg block" data-start><i data-lucide="play"></i>${attExpiredGrace ? 'Finalize Saved Progress Now' : att ? 'Resume Test Now' : 'Start Test'}</button>
+            <button type="button" class="hk-btn primary lg block" data-start><i data-lucide="play"></i>${att ? 'Resume Test Now' : 'Start Test'}</button>
           </div>`;
         }
       }
@@ -843,10 +863,33 @@ export async function dash(cx, hid, opts = {}){
     </div>`);
   };
 
-  view.onclick = e => {
+  view.onclick = async e => {
     const startBtn = e.target.closest('[data-start]');
     if(startBtn){
       runTest(cx, h, meta, () => dash(cx, hid).then(icons));
+      return;
+    }
+    const finBtn = e.target.closest('[data-finalize-att]');
+    if(finBtn){
+      finBtn.disabled = true;
+      finBtn.innerHTML = '<span class="hk-spin"></span> Finalizing submission…';
+      let savedAns = {};
+      try {
+        const raw = JSON.parse(localStorage.getItem(`hk-test-draft-${h.id}_${S.user.uid}`) || 'null');
+        if(raw && typeof raw === 'object') savedAns = (raw.answers && typeof raw.answers === 'object') ? raw.answers : raw;
+      } catch {}
+      try {
+        await C.submitTestSession({ hackathonId: h.id, answers: savedAns, tabSwitches: 0, submitReason: meta?.endMs && Date.now() >= meta.endMs ? 'window_closed' : 'time_up' }, S.user);
+        try { localStorage.removeItem(`hk-test-draft-${h.id}_${S.user.uid}`); } catch {}
+        toast('Saved progress finalized!');
+        await loadAll();
+        render();
+      } catch(err){
+        toast(err?.message || 'Could not finalize submission.', 'error');
+        finBtn.disabled = false;
+        finBtn.innerHTML = '<i data-lucide="send"></i>Finalize Saved Progress Now';
+        icons();
+      }
       return;
     }
     const hb = e.target.closest('[data-drive-help]');
@@ -966,6 +1009,34 @@ export async function dash(cx, hid, opts = {}){
     }
   }, () => {});
 
+  unsubTest = FS.onSnapshot(FS.doc(C.db, 'hkTests', hid), snap => {
+    if(cx.stale()) return;
+    const liveMeta = snap.exists() ? { id: snap.id, ...snap.data() } : null;
+    const prevKey = JSON.stringify([meta?.title, meta?.startMs, meta?.endMs, meta?.resultRevealMs, meta?.durationMin, meta?.count, meta?.updatedAtMs]);
+    const nextKey = JSON.stringify([liveMeta?.title, liveMeta?.startMs, liveMeta?.endMs, liveMeta?.resultRevealMs, liveMeta?.durationMin, liveMeta?.count, liveMeta?.updatedAtMs]);
+    if(prevKey !== nextKey){
+      meta = liveMeta;
+      const activeTag = document.activeElement?.tagName;
+      if(!editingSub && !editingProto && !['INPUT', 'TEXTAREA'].includes(activeTag)){
+        render();
+      }
+    }
+  }, () => {});
+
+  unsubAtt = FS.onSnapshot(FS.doc(C.db, 'hkAttempts', `${hid}_${S.user.uid}`), snap => {
+    if(cx.stale()) return;
+    const liveAtt = snap.exists() ? snap.data() : null;
+    const prevKey = JSON.stringify([att?.submittedAtMs, att?.score, att?.pendingGrade, att?.correctCount, att?.submitReason]);
+    const nextKey = JSON.stringify([liveAtt?.submittedAtMs, liveAtt?.score, liveAtt?.pendingGrade, liveAtt?.correctCount, liveAtt?.submitReason]);
+    if(prevKey !== nextKey){
+      att = liveAtt;
+      const activeTag = document.activeElement?.tagName;
+      if(!editingSub && !editingProto && !['INPUT', 'TEXTAREA'].includes(activeTag)){
+        render();
+      }
+    }
+  }, () => {});
+
   cx.S.cleanup = () => {
     stopTimer?.();
     clearTimeout(revealReloadTimer);
@@ -974,7 +1045,10 @@ export async function dash(cx, hid, opts = {}){
     unsubHack?.();
     unsubSub?.();
     unsubCerts?.();
+    unsubTest?.();
+    unsubAtt?.();
     view.onclick = null;
+    view.oninput = null;
   };
   render();
 }
@@ -988,7 +1062,7 @@ async function runTest(cx, h, meta, done){
   if(startBtn){ startBtn.disabled = true; startBtn.innerHTML = '<span class="hk-spin"></span> Starting test…'; }
 
   let t;
-  try { t = await C.callFn('hkStartTest', { hackathonId: h.id }); }
+  try { t = await C.startTestSession(h.id, cx.S.user); }
   catch(e){
     if(startBtn){ startBtn.disabled = false; startBtn.innerHTML = prevBtnHtml || '<i data-lucide="play"></i>Start Test'; icons(); }
     return toast(e.message, 'error');
@@ -996,10 +1070,20 @@ async function runTest(cx, h, meta, done){
   cx.S.cleanup?.();
   cx.S.cleanup = null;
 
+  let cachedToken = '';
+  const refreshToken = () => { C.auth?.currentUser?.getIdToken?.().then(tok => { if(tok) cachedToken = tok; }).catch(() => {}); };
+  refreshToken();
+
+  const endMs = C.toMs(t.endMs || meta?.endMs);
+  const startedAtMs = C.toMs(t.startedAtMs) || Date.now();
+  const limitMs = (+meta?.durationMin || 30) * 60000;
+  const fallbackDeadline = endMs > 0 ? Math.min(startedAtMs + limitMs, endMs) : (startedAtMs + limitMs);
+  const effectiveDeadline = C.toMs(t.deadlineMs) || fallbackDeadline;
+
   const draftKey = `hk-test-draft-${h.id}_${cx.S.user.uid}`;
   const qs = t.questions || [];
   let ans = {};
-  let i = 0, timer = 0, backupTimer = 0, over = false, warnings = 0, warnModal = null, lastViolationAt = 0, stopFinalCd = null;
+  let i = 0, timer = 0, backupTimer = 0, over = false, submittedOk = false, keepaliveSent = false, warnings = 0, warnModal = null, lastViolationAt = 0, stopFinalCd = null, revReloadTimer = 0;
 
   try {
     const saved = JSON.parse(localStorage.getItem(draftKey) || 'null');
@@ -1022,7 +1106,7 @@ async function runTest(cx, h, meta, done){
     return Number.isInteger(v);
   };
 
-  const left = () => Math.max(0, Math.floor((t.deadlineMs - Date.now()) / 1000));
+  const left = () => Math.max(0, Math.floor((effectiveDeadline - Date.now()) / 1000));
   const fmt = s => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
   const flashSavedPill = () => {
     const el = $('#draftSavedPill');
@@ -1037,7 +1121,7 @@ async function runTest(cx, h, meta, done){
         answers: ans,
         i,
         savedAtMs: Date.now(),
-        deadlineMs: t.deadlineMs || 0
+        deadlineMs: effectiveDeadline
       }));
       flashSavedPill();
     } catch {}
@@ -1127,9 +1211,12 @@ async function runTest(cx, h, meta, done){
     }
   };
 
+  const timeExpiryReason = () => (endMs > 0 && Date.now() >= endMs) ? 'window_closed' : 'time_up';
+
   const teardownListeners = () => {
     clearInterval(timer);
     clearInterval(backupTimer);
+    clearTimeout(revReloadTimer);
     document.removeEventListener('visibilitychange', onVis);
     window.removeEventListener('pagehide', onPageHide);
     window.removeEventListener('popstate', onPop);
@@ -1142,18 +1229,23 @@ async function runTest(cx, h, meta, done){
   const renderFinalizedView = ({ reason, result, errMsg, revMs, submittedAtMs, answeredCount }) => {
     const now = Date.now();
     const hidePts = revMs > 0 && now < revMs;
+    const isWindow = reason === 'window_closed';
     const isTime = reason === 'time_up';
     const isTab = reason === 'tab_switch';
-    const badgeHtml = isTime
-      ? '<span class="hk-chip gold"><i data-lucide="timer"></i>Auto-Submitted · Timer Hit 00:00</span>'
-      : isTab
-        ? '<span class="hk-chip bad"><i data-lucide="log-out"></i>Auto-Submitted · Tab Left</span>'
-        : '<span class="hk-chip"><i data-lucide="circle-check"></i>Test Finalized</span>';
-    const headline = isTime
-      ? 'Time is up — your test has been auto-submitted'
-      : isTab
-        ? 'You left the test tab — progress saved & auto-submitted'
-        : 'Your test has been saved and finalized';
+    const badgeHtml = isWindow
+      ? '<span class="hk-chip gold"><i data-lucide="timer-off"></i>Auto-Submitted · Window Closed</span>'
+      : isTime
+        ? '<span class="hk-chip gold"><i data-lucide="timer"></i>Auto-Submitted · Timer Hit 00:00</span>'
+        : isTab
+          ? '<span class="hk-chip bad"><i data-lucide="log-out"></i>Auto-Submitted · Tab Left</span>'
+          : '<span class="hk-chip"><i data-lucide="circle-check"></i>Test Finalized</span>';
+    const headline = isWindow
+      ? 'Test window closed — your answers were auto-submitted'
+      : isTime
+        ? 'Time is up — your test has been auto-submitted'
+        : isTab
+          ? 'You left the test tab — progress saved & auto-submitted'
+          : 'Your test has been saved and finalized';
 
     const revealSection = revMs > 0
       ? (hidePts
@@ -1162,14 +1254,19 @@ async function runTest(cx, h, meta, done){
           : `<div class="hk-msg ok"><i data-lucide="sparkles"></i><span>Results were scheduled to reveal on <b>${C.fmtDT(revMs)}</b> and are now unlocked below.</span></div>`)
       : `<div class="hk-msg ok"><i data-lucide="sparkles"></i><span><b>Result Reveal Time:</b> Immediate (${C.fmtDT(submittedAtMs)})</span></div>`;
 
-    const scoreSection = (!hidePts && result && typeof result.score === 'number')
-      ? `<div class="hk-test-scorebox" style="margin-top:12px">
-          <div class="ts-main">
-            <small class="hk-eyebrow">Your Final Score</small>
-            <b>${result.score} <small>/ ${result.total} pts (${result.total ? Math.round((result.score / result.total) * 100) : 0}%)</small></b>
-          </div>
-        </div>`
-      : '';
+    const hasNumericScore = result && typeof result.score === 'number' && !result.pendingGrade;
+    const scoreSection = hidePts
+      ? ''
+      : hasNumericScore
+        ? `<div class="hk-test-scorebox" style="margin-top:12px">
+            <div class="ts-main">
+              <small class="hk-eyebrow">Your Final Score</small>
+              <b>${result.score} <small>/ ${result.total} pts (${result.total ? Math.round((result.score / result.total) * 100) : 0}%)</small></b>
+            </div>
+          </div>`
+        : result?.pendingGrade
+          ? `<div class="hk-msg warn" style="margin-top:12px"><i data-lucide="hourglass"></i><span>Submission recorded! Your score will update on your dashboard once verified by the organiser.</span></div>`
+          : '';
 
     view.innerHTML = `<div class="hk-view">
       <section class="hk-card-s hk-dcard hk-test-final">
@@ -1192,12 +1289,29 @@ async function runTest(cx, h, meta, done){
     stopFinalCd?.();
     stopFinalCd = startCountdowns(view);
 
+    clearTimeout(revReloadTimer);
+    if(hidePts && revMs > now){
+      const waitMs = Math.min((revMs - now) + 600, 3600000);
+      revReloadTimer = setTimeout(async () => {
+        if(!$('#testDoneBtn', view)) return;
+        let freshRes = result;
+        if(Date.now() >= revMs){
+          const freshAtt = await C.myAttempt(h.id, cx.S.user.uid).catch(() => null);
+          if(freshAtt && freshAtt.submittedAtMs) freshRes = { score: freshAtt.score, total: freshAtt.total, pendingGrade: freshAtt.pendingGrade };
+        }
+        renderFinalizedView({ reason, result: freshRes, errMsg, revMs, submittedAtMs, answeredCount });
+      }, waitMs);
+    }
+
     $('#retrySubBtn', view)?.addEventListener('click', () => {
       over = false;
       finish(true, reason);
     });
     $('#testDoneBtn', view)?.addEventListener('click', () => {
+      clearTimeout(revReloadTimer);
       stopFinalCd?.();
+      view.onclick = null;
+      view.oninput = null;
       done();
     });
   };
@@ -1210,32 +1324,42 @@ async function runTest(cx, h, meta, done){
 
     const answeredCount = qs.filter(isAnswered).length;
     const revMs = Number(t.resultRevealMs || meta?.resultRevealMs || 0);
-    const submittingMsg = reason === 'time_up'
-      ? 'Time hit 00:00 — saving progress & finalizing submission…'
-      : reason === 'tab_switch'
-        ? 'Tab leave detected — saving progress & auto-submitting…'
-        : 'Saving answers & finalizing your submission…';
+    const submittingMsg = reason === 'window_closed'
+      ? 'Test window closed — saving progress & auto-submitting…'
+      : reason === 'time_up'
+        ? 'Time hit 00:00 — saving progress & finalizing submission…'
+        : reason === 'tab_switch'
+          ? 'Tab leave detected — saving progress & auto-submitting…'
+          : 'Saving answers & finalizing your submission…';
 
     view.innerHTML = `<div class="hk-view"><div class="hk-card-s" style="text-align:center;padding:40px"><span class="hk-spin" style="margin:0 auto 12px;display:block"></span><b>${submittingMsg}</b><p class="hk-sm hk-muted" style="margin-top:6px">Grading responses securely and loading result reveal time.</p></div></div>`;
 
     try {
-      const r = await C.callFn('hkSubmitTest', {
+      const r = await C.submitTestSession({
         hackathonId: h.id,
         answers: ans,
         tabSwitches: reason === 'tab_switch' ? Math.max(1, warnings) : warnings,
         submitReason: reason
-      });
+      }, cx.S.user);
+      submittedOk = true;
       try { localStorage.removeItem(draftKey); } catch {}
       const submittedAtMs = Date.now();
       const hidePts = revMs > 0 && submittedAtMs < revMs;
-      const prefix = reason === 'time_up' ? 'Time up — auto-submitted! ' : reason === 'tab_switch' ? 'Tab left — auto-submitted! ' : 'Test submitted! ';
-      toast(hidePts ? `${prefix}Results reveal on ${C.fmtDT(revMs)}.` : `${prefix}Score ${r.score} / ${r.total}`);
+      const prefix = reason === 'window_closed'
+        ? 'Window closed — auto-submitted! '
+        : reason === 'time_up'
+          ? 'Time up — auto-submitted! '
+          : reason === 'tab_switch'
+            ? 'Tab left — auto-submitted! '
+            : 'Test submitted! ';
+      toast(hidePts ? `${prefix}Results reveal on ${C.fmtDT(revMs)}.` : r?.pendingGrade ? `${prefix}Saved for score verification.` : `${prefix}Score ${r.score} / ${r.total}`);
       renderFinalizedView({ reason, result: r, revMs, submittedAtMs, answeredCount });
     } catch(e){
       const msg = String(e?.message || 'Submission could not complete.');
       if(/already submitted/i.test(msg)){
         try { localStorage.removeItem(draftKey); } catch {}
-        renderFinalizedView({ reason, result: null, revMs, submittedAtMs: Date.now(), answeredCount });
+        const freshAtt = await C.myAttempt(h.id, cx.S.user.uid).catch(() => null);
+        renderFinalizedView({ reason, result: freshAtt ? { score: freshAtt.score, total: freshAtt.total, pendingGrade: freshAtt.pendingGrade } : null, revMs, submittedAtMs: freshAtt?.submittedAtMs || Date.now(), answeredCount });
         return;
       }
       toast(msg, 'error');
@@ -1302,14 +1426,23 @@ async function runTest(cx, h, meta, done){
       finish(true, 'tab_switch');
     } else if(left() <= 0){
       saveDraft();
-      finish(true, 'time_up');
+      finish(true, timeExpiryReason());
     }
   };
   const onPageHide = () => {
+    if(!submittedOk && !keepaliveSent && !t.fallback){
+      keepaliveSent = true;
+      C.submitTestKeepalive({
+        hackathonId: h.id,
+        answers: ans,
+        tabSwitches: Math.max(1, warnings),
+        submitReason: left() <= 0 ? timeExpiryReason() : 'tab_switch'
+      }, cachedToken);
+    }
     if(over) return;
     warnings++;
     saveDraft();
-    finish(true, 'tab_switch');
+    finish(true, left() <= 0 ? timeExpiryReason() : 'tab_switch');
   };
   const onBeforeUnload = e => {
     if(!over){
@@ -1419,6 +1552,7 @@ async function runTest(cx, h, meta, done){
     if(e.target.closest('[data-next]') && i < qs.length - 1){ i++; saveDraft(); renderQuestion(); }
   };
 
+  let lastTokenRefresh = Date.now();
   const updateTimerTick = () => {
     const s = left();
     const el = $('#tleft');
@@ -1427,16 +1561,22 @@ async function runTest(cx, h, meta, done){
       el.classList.toggle('warn', s <= 120 && s > 60);
       el.classList.toggle('low', s <= 60);
     }
-    if(s <= 0) finish(true, 'time_up');
+    if(s <= 0) finish(true, timeExpiryReason());
   };
 
   timer = setInterval(updateTimerTick, 1000);
-  backupTimer = setInterval(() => { if(!over) saveDraft(); }, 5000);
+  backupTimer = setInterval(() => {
+    if(!over) saveDraft();
+    if(Date.now() - lastTokenRefresh > 15 * 60000){
+      lastTokenRefresh = Date.now();
+      refreshToken();
+    }
+  }, 5000);
 
   cx.S.cleanup = () => {
     if(!over){
       saveDraft();
-      finish(true, left() <= 0 ? 'time_up' : 'tab_switch');
+      finish(true, left() <= 0 ? timeExpiryReason() : 'tab_switch');
     } else {
       teardownListeners();
       stopFinalCd?.();

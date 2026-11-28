@@ -1,5 +1,5 @@
 // Core helpers shared by every Hackathons page: auth, geo, ranking, Firestore data layer.
-import { auth, db, storage, functions } from '../firebase.js';
+import { auth, db, storage, functions, firebaseConfig } from '../firebase.js';
 import { httpsCallable } from 'https://www.gstatic.com/firebasejs/12.2.1/firebase-functions.js';
 import { onAuthStateChanged } from 'https://www.gstatic.com/firebasejs/12.2.1/firebase-auth.js';
 import * as FS from 'https://www.gstatic.com/firebasejs/12.2.1/firebase-firestore.js';
@@ -776,13 +776,28 @@ export const participantComplete = p => !!(p && p.onboarded && (p.displayName ||
 export const hostComplete = p => !!(p && p.hostOnboarded && (p.organiserName || '').trim() && (p.org || '').trim() && p.orgType && /^\S+@\S+\.\S+$/.test(p.orgEmail || '') && String(p.orgPhone || '').replace(/\D/g, '').length >= 10);
 
 /* ---------------- backend callables ---------------- */
+export function isFnUnavailableErr(e){
+  const code = String(e?.code || '');
+  const msg = String(e?.message || '');
+  // Domain HkError codes from hk-logic.js must NOT trigger fallback
+  if(/permission-denied|unauthenticated|invalid-argument|already-exists|deadline-exceeded|failed-precondition|resource-exhausted/i.test(code)) return false;
+  if(/No test is set up|not started yet|window is over|Start the test first|already submitted/i.test(msg)) return false;
+  return /internal|unavailable|not-found/i.test(code) || /CORS|Failed to fetch|NetworkError|ERR_FAILED|NOT_FOUND|404|403|not deployed|unavailable/i.test(code + ' ' + msg);
+}
 export async function callFn(name, data){
   if(!functions) throw new Error('Backend is not available.');
   try { return (await httpsCallable(functions, name)(data || {})).data; }
   catch(e){
     const m = String(e?.message || '');
-    if(/not-found|NOT_FOUND|404|CORS|Failed to fetch|unavailable/i.test(e?.code + ' ' + m) && /function|fetch|cors|404/i.test(m + e?.code)) throw new Error('The email / test service is not deployed yet. Ask the admin to deploy Cloud Functions (see HACKATHONS.md).');
-    throw new Error(m.replace(/^.*?:\s*/, '') || 'Request failed.');
+    if(isFnUnavailableErr(e)){
+      const err = new Error('The email / test service is not deployed or reachable right now.');
+      err.code = e?.code || 'unavailable';
+      err.isBackendUnavailable = true;
+      throw err;
+    }
+    const cleanErr = new Error(m.replace(/^.*?:\s*/, '') || 'Request failed.');
+    cleanErr.code = e?.code || '';
+    throw cleanErr;
   }
 }
 export const MAIL_KINDS = {
@@ -1248,8 +1263,8 @@ export function evalTestAttemptAnswer(q, userAns, keyAns){
   return { answered: true, correct: Number(userAns) === Number(keyAns) };
 }
 
-export async function getTestMeta(hid){ try { const s = await FS.getDoc(FS.doc(db, 'hkTests', hid)); return s.exists() ? { id: s.id, ...s.data() } : null; } catch { return null; } }
-export async function getTestKeys(hid){ try { const s = await FS.getDoc(FS.doc(db, 'hkTestKeys', hid)); return s.exists() ? s.data() : null; } catch { return null; } }
+export async function getTestMeta(hid){ try { const s = await freshGetDoc(FS.doc(db, 'hkTests', hid)); return s.exists() ? { id: s.id, ...s.data() } : null; } catch { return null; } }
+export async function getTestKeys(hid){ try { const s = await freshGetDoc(FS.doc(db, 'hkTestKeys', hid)); return s.exists() ? s.data() : null; } catch { return null; } }
 export async function saveTest(h, user, meta, questions){
   const ownerUid = h.hostUid || user.uid;
   const reservedIds = new Set(questions.map(q => String(q?.id || '').trim()).filter(Boolean));
@@ -1267,7 +1282,146 @@ export async function saveTest(h, user, meta, questions){
     return { id, type: q.type, text: q.text, options: q.options, marks: q.marks };
   });
   await FS.setDoc(FS.doc(db, 'hkTestKeys', h.id), { hostUid: ownerUid, questions: qs, answers });
-  await FS.setDoc(FS.doc(db, 'hkTests', h.id), { hostUid: ownerUid, hackathonId: h.id, title: meta.title, durationMin: +meta.durationMin || 30, startMs: meta.startMs || 0, endMs: meta.endMs || 0, resultRevealMs: +meta.resultRevealMs || 0, count: qs.length, total: qs.reduce((s, q) => s + q.marks, 0), updatedAtMs: Date.now() });
+  await FS.setDoc(FS.doc(db, 'hkTests', h.id), { hostUid: ownerUid, hackathonId: h.id, title: meta.title, durationMin: +meta.durationMin || 30, startMs: meta.startMs || 0, endMs: meta.endMs || 0, resultRevealMs: +meta.resultRevealMs || 0, count: qs.length, total: qs.reduce((s, q) => s + q.marks, 0), questions: qs, updatedAtMs: Date.now() });
+}
+export async function syncTestPublicQuestions(hid, questions){
+  if(!hid || !Array.isArray(questions) || !questions.length) return;
+  try {
+    const cleanQs = questions.map(q => ({ id: q.id, type: q.type || 'mcq', text: q.text, options: Array.isArray(q.options) ? q.options : [], marks: +q.marks || 1 }));
+    await FS.updateDoc(FS.doc(db, 'hkTests', hid), { questions: cleanQs });
+  } catch {}
+}
+export async function startTestSession(hid, user){
+  try {
+    return await callFn('hkStartTest', { hackathonId: hid });
+  } catch(e){
+    if(!e?.isBackendUnavailable && !isFnUnavailableErr(e)) throw e;
+    if(!user?.uid) throw new Error('Sign in required.');
+    const aid = `${hid}_${user.uid}`;
+    const [reg, meta, attSnap] = await Promise.all([
+      getRegistration(hid, user.uid, { fresh: true }),
+      getTestMeta(hid),
+      freshGetDoc(FS.doc(db, 'hkAttempts', aid))
+    ]);
+    if(!reg || reg.status === 'rejected') throw new Error('Only registered participants can take this test.');
+    if(!meta) throw new Error('No test is set up for this hackathon.');
+    if(!Array.isArray(meta.questions) || !meta.questions.length){
+      throw new Error('Test service could not be reached. Please ask the host to click Edit test → Save test once (or deploy Cloud Functions).');
+    }
+    const now = Date.now();
+    const startMs = toMs(meta.startMs);
+    const endMs = toMs(meta.endMs);
+    if(startMs && now < startMs) throw new Error('The test has not started yet.');
+    if(endMs && now > endMs) throw new Error('The test window is over.');
+
+    let att = attSnap.exists() ? attSnap.data() : null;
+    if(att && att.submittedAtMs) throw new Error('You have already submitted this test.');
+    if(!att){
+      att = {
+        hackathonId: hid,
+        hostUid: meta.hostUid,
+        uid: user.uid,
+        startedAtMs: now,
+        submittedAtMs: 0,
+        score: null,
+        total: meta.total || meta.questions.reduce((s, q) => s + (+q.marks || 1), 0)
+      };
+      await FS.setDoc(FS.doc(db, 'hkAttempts', aid), att);
+    }
+    const limit = (+meta.durationMin || 30) * 60 * 1000;
+    const startedAtMs = toMs(att.startedAtMs) || now;
+    const rawDeadline = startedAtMs + limit;
+    const deadlineMs = endMs > 0 ? Math.min(rawDeadline, endMs) : rawDeadline;
+    return {
+      questions: meta.questions.map(q => ({ id: q.id, type: q.type || 'mcq', text: q.text, options: Array.isArray(q.options) ? q.options : [], marks: +q.marks || 1 })),
+      startedAtMs,
+      deadlineMs,
+      endMs,
+      title: meta.title || 'Screening test',
+      resultRevealMs: toMs(meta.resultRevealMs),
+      fallback: true
+    };
+  }
+}
+export async function submitTestSession(payload, user){
+  try {
+    return await callFn('hkSubmitTest', payload);
+  } catch(e){
+    if(!e?.isBackendUnavailable && !isFnUnavailableErr(e)) throw e;
+    const hid = String(payload?.hackathonId || '');
+    if(!hid || !user?.uid) throw new Error('Sign in required.');
+    const aid = `${hid}_${user.uid}`;
+    const [meta, attSnap] = await Promise.all([
+      getTestMeta(hid),
+      freshGetDoc(FS.doc(db, 'hkAttempts', aid))
+    ]);
+    if(!meta) throw new Error('No test is set up for this hackathon.');
+    const att = attSnap.exists() ? attSnap.data() : null;
+    if(!att) throw new Error('Start the test first.');
+    if(att.submittedAtMs) throw new Error('You have already submitted this test.');
+    const now = Date.now();
+    const limit = (+meta.durationMin || 30) * 60 * 1000;
+    const startedAtMs = toMs(att.startedAtMs) || now;
+    const endMs = toMs(meta.endMs);
+    const effectiveDeadline = endMs > 0 ? Math.min(startedAtMs + limit, endMs) : (startedAtMs + limit);
+    if(now > effectiveDeadline + 2 * 60 * 1000) throw new Error('Time is up. Your attempt was not accepted.');
+    const ans = (payload?.answers && typeof payload.answers === 'object') ? payload.answers : {};
+    const total = meta.total || att.total || (Array.isArray(meta.questions) ? meta.questions.reduce((s, q) => s + (+q.marks || 1), 0) : 0);
+    const tabSwitches = Math.max(0, Math.min(99, Number(payload?.tabSwitches) || 0));
+    const submitReason = String(payload?.submitReason || 'manual').slice(0, 30);
+    await FS.updateDoc(FS.doc(db, 'hkAttempts', aid), {
+      answers: ans,
+      total,
+      score: null,
+      pendingGrade: true,
+      tabSwitches,
+      submitReason,
+      submittedAtMs: now
+    });
+    return { score: null, total, pendingGrade: true };
+  }
+}
+export function submitTestKeepalive(payload, idToken = ''){
+  try {
+    const pid = firebaseConfig?.projectId;
+    if(!pid || typeof fetch !== 'function') return;
+    fetch(`https://us-central1-${pid}.cloudfunctions.net/hkSubmitTest`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(idToken ? { Authorization: `Bearer ${idToken}` } : {})
+      },
+      body: JSON.stringify({ data: payload }),
+      keepalive: true
+    }).catch(() => {});
+  } catch {}
+}
+export async function gradePendingAttempts(keys, atts = []){
+  if(!keys?.questions?.length || !Array.isArray(atts) || !atts.length) return false;
+  const pending = atts.filter(a => a && a.submittedAtMs && (a.pendingGrade || a.score == null));
+  if(!pending.length) return false;
+  let updated = false;
+  await Promise.all(pending.map(async a => {
+    try {
+      const aid = a.id || `${a.hackathonId}_${a.uid}`;
+      const ans = a.answers || {};
+      let score = 0, total = 0, correctCount = 0, wrongCount = 0, skippedCount = 0;
+      for(const q of keys.questions){
+        const m = +q.marks || 1;
+        total += m;
+        const ev = evalTestAttemptAnswer(q, ans[q.id], keys.answers?.[q.id]);
+        if(!ev.answered){ skippedCount++; continue; }
+        if(ev.correct){ score += m; correctCount++; }
+        else wrongCount++;
+      }
+      await FS.updateDoc(FS.doc(db, 'hkAttempts', aid), {
+        score, total, correctCount, wrongCount, skippedCount, pendingGrade: false, gradedAtMs: Date.now()
+      });
+      Object.assign(a, { score, total, correctCount, wrongCount, skippedCount, pendingGrade: false });
+      updated = true;
+    } catch {}
+  }));
+  return updated;
 }
 export async function shareCoHostInvite(h){
   if(!h?.id) return false;
@@ -1288,8 +1442,8 @@ export async function shareCoHostInvite(h){
   }
 }
 export async function removeTest(hid){ await FS.deleteDoc(FS.doc(db, 'hkTests', hid)); await FS.deleteDoc(FS.doc(db, 'hkTestKeys', hid)); }
-export async function myAttempt(hid, uid){ try { const s = await FS.getDoc(FS.doc(db, 'hkAttempts', `${hid}_${uid}`)); return s.exists() ? s.data() : null; } catch { return null; } }
-export async function hackathonAttempts(hid, hostUid){ return mapDocs(await FS.getDocs(FS.query(FS.collection(db, 'hkAttempts'), FS.where('hackathonId', '==', hid), FS.where('hostUid', '==', hostUid), FS.limit(1000)))); }
+export async function myAttempt(hid, uid){ try { const s = await freshGetDoc(FS.doc(db, 'hkAttempts', `${hid}_${uid}`)); return s.exists() ? s.data() : null; } catch { return null; } }
+export async function hackathonAttempts(hid, hostUid){ return mapDocs(await freshGetDocs(FS.query(FS.collection(db, 'hkAttempts'), FS.where('hackathonId', '==', hid), FS.where('hostUid', '==', hostUid), FS.limit(1000)))); }
 
 /* ---------------- registrations (host side) ---------------- */
 export const updateRegistration = (id, patch) => FS.updateDoc(FS.doc(db, 'hkRegistrations', id), { ...patch, updatedAtMs: Date.now() });
