@@ -96,7 +96,7 @@ export async function hostDash(cx){
       return;
     }
     const d = e.target.closest('[data-del]');
-    if(d && confirm('Delete this hackathon permanently?')){
+    if(d && (await C.confirmModal('Delete Hackathon?', 'Delete this hackathon permanently? This cannot be undone.', { confirmText: 'Delete', tone: 'danger', icon: 'trash-2' }))){
       try { await C.deleteHackathon(d.dataset.del); toast('Deleted', 'info'); await hostDash(cx); icons(); } catch(err){ toast(err.message, 'error'); }
     }
   };
@@ -228,7 +228,7 @@ function accessModal(cx, h, onChanged){
         $('#sharePubBtn', b)?.addEventListener('click', () => C.shareHackathon(h, 'host'));
         $$('[data-close-nav]', b).forEach(a => a.addEventListener('click', close));
         $('#delHackBtn', b)?.addEventListener('click', async () => {
-          if(!confirm('Delete this hackathon permanently?')) return;
+          if(!(await C.confirmModal('Delete Hackathon?', 'Delete this hackathon permanently? This cannot be undone.', { confirmText: 'Delete', tone: 'danger', icon: 'trash-2' }))) return;
           try { await C.deleteHackathon(h.id); S.mine = null; close(); toast('Deleted', 'info'); onChanged?.(); }
           catch(err){ toast(err.message, 'error'); }
         });

@@ -109,14 +109,63 @@ export function modal(title, html, { wide = false, onMount } = {}){
   const b = document.createElement('div');
   b.className = 'hk-modal-b';
   b.innerHTML = `<div class="hk-modal ${wide ? 'wide' : ''}" role="dialog" aria-modal="true" aria-label="${esc(title)}"><div class="hk-modal-h"><h3>${esc(title)}</h3><button class="hk-btn icon ghost" data-x aria-label="Close"><i data-lucide="x"></i></button></div><div data-body>${html}</div></div>`;
-  const close = () => { b.remove(); document.body.style.overflow = ''; document.removeEventListener('keydown', esc_); };
-  const esc_ = e => { if(e.key === 'Escape') close(); };
+  const close = () => { b.remove(); document.body.style.overflow = document.querySelector('.hk-modal-b') ? 'hidden' : ''; document.removeEventListener('keydown', esc_); };
+  const esc_ = e => {
+    const all = document.querySelectorAll('.hk-modal-b');
+    if(e.key === 'Escape' && all[all.length - 1] === b) close();
+  };
   b.addEventListener('mousedown', e => { if(e.target === b) close(); });
   b.querySelector('[data-x]').onclick = close;
   document.addEventListener('keydown', esc_);
   document.body.appendChild(b); document.body.style.overflow = 'hidden'; icons();
   onMount?.(b, close);
   return { el: b, close };
+}
+
+export function confirmModal(title, message, { confirmText = 'Confirm', cancelText = 'Cancel', tone = 'primary', icon = 'triangle-alert' } = {}){
+  return new Promise(resolve => {
+    let settled = false;
+    const finish = val => {
+      if(settled) return;
+      settled = true;
+      resolve(val);
+    };
+    const icColor = tone === 'danger' ? 'var(--hk-bad)' : tone === 'gold' ? 'var(--hk-gold)' : 'var(--hk-p)';
+    const b = document.createElement('div');
+    b.className = 'hk-modal-b';
+    b.innerHTML = `<div class="hk-modal" role="alertdialog" aria-modal="true" aria-label="${esc(title)}" style="max-width:460px">
+      <div class="hk-modal-h">
+        <h3 style="display:flex;align-items:center;gap:10px"><i data-lucide="${esc(icon)}" style="color:${icColor};flex:none"></i><span>${esc(title)}</span></h3>
+        <button type="button" class="hk-btn icon ghost" data-x aria-label="Close"><i data-lucide="x"></i></button>
+      </div>
+      <div data-body class="hk-stack" style="gap:16px">
+        <p class="hk-sm" style="margin:0;line-height:1.6;color:var(--hk-muted)">${esc(message)}</p>
+        <div style="display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap">
+          <button type="button" class="hk-btn ghost" data-cancel>${esc(cancelText)}</button>
+          <button type="button" class="hk-btn ${esc(tone)}" data-ok>${esc(confirmText)}</button>
+        </div>
+      </div>
+    </div>`;
+    const close = val => {
+      b.remove();
+      document.body.style.overflow = document.querySelector('.hk-modal-b') ? 'hidden' : '';
+      document.removeEventListener('keydown', onKey);
+      finish(val);
+    };
+    const onKey = e => {
+      const all = document.querySelectorAll('.hk-modal-b');
+      if(e.key === 'Escape' && all[all.length - 1] === b) close(false);
+    };
+    b.addEventListener('mousedown', e => { if(e.target === b) close(false); });
+    b.querySelector('[data-x]').onclick = () => close(false);
+    b.querySelector('[data-cancel]').onclick = () => close(false);
+    b.querySelector('[data-ok]').onclick = () => close(true);
+    document.addEventListener('keydown', onKey);
+    document.body.appendChild(b);
+    document.body.style.overflow = 'hidden';
+    icons();
+    b.querySelector('[data-ok]')?.focus?.();
+  });
 }
 
 export function csv(filename, rows){

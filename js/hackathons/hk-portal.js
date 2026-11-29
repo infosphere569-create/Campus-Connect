@@ -844,7 +844,7 @@ document.addEventListener('click', async e => {
     const h = S.cur?.id === a.dataset.id ? S.cur : await getH(a.dataset.id); if(h) registerModal(h);
   }
   else if(act === 'cancel-reg'){
-    if(!confirm('Cancel your registration for this hackathon?')) return;
+    if(!(await C.confirmModal('Cancel Registration?', 'Cancel your registration for this hackathon?', { confirmText: 'Cancel Registration', cancelText: 'Keep Registration', tone: 'danger', icon: 'triangle-alert' }))) return;
     try { await C.cancelRegistration(S.cur, S.user); S.regs = null; S.all = null; toast('Registration cancelled', 'info'); route(); } catch(err){ toast(err.message, 'error'); }
   }
   else if(act === 'share'){

@@ -796,7 +796,7 @@ async function viewOne(t, id){
     $$('[data-vcertrevoke]', bodyEl).forEach(b => {
       b.onclick = async () => {
         const cert = certs.find(x => x.id === b.dataset.vcertrevoke);
-        if(!cert || !confirm(`Revoke certificate for ${cert.name}?`)) return;
+        if(!cert || !(await C.confirmModal('Revoke Certificate?', `Revoke certificate for ${cert.name}?`, { confirmText: 'Revoke', tone: 'danger', icon: 'shield-alert' }))) return;
         try { await HC.setCertStatus(cert.id, 'revoked'); cert.status = 'revoked'; toast('Certificate revoked.', 'info'); drawBody(); }
         catch(err){ toast(err.message, 'error'); }
       };
@@ -1800,7 +1800,7 @@ function editSubAdminModal(sa){
 async function revokeSubAdmin(uid){
   const sa = S.subAdmins.find(x => x.uid === uid);
   const name = sa?.displayName || sa?.email || 'this sub-admin';
-  if(!confirm(`Revoke sub-admin access for ${name}? They will immediately lose access to the hackathons admin portal.`)) return;
+  if(!(await C.confirmModal('Revoke Sub-Admin Access?', `Revoke sub-admin access for ${name}? They will immediately lose access to the hackathons admin portal.`, { confirmText: 'Revoke Access', tone: 'danger', icon: 'shield-alert' }))) return;
 
   try {
     await C.deleteSubAdmin(uid);
@@ -1868,11 +1868,11 @@ document.addEventListener('click', async e => {
 
   const d = e.target.closest('[data-dec]'); if(d){ if(!can('approve')) return toast('Permission required: Approve & Decisions', 'error'); return decide(d.dataset.id, d.dataset.dec); }
   const f = e.target.closest('[data-feat]'); if(f){ if(!can('approve')) return toast('Permission required: Approve & Decisions', 'error'); const h = S.all.find(x => x.id === f.dataset.feat); return patch(h.id, { featured: !h.featured }, 'hackathon.feature', h.featured ? 'Unfeatured' : 'Featured'); }
-  const c = e.target.closest('[data-close]'); if(c){ if(!can('approve')) return toast('Permission required: Approve & Decisions', 'error'); if(confirm('Close this hackathon? It will disappear from students.')) patch(c.dataset.close, { status: 'closed' }, 'hackathon.close', 'Closed'); return; }
+  const c = e.target.closest('[data-close]'); if(c){ if(!can('approve')) return toast('Permission required: Approve & Decisions', 'error'); if(await C.confirmModal('Close Hackathon?', 'Close this hackathon? It will disappear from students.', { confirmText: 'Close Hackathon', tone: 'danger', icon: 'lock' })) patch(c.dataset.close, { status: 'closed' }, 'hackathon.close', 'Closed'); return; }
   const ro = e.target.closest('[data-reopen]'); if(ro){ if(!can('approve')) return toast('Permission required: Approve & Decisions', 'error'); return patch(ro.dataset.reopen, { status: 'approved' }, 'hackathon.reopen', 'Reopened'); }
   const rm = e.target.closest('[data-rm]'); if(rm){
     if(!isAdmin() && !can('view_delete')) return toast('Permission required: Inspection & Delete to remove hackathons.', 'error');
-    if(confirm('Delete permanently? Registrations remain but the hackathon is removed.')){
+    if(await C.confirmModal('Delete Permanently?', 'Delete permanently? Registrations remain but the hackathon is removed.', { confirmText: 'Delete', tone: 'danger', icon: 'trash-2' })){
       try {
         await C.deleteHackathon(rm.dataset.rm);
         C.audit(S.user.uid, 'hackathon.delete', rm.dataset.rm);

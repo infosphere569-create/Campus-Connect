@@ -2457,7 +2457,7 @@ export async function manage(cx, id){
 
         const chosen = candidates.slice(0, count);
         if(!chosen.length) return toast('No teams available to select.', 'error');
-        if(!confirm(`Publish top ${chosen.length} team(s) as Official Winners and ${revMs && revMs > Date.now() ? 'schedule reveal for ' + C.fmtDT(revMs) : 'reveal immediately'}?`)) return;
+        if(!(await C.confirmModal('Publish Official Winners?', `Publish top ${chosen.length} team(s) as Official Winners and ${revMs && revMs > Date.now() ? 'schedule reveal for ' + C.fmtDT(revMs) : 'reveal immediately'}?`, { confirmText: 'Publish Winners', tone: 'gold', icon: 'trophy' }))) return;
 
         const btn = $('button[type=submit]', wForm);
         btn.disabled = true; btn.innerHTML = '<span class="hk-spin"></span> Publishing winners…';
@@ -2604,7 +2604,7 @@ export async function manage(cx, id){
         const partOnlyRegs = getParticipantOnlyRegs();
         const targets = certPartScope === 'all' ? partOnlyRegs : partOnlyRegs.filter(r => certPartSel.has(r.uid));
         if(!targets.length) return toast('Select at least one non-winner participant.', 'error');
-        if(certPartScope === 'all' && targets.length > 25 && !confirm(`Generate Participation Certificates for all ${targets.length} non-winner participants?`)) return;
+        if(certPartScope === 'all' && targets.length > 25 && !(await C.confirmModal('Generate Participation Certificates?', `Generate Participation Certificates for all ${targets.length} non-winner participants?`, { confirmText: 'Generate All', tone: 'primary', icon: 'award' }))) return;
         genPartBtn.disabled = true; genPartBtn.innerHTML = `<span class="hk-spin"></span> Generating ${targets.length}…`;
         try {
           const cleanDate = ($('#certDateIn')?.value || certDateLabel || '').trim() || HC.defaultEventDateLabel(h);
@@ -2640,7 +2640,7 @@ export async function manage(cx, id){
 
   async function applyBulkRegUpdate(list, patch, actionLabel){
     if(!list.length) return toast('No matching registrations found.', 'info');
-    if(!confirm(`${actionLabel} for ${list.length} team${list.length === 1 ? '' : 's'}?${h.autoEmail === false ? '' : ' Teams will be emailed automatically.'}`)) return false;
+    if(!(await C.confirmModal('Confirm Bulk Update', `${actionLabel} for ${list.length} team${list.length === 1 ? '' : 's'}?${h.autoEmail === false ? '' : ' Teams will be emailed automatically.'}`, { confirmText: 'Confirm', tone: 'primary', icon: 'users' }))) return false;
     try {
       for(const r of list) await patchReg(r, typeof patch === 'function' ? patch(r) : patch);
       toast(`Updated ${list.length} team${list.length === 1 ? '' : 's'}`);
@@ -2781,7 +2781,7 @@ export async function manage(cx, id){
       }
       const crev = t.closest('[data-certrevoke]'); if(crev){
         const cert = certs.find(x => x.id === crev.dataset.certrevoke);
-        if(!cert || !confirm(`Revoke certificate for ${cert.name}? Public QR verification will show it as Revoked.`)) return;
+        if(!cert || !(await C.confirmModal('Revoke Certificate?', `Revoke certificate for ${cert.name}? Public QR verification will show it as Revoked.`, { confirmText: 'Revoke', tone: 'danger', icon: 'shield-alert' }))) return;
         try { await HC.setCertStatus(cert.id, 'revoked'); cert.status = 'revoked'; toast('Certificate revoked.', 'info'); paint(); }
         catch(err){ toast(err.message, 'error'); }
         return;
@@ -2822,7 +2822,7 @@ export async function manage(cx, id){
     const unshBtn = t.closest('[data-unshortlist]');
     if(unshBtn){
       const r = regs.find(x => x.id === unshBtn.dataset.unshortlist); if(!r) return;
-      if(!confirm(`Remove "${r.teamName || r.name}" from Shortlisted?`)) return;
+      if(!(await C.confirmModal('Remove from Shortlisted?', `Remove "${r.teamName || r.name}" from Shortlisted?`, { confirmText: 'Remove', tone: 'danger', icon: 'user-minus' }))) return;
       unshBtn.disabled = true;
       try {
         await patchReg(r, { status: 'registered', ...(rounds.length > 1 && (r.stage || 0) === 1 ? { stage: 0 } : {}) });
@@ -2849,7 +2849,7 @@ export async function manage(cx, id){
     if(unfinBtn){
       const rid = unfinBtn.dataset.unfinalist || unfinBtn.dataset.winunselect;
       const r = regs.find(x => x.id === rid); if(!r) return;
-      if(!confirm(`Remove "${r.teamName || r.name}" from Round 2 Finalists (moves back to Shortlisted)?`)) return;
+      if(!(await C.confirmModal('Remove from Finalists?', `Remove "${r.teamName || r.name}" from Round 2 Finalists (moves back to Shortlisted)?`, { confirmText: 'Remove', tone: 'danger', icon: 'user-minus' }))) return;
       unfinBtn.disabled = true;
       try {
         await patchReg(r, { status: 'shortlisted' });
@@ -3032,7 +3032,7 @@ export async function manage(cx, id){
       const pending = mailer.queue.filter(x => !x.sent);
       if(!pending.length) return toast('Nothing pending in the queue!', 'info');
       if(mailer.kind === 'custom' && mailer.note.trim().length < 3) return toast('Write a custom note (3+ chars) first.', 'error');
-      if(!confirm(`Send ${pending.length} pending message(s) now?`)) return;
+      if(!(await C.confirmModal('Send Pending Messages?', `Send ${pending.length} pending message(s) now?`, { confirmText: 'Send All', tone: 'gold', icon: 'send' }))) return;
       let ok = 0, bad = 0, lastErr = '';
       for(const item of pending){
         try {
@@ -3076,7 +3076,7 @@ export async function manage(cx, id){
     if(t.closest('[data-pdf]')) return pdf();
     if(t.closest('[data-share]')){ try { await navigator.clipboard.writeText(C.publicShareUrl(h.id)); toast('Public link copied'); } catch { toast('Copy failed', 'error'); } return; }
     if(t.closest('[data-test]')) return testBuilder();
-    if(t.closest('[data-rmtest]')){ if(confirm('Remove the test and all questions?')){ try { await C.removeTest(id); meta = null; keys = null; paint(); toast('Test removed', 'info'); } catch(err){ toast(err.message, 'error'); } } return; }
+    if(t.closest('[data-rmtest]')){ if(await C.confirmModal('Remove Screening Test?', 'Remove the test and all questions? This cannot be undone.', { confirmText: 'Remove Test', tone: 'danger', icon: 'trash-2' })){ try { await C.removeTest(id); meta = null; keys = null; paint(); toast('Test removed', 'info'); } catch(err){ toast(err.message, 'error'); } } return; }
     if(t.closest('[data-revealtest]')){
       try {
         await FS.updateDoc(FS.doc(C.db, 'hkTests', id), { resultRevealMs: Date.now(), updatedAtMs: Date.now() });
@@ -3107,7 +3107,7 @@ export async function manage(cx, id){
     }
     if(t.closest('[data-wprevtoggle]')){ winMailMode = winMailMode === 'whatsapp' ? 'email' : 'whatsapp'; return redrawRows(); }
     if(t.closest('[data-unannouncewin]')){
-      if(!confirm('Hide the public Winner Podium? Team statuses remain untouched.')) return;
+      if(!(await C.confirmModal('Hide Winner Podium?', 'Hide the public Winner Podium? Team statuses remain untouched.', { confirmText: 'Hide Podium', tone: 'danger', icon: 'eye-off' }))) return;
       try {
         const curSub = C.normalizeSubmissionConfig(h.submission);
         const nextSub = { ...curSub, winnerReveal: { ...(curSub.winnerReveal || {}), announced: false } };
