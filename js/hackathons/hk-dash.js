@@ -28,6 +28,7 @@ export async function dash(cx, hid, opts = {}){
   let editingSub = false, showFullIdea = false, justSubmittedSub = false;
   let editingProto = false, justSubmittedProto = false;
   let pendingFocusCert = focusSection === 'cert', highlightCertSection = focusSection === 'cert', pendingFocusId = focusCertId || '';
+  let pendingFocusResult = focusSection === 'result', highlightResultSection = focusSection === 'result', autoFinalizingDraft = false;
   let h = null, reg = null, sub = null, meta = null, att = null, myCerts = [], selectedCertIdx = 0;
   let stopTimer = null, unsubReg = null, unsubHack = null, unsubSub = null, unsubCerts = null, unsubTest = null, unsubAtt = null, revealReloadTimer = 0, highlightClearTimer = 0;
   const viewedCertIds = new Set();
@@ -58,7 +59,44 @@ export async function dash(cx, hid, opts = {}){
     }
     if(selectedCertIdx >= myCerts.length) selectedCertIdx = 0;
     if(cx.stale()) return false;
+    await maybeAutoFinalizeExpiredAttempt();
+    if(cx.stale()) return false;
     return true;
+  }
+
+  async function maybeAutoFinalizeExpiredAttempt(){
+    if(autoFinalizingDraft || !meta || !att || att.submittedAtMs) return;
+    const tEnd = C.toMs(meta.endMs);
+    const tLimit = (+meta.durationMin || 30) * 60000;
+    const attStart = C.toMs(att.startedAtMs);
+    const attDeadline = attStart ? (tEnd > 0 ? Math.min(attStart + tLimit, tEnd) : (attStart + tLimit)) : 0;
+    const now = Date.now();
+    if(!attDeadline || now <= attDeadline || now > attDeadline + 120000) return;
+
+    const dKey = `hk-test-draft-${hid}_${S.user.uid}`;
+    let savedAns = null;
+    try {
+      const raw = JSON.parse(localStorage.getItem(dKey) || 'null');
+      if(raw && typeof raw === 'object'){
+        savedAns = (raw.answers && typeof raw.answers === 'object') ? raw.answers : raw;
+      }
+    } catch {}
+    if(!savedAns) return;
+
+    autoFinalizingDraft = true;
+    try {
+      const reason = (tEnd > 0 && now >= tEnd) ? 'window_closed' : 'time_up';
+      await C.submitTestSession({ hackathonId: hid, answers: savedAns, tabSwitches: 0, submitReason: reason }, S.user);
+      try { localStorage.removeItem(dKey); } catch {}
+      att = await C.myAttempt(hid, S.user.uid).catch(() => ({ ...att, submittedAtMs: Date.now(), submitReason: reason, pendingGrade: true }));
+      pendingFocusResult = true;
+      highlightResultSection = true;
+      try { history.replaceState(null, '', `#/my/${hid}/result`); } catch {}
+      toast('Test window ended — saved answers auto-submitted!', 'info');
+    } catch {
+    } finally {
+      autoFinalizingDraft = false;
+    }
   }
 
   function computeNextStep(now, rounds, subCfg, ideaDl, subOpen, isSubReviewed, protoCfg, protoSub, winCfg, winnersRevealed, myWin){
@@ -238,8 +276,14 @@ export async function dash(cx, hid, opts = {}){
     const canEditSub = subOpen && !isSubReviewed;
     const members = reg.members || [];
 
-    // Schedule auto re-render when test opens/closes, resultRevealMs, or winnerReveal.revealAtMs hits
-    const nextBoundary = [meta?.startMs, meta?.endMs, meta?.resultRevealMs, winCfg?.revealAtMs].map(C.toMs).filter(ms => ms > now).sort((a, b) => a - b)[0];
+    const tLimitDash = meta ? (+meta.durationMin || 30) * 60000 : 0;
+    const attStartDash = C.toMs(att?.startedAtMs);
+    const activeAttDeadline = (!att?.submittedAtMs && attStartDash && tLimitDash)
+      ? (C.toMs(meta?.endMs) > 0 ? Math.min(attStartDash + tLimitDash, C.toMs(meta?.endMs)) : (attStartDash + tLimitDash))
+      : 0;
+
+    // Schedule auto re-render when test opens/closes, attempt expires, resultRevealMs, or winnerReveal.revealAtMs hits
+    const nextBoundary = [meta?.startMs, meta?.endMs, activeAttDeadline, meta?.resultRevealMs, winCfg?.revealAtMs].map(C.toMs).filter(ms => ms > now).sort((a, b) => a - b)[0];
     if(nextBoundary){
       const waitMs = Math.min((nextBoundary - now) + 600, 3600000);
       revealReloadTimer = setTimeout(() => {
@@ -466,7 +510,8 @@ export async function dash(cx, hid, opts = {}){
         }
       }
 
-      testCard = `<section class="hk-card-s hk-dcard hk-test-card-clean" id="testCard">
+      testCard = `<section class="hk-card-s hk-dcard hk-test-card-clean ${highlightResultSection ? 'hkc-focus-highlight' : ''}" id="testCard">
+        ${highlightResultSection && att?.submittedAtMs ? `<div class="hkc-focus-strip"><i data-lucide="clock"></i><span>Result Reveal Window &mdash; your test submission and reveal status are shown below.</span></div>` : ''}
         <div class="dh"><i data-lucide="clipboard-check"></i><h3>${esc(meta.title || 'Screening test')}</h3>${!att?.submittedAtMs && !closed && !notYet ? '<span class="hk-chip">Live</span>' : ''}</div>
         ${body}
       </section>`;
@@ -711,6 +756,19 @@ export async function dash(cx, hid, opts = {}){
       </div></div>`;
 
     stopTimer = startCountdowns(view);
+
+    if(pendingFocusResult){
+      pendingFocusResult = false;
+      const tCard = $('#testCard', view);
+      if(tCard){
+        requestAnimationFrame(() => tCard.scrollIntoView({ behavior: 'smooth', block: 'center' }));
+        clearTimeout(highlightClearTimer);
+        highlightClearTimer = setTimeout(() => {
+          highlightResultSection = false;
+          tCard.classList.remove('hkc-focus-highlight');
+        }, 4200);
+      }
+    }
 
     if(activeCert){
       const stageHost = $('#dashCertPreview', view);
@@ -1053,7 +1111,7 @@ export async function dash(cx, hid, opts = {}){
   render();
 }
 
-/* ---------- Lag-Free Modern Proctored Test Player ---------- */
+/* ---------- Modern Proctored Testing Platform Player ---------- */
 async function runTest(cx, h, meta, done){
   const { view } = cx;
   const loadEl = view;
@@ -1079,10 +1137,13 @@ async function runTest(cx, h, meta, done){
   const limitMs = (+meta?.durationMin || 30) * 60000;
   const fallbackDeadline = endMs > 0 ? Math.min(startedAtMs + limitMs, endMs) : (startedAtMs + limitMs);
   const effectiveDeadline = C.toMs(t.deadlineMs) || fallbackDeadline;
+  const revMs = C.toMs(t.resultRevealMs || meta?.resultRevealMs);
 
   const draftKey = `hk-test-draft-${h.id}_${cx.S.user.uid}`;
   const qs = t.questions || [];
+  const totalMarks = qs.reduce((s, q) => s + (+q.marks || 1), 0) || meta?.total || 0;
   let ans = {};
+  const flags = new Set();
   let i = 0, timer = 0, backupTimer = 0, over = false, submittedOk = false, keepaliveSent = false, warnings = 0, warnModal = null, lastViolationAt = 0, stopFinalCd = null, revReloadTimer = 0;
 
   try {
@@ -1094,11 +1155,13 @@ async function runTest(cx, h, meta, done){
           ans[k] = v;
         }
       });
+      if(Array.isArray(saved.flags)) saved.flags.forEach(fid => { if(fid) flags.add(String(fid)); });
       if(Number.isInteger(saved.i) && saved.i >= 0 && saved.i < qs.length) i = saved.i;
     }
   } catch {}
 
   const isAnswered = q => {
+    if(!q) return false;
     const v = ans[q.id];
     if(v === undefined || v === null) return false;
     if((q.type || 'mcq') === 'msq') return Array.isArray(v) && v.length > 0;
@@ -1107,199 +1170,279 @@ async function runTest(cx, h, meta, done){
   };
 
   const left = () => Math.max(0, Math.floor((effectiveDeadline - Date.now()) / 1000));
-  const fmt = s => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
-  const flashSavedPill = () => {
-    const el = $('#draftSavedPill');
+  const fmt = s => {
+    const hrs = Math.floor(s / 3600);
+    const mins = Math.floor((s % 3600) / 60);
+    const secs = s % 60;
+    const p = n => String(n).padStart(2, '0');
+    return hrs > 0 ? `${p(hrs)}:${p(mins)}:${p(secs)}` : `${p(mins)}:${p(secs)}`;
+  };
+  const flashSavedState = () => {
+    const el = $('#draftSavedState');
     if(!el) return;
-    el.innerHTML = '<i data-lucide="cloud-check"></i>Progress saved';
+    el.textContent = 'Progress saved';
     el.classList.add('saved');
-    icons(el);
   };
   const saveDraft = () => {
     try {
       localStorage.setItem(draftKey, JSON.stringify({
         answers: ans,
+        flags: [...flags],
         i,
         savedAtMs: Date.now(),
         deadlineMs: effectiveDeadline
       }));
-      flashSavedPill();
+      flashSavedState();
     } catch {}
   };
 
-  // Build static shell once for zero-lag switching & option toggling
-  loadEl.innerHTML = `<div class="hk-view hk-test">
-    <div class="hk-test-hd">
-      <div class="th-left">
-        <span class="hk-eyebrow">${esc(t.title)}</span>
-        <div class="th-sub"><b id="qProg">Question 1 of ${qs.length}</b> · <span id="ansCount" class="hk-muted">0/${qs.length} answered</span></div>
+  // Build crisp Two-Zone Assessment Platform Workspace
+  loadEl.innerHTML = `<div class="hk-view hk-exam">
+    <header class="hk-exam-bar">
+      <div class="ex-bar-left">
+        <strong class="ex-title">${esc(t.title || 'Screening Test')}</strong>
+        <div class="ex-meta">
+          <span id="qProg">Question 1 of ${qs.length}</span>
+          <span aria-hidden="true">&middot;</span>
+          <span>${totalMarks} Marks</span>
+          <span aria-hidden="true">&middot;</span>
+          <span class="ex-save-lbl" id="draftSavedState">Auto-saving</span>
+        </div>
       </div>
-      <div class="th-right">
-        <span class="hk-chip neutral" id="draftSavedPill"><i data-lucide="cloud-check"></i>Auto-saving</span>
-        <span class="hk-chip neutral" id="warnPill"><i data-lucide="shield-alert"></i>Auto-submit on tab leave</span>
-        <span class="hk-timer" id="tleft">${fmt(left())}</span>
-        <button type="button" class="hk-btn sm gold" data-finish><i data-lucide="send"></i>Submit</button>
+      <div class="ex-bar-right">
+        <div class="hk-exam-timer" id="tleftWrap" title="Remaining time">
+          <i data-lucide="clock"></i>
+          <span id="tleft">${fmt(left())}</span>
+        </div>
+        <button type="button" class="hk-btn sm primary" data-finish><i data-lucide="send"></i><span>Submit Test</span></button>
       </div>
-    </div>
-    <div class="hk-progress"><i id="qBar" style="width:${Math.round(((i + 1) / Math.max(1, qs.length)) * 100)}%"></i></div>
-    <div class="hk-qpal" id="qPal">${qs.map((q, idx) => `<button type="button" class="hk-qdot ${idx === i ? 'cur' : ''} ${isAnswered(q) ? 'ans' : ''}" data-qidx="${idx}">${idx + 1}</button>`).join('')}</div>
-    <section class="hk-card-s hk-dcard hk-test-qbox" id="qBox"></section>
-    <div class="hk-test-nav">
-      <button type="button" class="hk-btn" data-prev disabled><i data-lucide="arrow-left"></i>Previous</button>
-      <button type="button" class="hk-btn ghost sm" data-clear>Clear answer</button>
-      <button type="button" class="hk-btn primary" data-next>Next<i data-lucide="arrow-right"></i></button>
+      <div class="hk-exam-prog" aria-hidden="true"><i id="qBar" style="width:0%"></i></div>
+    </header>
+
+    <div class="hk-exam-grid">
+      <section class="hk-exam-stage" aria-label="Question workspace">
+        <div id="qBox"></div>
+        <footer class="hk-exam-foot">
+          <div class="ef-left">
+            <button type="button" class="hk-btn sm" data-prev disabled><i data-lucide="arrow-left"></i><span>Previous</span></button>
+            <button type="button" class="hk-btn sm ghost" data-clear>Clear</button>
+          </div>
+          <div class="ef-right">
+            <button type="button" class="hk-btn sm" data-flagnext><i data-lucide="bookmark"></i><span>Flag &amp; Next</span></button>
+            <button type="button" class="hk-btn sm primary" data-next><span>Save &amp; Next</span><i data-lucide="arrow-right"></i></button>
+          </div>
+        </footer>
+      </section>
+
+      <aside class="hk-exam-nav" aria-label="Question navigator">
+        <div class="en-head">
+          <h4>Question Navigator</h4>
+          <div class="en-stats" id="ansSummary">0/${qs.length} Answered</div>
+        </div>
+        <div class="hk-qgrid" id="qPal">${qs.map((q, idx) => `<button type="button" class="hk-qtile ${idx === i ? 'cur' : ''} ${isAnswered(q) ? 'ans' : ''} ${flags.has(q.id) ? 'flag' : ''}" data-qidx="${idx}" aria-label="Question ${idx + 1}">${idx + 1}</button>`).join('')}</div>
+        <div class="hk-qlegend" aria-hidden="true">
+          <span><i class="lg cur"></i>Current</span>
+          <span><i class="lg ans"></i>Answered</span>
+          <span><i class="lg flag"></i>Flagged</span>
+          <span><i class="lg"></i>Unanswered</span>
+        </div>
+        <div class="en-rules">
+          ${endMs > 0 ? `<div class="en-rule-row"><span>Window closes</span><b>${C.fmtDT(endMs)}</b></div>` : ''}
+          <div class="en-rule-row"><span>Result reveal</span><b>${revMs > 0 ? C.fmtDT(revMs) : 'Immediate'}</b></div>
+          <p class="en-guard-txt" id="warnPill"><i data-lucide="shield-alert"></i><span>Leaving this tab, closing the window, or reaching 00:00 auto-submits and opens your Result Reveal window.</span></p>
+        </div>
+      </aside>
     </div>
   </div>`;
-  icons();
+  icons(view);
+  try { window.scrollTo({ top: 0, behavior: 'auto' }); } catch {}
 
-  const qBox = $('#qBox', view), qProg = $('#qProg', view), ansCountEl = $('#ansCount', view);
+  const qBox = $('#qBox', view), qProg = $('#qProg', view), ansSummaryEl = $('#ansSummary', view);
   const qBar = $('#qBar', view), qPal = $('#qPal', view), warnPill = $('#warnPill', view);
-  const prevBtn = $('[data-prev]', view), nextBtn = $('[data-next]', view);
+  const prevBtn = $('[data-prev]', view), nextBtn = $('[data-next]', view), flagNextBtn = $('[data-flagnext]', view);
 
   const updateCounts = () => {
-    const c = qs.filter(isAnswered).length;
-    if(ansCountEl) ansCountEl.textContent = `${c}/${qs.length} answered`;
+    const answered = qs.filter(isAnswered).length;
+    const flagged = qs.filter(q => flags.has(q.id)).length;
+    const unanswered = Math.max(0, qs.length - answered);
+    if(ansSummaryEl){
+      ansSummaryEl.textContent = `${answered} Answered · ${unanswered} Left${flagged ? ` · ${flagged} Flagged` : ''}`;
+    }
+    if(qBar){
+      const pct = qs.length ? Math.round((answered / qs.length) * 100) : 0;
+      qBar.style.width = `${pct}%`;
+    }
+  };
+
+  const syncTile = idx => {
+    const dot = qPal?.children[idx];
+    const q = qs[idx];
+    if(!dot || !q) return;
+    dot.classList.toggle('cur', idx === i);
+    dot.classList.toggle('ans', isAnswered(q));
+    dot.classList.toggle('flag', flags.has(q.id));
   };
 
   const renderQuestion = () => {
     const q = qs[i];
     if(!q || !qBox) return;
     const qType = q.type || 'mcq';
+    const isFlagged = flags.has(q.id);
     qProg.textContent = `Question ${i + 1} of ${qs.length}`;
-    qBar.style.width = `${Math.round(((i + 1) / Math.max(1, qs.length)) * 100)}%`;
     updateCounts();
 
-    $$('.hk-qdot', qPal).forEach((dot, idx) => {
-      dot.classList.toggle('cur', idx === i);
-      dot.classList.toggle('ans', isAnswered(qs[idx]));
-    });
+    for(let idx = 0; idx < qs.length; idx++) syncTile(idx);
 
     let inputArea = '';
     if(qType === 'integer'){
-      inputArea = `<div class="hk-field" style="margin-top:6px">
+      inputArea = `<div class="hk-field" style="margin-top:8px">
         <label class="hk-xs hk-muted" for="qTxtAns">Enter exact integer or numerical value</label>
-        <input class="hk-input hk-test-txtin" id="qTxtAns" data-txtans="integer" type="text" inputmode="decimal" autocomplete="off" placeholder="Type number (e.g. 42, -5, 3.14)…" value="${esc(ans[q.id] ?? '')}">
+        <input class="hk-input hk-test-txtin" id="qTxtAns" data-txtans="integer" type="text" inputmode="decimal" autocomplete="off" placeholder="e.g. 42, -5, or 3.14" value="${esc(ans[q.id] ?? '')}">
       </div>`;
     } else if(qType === 'short'){
-      inputArea = `<div class="hk-field" style="margin-top:6px">
+      inputArea = `<div class="hk-field" style="margin-top:8px">
         <label class="hk-xs hk-muted" for="qTxtAns">Type your short answer (case-insensitive)</label>
-        <input class="hk-input hk-test-txtin" id="qTxtAns" data-txtans="short" type="text" autocomplete="off" placeholder="Type your answer here…" value="${esc(ans[q.id] ?? '')}">
+        <input class="hk-input hk-test-txtin" id="qTxtAns" data-txtans="short" type="text" autocomplete="off" placeholder="Enter your concise answer…" value="${esc(ans[q.id] ?? '')}">
       </div>`;
     } else if(qType === 'msq'){
       const picked = new Set((Array.isArray(ans[q.id]) ? ans[q.id] : []).map(Number));
-      inputArea = `<div class="hk-xs hk-muted" style="margin-bottom:8px">Select all correct options:</div>
-        <div class="hk-opts">${(q.options || []).map((o, k) => `<button type="button" class="hk-opt msq ${picked.has(k) ? 'on' : ''}" data-mk="${k}"><span>${picked.has(k) ? '✓' : String.fromCharCode(65 + k)}</span><div>${esc(o)}</div></button>`).join('')}</div>`;
+      inputArea = `<div class="hk-xs hk-muted" style="margin-bottom:10px">Select all correct options (keys 1–${(q.options || []).length}):</div>
+        <div class="hk-exam-opts">${(q.options || []).map((o, k) => `<button type="button" class="hk-exam-opt msq ${picked.has(k) ? 'on' : ''}" data-mk="${k}"><span class="opt-key">${picked.has(k) ? '✓' : String.fromCharCode(65 + k)}</span><div class="opt-txt">${esc(o)}</div><span class="opt-num">${k + 1}</span></button>`).join('')}</div>`;
     } else {
-      inputArea = `<div class="hk-opts">${(q.options || []).map((o, k) => `<button type="button" class="hk-opt ${ans[q.id] === k ? 'on' : ''}" data-k="${k}"><span>${String.fromCharCode(65 + k)}</span><div>${esc(o)}</div></button>`).join('')}</div>`;
+      inputArea = `<div class="hk-exam-opts">${(q.options || []).map((o, k) => `<button type="button" class="hk-exam-opt ${ans[q.id] === k ? 'on' : ''}" data-k="${k}"><span class="opt-key">${String.fromCharCode(65 + k)}</span><div class="opt-txt">${esc(o)}</div><span class="opt-num">${k + 1}</span></button>`).join('')}</div>`;
     }
 
-    qBox.innerHTML = `<div class="q-meta"><span class="hk-chip neutral">Q${i + 1}</span><span class="hk-chip sm ${qType === 'msq' ? 'gold' : 'neutral'}">${esc(C.testQTypeLabel(qType))}</span><span class="hk-xs hk-muted">${q.marks} mark${q.marks > 1 ? 's' : ''}</span></div>
-      <h3 class="q-title" style="white-space:pre-wrap">${esc(q.text)}</h3>
+    qBox.innerHTML = `<div class="ex-stage-head">
+        <div class="ex-qmeta">
+          <strong>Question ${String(i + 1).padStart(2, '0')}</strong>
+          <span aria-hidden="true">&middot;</span>
+          <span>${esc(C.testQTypeLabel(qType))}</span>
+          <span aria-hidden="true">&middot;</span>
+          <span>${q.marks} Mark${q.marks > 1 ? 's' : ''}</span>
+        </div>
+        <button type="button" class="hk-btn sm ${isFlagged ? 'gold' : 'ghost'}" data-flag aria-pressed="${isFlagged}">
+          <i data-lucide="bookmark"></i>
+          <span>${isFlagged ? 'Flagged' : 'Mark for Review'}</span>
+        </button>
+      </div>
+      <h3 class="ex-q-text">${esc(q.text)}</h3>
       ${inputArea}`;
+    icons(qBox);
 
     prevBtn.disabled = i <= 0;
+    if(flagNextBtn) flagNextBtn.disabled = i >= qs.length - 1;
     if(i >= qs.length - 1){
-      nextBtn.className = 'hk-btn gold';
+      nextBtn.className = 'hk-btn sm gold';
       nextBtn.dataset.finish = '1';
       nextBtn.removeAttribute('data-next');
-      nextBtn.innerHTML = 'Submit Test ✓';
+      nextBtn.innerHTML = '<span>Submit Test</span><i data-lucide="check"></i>';
     } else {
-      nextBtn.className = 'hk-btn primary';
+      nextBtn.className = 'hk-btn sm primary';
       nextBtn.dataset.next = '1';
       nextBtn.removeAttribute('data-finish');
-      nextBtn.innerHTML = 'Next &rarr;';
+      nextBtn.innerHTML = '<span>Save &amp; Next</span><i data-lucide="arrow-right"></i>';
     }
+    icons(nextBtn);
   };
 
   const timeExpiryReason = () => (endMs > 0 && Date.now() >= endMs) ? 'window_closed' : 'time_up';
 
-  const teardownListeners = () => {
+  const removePageHide = () => window.removeEventListener('pagehide', onPageHide);
+  const teardownListeners = (keepPageHide = false) => {
     clearInterval(timer);
     clearInterval(backupTimer);
     clearTimeout(revReloadTimer);
     document.removeEventListener('visibilitychange', onVis);
-    window.removeEventListener('pagehide', onPageHide);
+    if(!keepPageHide) removePageHide();
     window.removeEventListener('popstate', onPop);
     window.removeEventListener('hashchange', onHash);
     window.removeEventListener('beforeunload', onBeforeUnload);
+    window.removeEventListener('keydown', onKey);
     warnModal?.close?.();
     warnModal = null;
   };
 
-  const renderFinalizedView = ({ reason, result, errMsg, revMs, submittedAtMs, answeredCount }) => {
+  const renderFinalizedView = ({ reason, result, errMsg, revAtMs, submittedAtMs, answeredCount }) => {
     const now = Date.now();
-    const hidePts = revMs > 0 && now < revMs;
+    const hidePts = revAtMs > 0 && now < revAtMs;
     const isWindow = reason === 'window_closed';
     const isTime = reason === 'time_up';
     const isTab = reason === 'tab_switch';
-    const badgeHtml = isWindow
-      ? '<span class="hk-chip gold"><i data-lucide="timer-off"></i>Auto-Submitted · Window Closed</span>'
+    const statusLabel = isWindow
+      ? 'Auto-Submitted · Test Window Closed'
       : isTime
-        ? '<span class="hk-chip gold"><i data-lucide="timer"></i>Auto-Submitted · Timer Hit 00:00</span>'
+        ? 'Auto-Submitted · Time Limit Expired'
         : isTab
-          ? '<span class="hk-chip bad"><i data-lucide="log-out"></i>Auto-Submitted · Tab Left</span>'
-          : '<span class="hk-chip"><i data-lucide="circle-check"></i>Test Finalized</span>';
+          ? 'Auto-Submitted · Window / Tab Left'
+          : 'Submitted · Completed';
+    const badgeCls = isTab ? 'bad' : (isWindow || isTime) ? 'gold' : '';
     const headline = isWindow
-      ? 'Test window closed — your answers were auto-submitted'
+      ? 'Test window closed — redirected to Result Reveal'
       : isTime
-        ? 'Time is up — your test has been auto-submitted'
+        ? 'Time limit reached — redirected to Result Reveal'
         : isTab
-          ? 'You left the test tab — progress saved & auto-submitted'
-          : 'Your test has been saved and finalized';
+          ? 'Test auto-submitted — Result Reveal window'
+          : 'Test saved and finalized';
 
-    const revealSection = revMs > 0
+    const revealSection = revAtMs > 0
       ? (hidePts
-          ? `<div class="hk-countdown gold"><i data-lucide="clock"></i><span>Result Reveal Time: <b>${C.fmtDT(revMs)}</b></span><span class="tval" data-cd="${revMs}">${C.countdownText(revMs, now)}</span></div>
-             <p class="hk-xs hk-muted" style="margin:6px 0 0">Your score is sealed until ${C.fmtDT(revMs)}. You can safely track the countdown here or on your dashboard.</p>`
-          : `<div class="hk-msg ok"><i data-lucide="sparkles"></i><span>Results were scheduled to reveal on <b>${C.fmtDT(revMs)}</b> and are now unlocked below.</span></div>`)
-      : `<div class="hk-msg ok"><i data-lucide="sparkles"></i><span><b>Result Reveal Time:</b> Immediate (${C.fmtDT(submittedAtMs)})</span></div>`;
+          ? `<div class="hk-countdown gold" style="margin-top:14px"><i data-lucide="clock"></i><span>Result Reveal Window opens ${C.fmtDT(revAtMs)}</span><span class="tval" data-cd="${revAtMs}">${C.countdownText(revAtMs, now)}</span></div>
+             <p class="hk-xs hk-muted" style="margin:8px 0 0">Your attempt is securely locked. Scores will reveal automatically here as soon as the countdown finishes.</p>`
+          : `<div class="hk-msg ok" style="margin-top:14px"><i data-lucide="sparkles"></i><span>Result Reveal Window is open (scheduled ${C.fmtDT(revAtMs)}).</span></div>`)
+      : `<div class="hk-msg ok" style="margin-top:14px"><i data-lucide="sparkles"></i><span>Result Reveal Window: Immediate (${C.fmtDT(submittedAtMs)})</span></div>`;
 
     const hasNumericScore = result && typeof result.score === 'number' && !result.pendingGrade;
     const scoreSection = hidePts
       ? ''
       : hasNumericScore
-        ? `<div class="hk-test-scorebox" style="margin-top:12px">
+        ? `<div class="hk-test-scorebox" style="margin-top:14px">
             <div class="ts-main">
               <small class="hk-eyebrow">Your Final Score</small>
               <b>${result.score} <small>/ ${result.total} pts (${result.total ? Math.round((result.score / result.total) * 100) : 0}%)</small></b>
             </div>
           </div>`
         : result?.pendingGrade
-          ? `<div class="hk-msg warn" style="margin-top:12px"><i data-lucide="hourglass"></i><span>Submission recorded! Your score will update on your dashboard once verified by the organiser.</span></div>`
+          ? `<div class="hk-msg warn" style="margin-top:14px"><i data-lucide="hourglass"></i><span>Submission saved! Your score will appear here once verified by the organiser.</span></div>`
           : '';
 
-    view.innerHTML = `<div class="hk-view">
+    view.innerHTML = `<div class="hk-view hk-result-win">
       <section class="hk-card-s hk-dcard hk-test-final">
-        <div class="td-head">${badgeHtml}<span class="hk-xs hk-muted">${C.fmtDT(submittedAtMs)}</span></div>
-        <h2 style="margin:10px 0 6px;font-size:1.25rem">${headline}</h2>
-        <div class="hk-kv-grid" style="margin:12px 0">
-          <div class="hk-kv-item"><small>Progress Saved &amp; Finalized</small><b>${answeredCount} / ${qs.length} Answered</b></div>
-          <div class="hk-kv-item"><small>Result Reveal Time</small><b>${revMs > 0 ? C.fmtDT(revMs) : 'Immediate'}</b></div>
+        <div class="td-head">
+          <span class="hk-chip ${badgeCls}"><i data-lucide="${isWindow ? 'timer-off' : isTime ? 'timer' : isTab ? 'log-out' : 'circle-check'}"></i>${statusLabel}</span>
+          <span class="hk-xs hk-muted">${C.fmtDT(submittedAtMs)}</span>
         </div>
-        ${errMsg ? `<div class="hk-msg err" style="margin-bottom:10px"><i data-lucide="wifi-off"></i><span>${esc(errMsg)}</span></div>` : ''}
+        <h2 style="margin:12px 0 4px;font-size:1.3rem">${headline}</h2>
+        <p class="hk-sm hk-muted">${esc(t.title || 'Screening Test')}</p>
+        <div class="hk-kv-grid" style="margin-top:14px">
+          <div class="hk-kv-item"><small>Answers Finalized</small><b>${answeredCount} / ${qs.length} Questions</b></div>
+          <div class="hk-kv-item"><small>Total Marks</small><b>${totalMarks} Marks</b></div>
+          <div class="hk-kv-item"><small>Result Reveal Time</small><b>${revAtMs > 0 ? C.fmtDT(revAtMs) : 'Immediate'}</b></div>
+        </div>
+        ${errMsg ? `<div class="hk-msg err" style="margin-top:12px"><i data-lucide="wifi-off"></i><span>${esc(errMsg)}</span></div>` : ''}
         ${revealSection}
         ${scoreSection}
-        <div style="display:flex;gap:10px;flex-wrap:wrap;justify-content:flex-end;margin-top:16px">
-          ${errMsg ? `<button type="button" class="hk-btn primary" id="retrySubBtn"><i data-lucide="refresh-cw"></i>Retry Finalize Submission</button>` : ''}
-          <button type="button" class="hk-btn ${errMsg ? '' : 'primary'}" id="testDoneBtn"><i data-lucide="layout-dashboard"></i>Back to Hackathon Dashboard</button>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;justify-content:flex-end;margin-top:18px">
+          ${errMsg ? `<button type="button" class="hk-btn sm primary" id="retrySubBtn"><i data-lucide="refresh-cw"></i>Retry Finalize Submission</button>` : ''}
+          <button type="button" class="hk-btn sm ${errMsg ? '' : 'primary'}" id="testDoneBtn"><i data-lucide="layout-dashboard"></i>Back to Hackathon Dashboard</button>
         </div>
       </section>
     </div>`;
     icons(view);
+    try { window.scrollTo({ top: 0, behavior: 'auto' }); } catch {}
     stopFinalCd?.();
     stopFinalCd = startCountdowns(view);
 
     clearTimeout(revReloadTimer);
-    if(hidePts && revMs > now){
-      const waitMs = Math.min((revMs - now) + 600, 3600000);
+    if(hidePts && revAtMs > now){
+      const waitMs = Math.min((revAtMs - now) + 600, 3600000);
       revReloadTimer = setTimeout(async () => {
         if(!$('#testDoneBtn', view)) return;
         let freshRes = result;
-        if(Date.now() >= revMs){
+        if(Date.now() >= revAtMs){
           const freshAtt = await C.myAttempt(h.id, cx.S.user.uid).catch(() => null);
           if(freshAtt && freshAtt.submittedAtMs) freshRes = { score: freshAtt.score, total: freshAtt.total, pendingGrade: freshAtt.pendingGrade };
         }
-        renderFinalizedView({ reason, result: freshRes, errMsg, revMs, submittedAtMs, answeredCount });
+        renderFinalizedView({ reason, result: freshRes, errMsg, revAtMs, submittedAtMs, answeredCount });
       }, waitMs);
     }
 
@@ -1312,6 +1455,7 @@ async function runTest(cx, h, meta, done){
       stopFinalCd?.();
       view.onclick = null;
       view.oninput = null;
+      try { history.replaceState(null, '', `#/my/${h.id}`); } catch {}
       done();
     });
   };
@@ -1320,19 +1464,19 @@ async function runTest(cx, h, meta, done){
     if(over) return;
     over = true;
     saveDraft();
-    teardownListeners();
+    teardownListeners(true);
 
     const answeredCount = qs.filter(isAnswered).length;
-    const revMs = Number(t.resultRevealMs || meta?.resultRevealMs || 0);
     const submittingMsg = reason === 'window_closed'
-      ? 'Test window closed — saving progress & auto-submitting…'
+      ? 'Test window closed — submitting answers & opening Result Reveal…'
       : reason === 'time_up'
-        ? 'Time hit 00:00 — saving progress & finalizing submission…'
+        ? 'Time expired — submitting answers & opening Result Reveal…'
         : reason === 'tab_switch'
-          ? 'Tab leave detected — saving progress & auto-submitting…'
-          : 'Saving answers & finalizing your submission…';
+          ? 'Session ended — submitting answers & opening Result Reveal…'
+          : 'Saving answers & opening Result Reveal window…';
 
-    view.innerHTML = `<div class="hk-view"><div class="hk-card-s" style="text-align:center;padding:40px"><span class="hk-spin" style="margin:0 auto 12px;display:block"></span><b>${submittingMsg}</b><p class="hk-sm hk-muted" style="margin-top:6px">Grading responses securely and loading result reveal time.</p></div></div>`;
+    view.innerHTML = `<div class="hk-view hk-result-win"><div class="hk-card-s" style="text-align:center;padding:40px"><span class="hk-spin" style="margin:0 auto 12px;display:block"></span><b>${submittingMsg}</b><p class="hk-sm hk-muted" style="margin-top:6px">Finalizing responses securely and loading result reveal time.</p></div></div>`;
+    try { history.replaceState({ hkResult: h.id }, '', `#/my/${h.id}/result`); } catch {}
 
     try {
       const r = await C.submitTestSession({
@@ -1342,6 +1486,7 @@ async function runTest(cx, h, meta, done){
         submitReason: reason
       }, cx.S.user);
       submittedOk = true;
+      removePageHide();
       try { localStorage.removeItem(draftKey); } catch {}
       const submittedAtMs = Date.now();
       const hidePts = revMs > 0 && submittedAtMs < revMs;
@@ -1350,24 +1495,26 @@ async function runTest(cx, h, meta, done){
         : reason === 'time_up'
           ? 'Time up — auto-submitted! '
           : reason === 'tab_switch'
-            ? 'Tab left — auto-submitted! '
+            ? 'Auto-submitted! '
             : 'Test submitted! ';
       toast(hidePts ? `${prefix}Results reveal on ${C.fmtDT(revMs)}.` : r?.pendingGrade ? `${prefix}Saved for score verification.` : `${prefix}Score ${r.score} / ${r.total}`);
-      renderFinalizedView({ reason, result: r, revMs, submittedAtMs, answeredCount });
+      renderFinalizedView({ reason, result: r, revAtMs: revMs, submittedAtMs, answeredCount });
     } catch(e){
       const msg = String(e?.message || 'Submission could not complete.');
       if(/already submitted/i.test(msg)){
+        submittedOk = true;
+        removePageHide();
         try { localStorage.removeItem(draftKey); } catch {}
         const freshAtt = await C.myAttempt(h.id, cx.S.user.uid).catch(() => null);
-        renderFinalizedView({ reason, result: freshAtt ? { score: freshAtt.score, total: freshAtt.total, pendingGrade: freshAtt.pendingGrade } : null, revMs, submittedAtMs: freshAtt?.submittedAtMs || Date.now(), answeredCount });
+        renderFinalizedView({ reason, result: freshAtt ? { score: freshAtt.score, total: freshAtt.total, pendingGrade: freshAtt.pendingGrade } : null, revAtMs: revMs, submittedAtMs: freshAtt?.submittedAtMs || Date.now(), answeredCount });
         return;
       }
       toast(msg, 'error');
       renderFinalizedView({
         reason,
         result: null,
-        errMsg: `${msg} Your ${answeredCount} answer(s) remain safely saved on this device — tap Retry below.`,
-        revMs,
+        errMsg: `${msg} Your ${answeredCount} answer(s) remain saved on this device — tap Retry below.`,
+        revAtMs: revMs,
         submittedAtMs: Date.now(),
         answeredCount
       });
@@ -1381,18 +1528,18 @@ async function runTest(cx, h, meta, done){
     lastViolationAt = nowMs;
     warnings++;
     saveDraft();
-    if(warnPill){ warnPill.className = 'hk-chip bad'; }
+    if(warnPill) warnPill.classList.add('is-warn');
 
     if(warnings >= 2){
       finish(true, 'tab_switch');
       return;
     }
     if(!warnModal){
-      warnModal = C.modal('⚠️ Confirm Exit or Return to Test', `<div class="hk-stack">
-        <div class="hk-msg err"><i data-lucide="shield-alert"></i><span><b>Back navigation blocked!</b> Leaving the test automatically saves your progress and submits your current answers.</span></div>
+      warnModal = C.modal('Confirm Exit or Return to Test', `<div class="hk-stack">
+        <div class="hk-msg err"><i data-lucide="shield-alert"></i><span><b>Navigation blocked.</b> Leaving the test automatically submits your answers and opens the Result Reveal window.</span></div>
         <div style="display:flex;gap:10px;flex-wrap:wrap;justify-content:flex-end">
-          <button type="button" class="hk-btn danger sm" id="wAutoSub">Save Progress &amp; Submit Now</button>
-          <button type="button" class="hk-btn primary" id="wResume">Return to Test</button>
+          <button type="button" class="hk-btn danger sm" id="wAutoSub">Submit &amp; View Result Window</button>
+          <button type="button" class="hk-btn primary sm" id="wResume">Return to Test</button>
         </div>
       </div>`, {
         onMount(b, close){
@@ -1403,7 +1550,6 @@ async function runTest(cx, h, meta, done){
     }
   };
 
-  // Push a state entry so Back button stays in test unless confirmed
   try { history.pushState({ hkTest: h.id }, '', location.href); } catch {}
   const onPop = () => {
     if(over) return;
@@ -1417,13 +1563,12 @@ async function runTest(cx, h, meta, done){
     }
     triggerBackGuard();
   };
-  // Leaving the tab immediately saves progress and finalizes submission
   const onVis = () => {
     if(over) return;
     if(document.hidden || document.visibilityState === 'hidden'){
       warnings++;
       saveDraft();
-      finish(true, 'tab_switch');
+      finish(true, left() <= 0 ? timeExpiryReason() : 'tab_switch');
     } else if(left() <= 0){
       saveDraft();
       finish(true, timeExpiryReason());
@@ -1444,11 +1589,42 @@ async function runTest(cx, h, meta, done){
     saveDraft();
     finish(true, left() <= 0 ? timeExpiryReason() : 'tab_switch');
   };
-  const onBeforeUnload = e => {
-    if(!over){
-      saveDraft();
-      e.preventDefault();
-      e.returnValue = '';
+  const onBeforeUnload = () => {
+    if(!over) saveDraft();
+  };
+
+  const toggleFlag = () => {
+    const q = qs[i];
+    if(!q) return;
+    if(flags.has(q.id)) flags.delete(q.id);
+    else flags.add(q.id);
+    saveDraft();
+    const btn = $('[data-flag]', qBox);
+    if(btn){
+      const on = flags.has(q.id);
+      btn.className = `hk-btn sm ${on ? 'gold' : 'ghost'}`;
+      btn.setAttribute('aria-pressed', String(on));
+      btn.innerHTML = `<i data-lucide="bookmark"></i><span>${on ? 'Flagged' : 'Mark for Review'}</span>`;
+      icons(btn);
+    }
+    syncTile(i);
+    updateCounts();
+  };
+
+  const onKey = e => {
+    if(over || warnModal || document.querySelector('.hk-modal-b')) return;
+    const tag = document.activeElement?.tagName;
+    if(['INPUT', 'TEXTAREA', 'SELECT'].includes(tag)) return;
+    if(e.key === 'ArrowLeft' && i > 0){
+      e.preventDefault(); i--; saveDraft(); renderQuestion();
+    } else if(e.key === 'ArrowRight' && i < qs.length - 1){
+      e.preventDefault(); i++; saveDraft(); renderQuestion();
+    } else if(e.key === 'f' || e.key === 'F'){
+      e.preventDefault(); toggleFlag();
+    } else if(/^[1-6]$/.test(e.key)){
+      const k = Number(e.key) - 1;
+      const optBtn = $(`[data-k="${k}"], [data-mk="${k}"]`, qBox);
+      if(optBtn){ e.preventDefault(); optBtn.click(); }
     }
   };
 
@@ -1457,6 +1633,7 @@ async function runTest(cx, h, meta, done){
   window.addEventListener('popstate', onPop);
   window.addEventListener('hashchange', onHash);
   window.addEventListener('beforeunload', onBeforeUnload);
+  window.addEventListener('keydown', onKey);
 
   view.oninput = e => {
     if(over) return;
@@ -1468,7 +1645,7 @@ async function runTest(cx, h, meta, done){
     if(val.trim() === '') delete ans[q.id];
     else ans[q.id] = val;
     saveDraft();
-    qPal.children[i]?.classList.toggle('ans', isAnswered(q));
+    syncTile(i);
     updateCounts();
   };
 
@@ -1480,9 +1657,8 @@ async function runTest(cx, h, meta, done){
       const q = qs[i];
       ans[q.id] = k;
       saveDraft();
-      // Instant DOM class toggle without rebuilding HTML -> zero lag!
-      $$('.hk-opt', qBox).forEach(btn => btn.classList.toggle('on', +btn.dataset.k === k));
-      qPal.children[i]?.classList.add('ans');
+      $$('.hk-exam-opt', qBox).forEach(btn => btn.classList.toggle('on', +btn.dataset.k === k));
+      syncTile(i);
       updateCounts();
       return;
     }
@@ -1497,15 +1673,27 @@ async function runTest(cx, h, meta, done){
       if(next.length) ans[q.id] = next;
       else delete ans[q.id];
       saveDraft();
-      $$('.hk-opt', qBox).forEach(btn => {
+      $$('.hk-exam-opt', qBox).forEach(btn => {
         const idx = +btn.dataset.mk;
         const on = set.has(idx);
         btn.classList.toggle('on', on);
-        const badge = btn.querySelector('span');
+        const badge = btn.querySelector('.opt-key');
         if(badge) badge.textContent = on ? '✓' : String.fromCharCode(65 + idx);
       });
-      qPal.children[i]?.classList.toggle('ans', isAnswered(q));
+      syncTile(i);
       updateCounts();
+      return;
+    }
+    if(e.target.closest('[data-flag]')){
+      toggleFlag();
+      return;
+    }
+    if(e.target.closest('[data-flagnext]')){
+      const q = qs[i];
+      if(q && !flags.has(q.id)) flags.add(q.id);
+      if(i < qs.length - 1) i++;
+      saveDraft();
+      renderQuestion();
       return;
     }
     const qd = e.target.closest('[data-qidx]');
@@ -1520,26 +1708,27 @@ async function runTest(cx, h, meta, done){
       saveDraft();
       const txt = $('[data-txtans]', qBox);
       if(txt) txt.value = '';
-      $$('.hk-opt', qBox).forEach(btn => {
+      $$('.hk-exam-opt', qBox).forEach(btn => {
         btn.classList.remove('on');
         if(btn.dataset.mk != null){
-          const badge = btn.querySelector('span');
+          const badge = btn.querySelector('.opt-key');
           if(badge) badge.textContent = String.fromCharCode(65 + +btn.dataset.mk);
         }
       });
-      qPal.children[i]?.classList.remove('ans');
+      syncTile(i);
       updateCounts();
       return;
     }
     if(e.target.closest('[data-prev]') && i > 0){ i--; saveDraft(); renderQuestion(); return; }
     if(e.target.closest('[data-finish]')){
       const un = qs.filter(q => !isAnswered(q)).length;
-      if(!un){ finish(false, 'manual'); return; }
+      const fl = qs.filter(q => flags.has(q.id)).length;
+      if(!un && !fl){ finish(false, 'manual'); return; }
       C.modal('Submit Test?', `<div class="hk-stack">
-        <p class="hk-sm">${un} question${un === 1 ? ' is' : 's are'} still unanswered out of ${qs.length}. Are you sure you want to submit now?</p>
+        <p class="hk-sm">${un} question${un === 1 ? ' is' : 's are'} still unanswered${fl ? ` and ${fl} flagged for review` : ''} out of ${qs.length}. Are you sure you want to submit now?</p>
         <div style="display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap">
-          <button type="button" class="hk-btn ghost" id="cfBack">Keep Answering</button>
-          <button type="button" class="hk-btn gold" id="cfSub">Yes, Submit Test</button>
+          <button type="button" class="hk-btn sm ghost" id="cfBack">Keep Answering</button>
+          <button type="button" class="hk-btn sm gold" id="cfSub">Yes, Submit Test</button>
         </div>
       </div>`, {
         onMount(b, close){
@@ -1556,10 +1745,11 @@ async function runTest(cx, h, meta, done){
   const updateTimerTick = () => {
     const s = left();
     const el = $('#tleft');
-    if(el){
-      el.textContent = fmt(s);
-      el.classList.toggle('warn', s <= 120 && s > 60);
-      el.classList.toggle('low', s <= 60);
+    const wrap = $('#tleftWrap');
+    if(el) el.textContent = fmt(s);
+    if(wrap){
+      wrap.classList.toggle('warn', s <= 120 && s > 60);
+      wrap.classList.toggle('low', s <= 60);
     }
     if(s <= 0) finish(true, timeExpiryReason());
   };

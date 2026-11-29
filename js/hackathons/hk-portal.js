@@ -91,7 +91,7 @@ function locModal(){
 /* ---------- router ---------- */
 const ROUTES = [
   [/^\/home$/, home], [/^\/explore$/, explore], [/^\/h\/([\w-]+)$/, detail], [/^\/my$/, myHacks],
-  [/^\/my\/([\w-]+)(?:\/(cert)(?:\/([\w-]+))?)?$/, (t, id, focusSection, focusCertId) => guardPart(t, () => dash(ctx(t), id, { focusSection: focusSection || '', focusCertId: focusCertId || '' }))],
+  [/^\/my\/([\w-]+)(?:\/(cert|result)(?:\/([\w-]+))?)?$/, (t, id, focusSection, focusCertId) => guardPart(t, () => dash(ctx(t), id, { focusSection: focusSection || '', focusCertId: focusCertId || '' }))],
   [/^\/host$/, (t) => guardHost(t, () => hostDash(ctx(t)))], [/^\/host\/new$/, (t) => guardHost(t, () => wizard(ctx(t), null))],
   [/^\/host\/edit\/([\w-]+)$/, (t, id) => guardHost(t, () => wizard(ctx(t), id))], [/^\/host\/manage\/([\w-]+)(?:\/([\w-]+))?$/, (t, id, initTab) => guardHost(t, () => manage({ ...ctx(t), initialTab: initTab || 'regs' }, id))],
   [/^\/alerts$/, alerts], [/^\/profile$/, profile]
@@ -121,7 +121,7 @@ async function route(){
     const m = path.match(re); if(!m) continue;
     view.innerHTML = `<div class="hk-view">${skeletonCards(3)}</div>`;
     try { await fn(t, ...m.slice(1)); } catch(e){ if(!stale(t)){ view.innerHTML = fail(e); icons(); } }
-    if(!stale(t)){ icons(); if(!/\/cert(?:\/|$)/.test(path)) scrollTo({ top: 0 }); }
+    if(!stale(t)){ icons(); if(!/\/(cert|result)(?:\/|$)/.test(path)) scrollTo({ top: 0 }); }
     return;
   }
   nav(S.role === 'host' ? '#/host' : '#/home');

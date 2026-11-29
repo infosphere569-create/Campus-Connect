@@ -1,5 +1,5 @@
 // Core helpers shared by every Hackathons page: auth, geo, ranking, Firestore data layer.
-import { auth, db, storage, functions, firebaseConfig } from '../firebase.js';
+import { auth, db, storage, functions } from '../firebase.js';
 import { httpsCallable } from 'https://www.gstatic.com/firebasejs/12.2.1/firebase-functions.js';
 import { onAuthStateChanged } from 'https://www.gstatic.com/firebasejs/12.2.1/firebase-auth.js';
 import * as FS from 'https://www.gstatic.com/firebasejs/12.2.1/firebase-firestore.js';
@@ -800,6 +800,62 @@ export async function callFn(name, data){
     throw cleanErr;
   }
 }
+const TEST_PROXY_ALLOWLIST = new Set(['hkStartTest', 'hkSubmitTest']);
+export async function callTestProxy(fnName, data){
+  if(!TEST_PROXY_ALLOWLIST.has(fnName)){
+    throw new Error('Unsupported test endpoint.');
+  }
+  const token = await auth?.currentUser?.getIdToken?.().catch(() => '');
+  if(!token){
+    const err = new Error('Sign in required.');
+    err.code = 'unauthenticated';
+    throw err;
+  }
+  let res;
+  try {
+    res = await fetch(`/api/${fnName}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${token}`
+      },
+      body: JSON.stringify({ data: data || {} })
+    });
+  } catch {
+    const err = new Error('Test proxy network error.');
+    err.code = 'unavailable';
+    err.isBackendUnavailable = true;
+    throw err;
+  }
+
+  let parsed = null;
+  try {
+    const txt = await res.text();
+    parsed = txt ? JSON.parse(txt) : null;
+  } catch { parsed = null; }
+
+  if(res.ok && parsed && 'result' in parsed){
+    return parsed.result;
+  }
+
+  const cfErr = parsed?.error || {};
+  const status = String(cfErr.status || '').toUpperCase();
+  const code = status.toLowerCase().replace(/_/g, '-');
+  const message = String(cfErr.message || '').trim();
+  const isDomain = /^(permission-denied|unauthenticated|invalid-argument|already-exists|deadline-exceeded|failed-precondition|resource-exhausted)$/.test(code) ||
+    (code === 'not-found' && /No test is set up|Hackathon not found|Registration not found/i.test(message));
+
+  if(isDomain){
+    const err = new Error(message || 'Request failed.');
+    err.code = code;
+    throw err;
+  }
+
+  const err = new Error(message || 'The test service is unavailable right now.');
+  err.code = code || 'unavailable';
+  err.isBackendUnavailable = true;
+  throw err;
+}
 export const MAIL_KINDS = {
   registration_confirmation: 'Registration confirmed', shortlisted: 'Shortlisted / moved to next round', selected: 'Selected (finalist / winner)', waitlisted: 'Waitlisted',
   rejected: 'Not selected', submission_reminder: 'Reminder: submit your project', test_reminder: 'Reminder: take the test', custom: 'Custom message'
@@ -1293,7 +1349,7 @@ export async function syncTestPublicQuestions(hid, questions){
 }
 export async function startTestSession(hid, user){
   try {
-    return await callFn('hkStartTest', { hackathonId: hid });
+    return await callTestProxy('hkStartTest', { hackathonId: hid });
   } catch(e){
     if(!e?.isBackendUnavailable && !isFnUnavailableErr(e)) throw e;
     if(!user?.uid) throw new Error('Sign in required.');
@@ -1345,7 +1401,7 @@ export async function startTestSession(hid, user){
 }
 export async function submitTestSession(payload, user){
   try {
-    return await callFn('hkSubmitTest', payload);
+    return await callTestProxy('hkSubmitTest', payload);
   } catch(e){
     if(!e?.isBackendUnavailable && !isFnUnavailableErr(e)) throw e;
     const hid = String(payload?.hackathonId || '');
@@ -1383,13 +1439,12 @@ export async function submitTestSession(payload, user){
 }
 export function submitTestKeepalive(payload, idToken = ''){
   try {
-    const pid = firebaseConfig?.projectId;
-    if(!pid || typeof fetch !== 'function') return;
-    fetch(`https://us-central1-${pid}.cloudfunctions.net/hkSubmitTest`, {
+    if(!idToken || typeof fetch !== 'function') return;
+    fetch('/api/hkSubmitTest', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        ...(idToken ? { Authorization: `Bearer ${idToken}` } : {})
+        'Authorization': `Bearer ${idToken}`
       },
       body: JSON.stringify({ data: payload }),
       keepalive: true

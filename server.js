@@ -12,6 +12,90 @@ const HOST = '0.0.0.0';
 
 app.use(express.json({ limit: '10mb' }));
 
+// Allowlisted same-origin proxy for hackathon test Cloud Functions (avoids browser CORS failures)
+const HK_CF_BASE = 'https://us-central1-campus-connect-2985d.cloudfunctions.net';
+const HK_CF_ALLOWLIST = new Set(['hkStartTest', 'hkSubmitTest']);
+
+function isSameOriginProxyReq(req) {
+  const origin = req.get('origin');
+  if (!origin) return true;
+  const host = (req.get('x-forwarded-host') || req.get('host') || '').split(',')[0].trim().toLowerCase();
+  try {
+    const parsed = new URL(origin);
+    if (host && parsed.host.toLowerCase() === host) return true;
+    return /^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(parsed.host) || /^(www\.)?campusconnectone\.online$/i.test(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
+
+app.options(['/api/hkStartTest', '/api/hkSubmitTest'], (req, res) => {
+  const origin = req.get('origin');
+  if (origin && isSameOriginProxyReq(req)) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  }
+  return res.status(204).end();
+});
+
+app.post('/api/:fnName(hkStartTest|hkSubmitTest)', async (req, res) => {
+  const fnName = String(req.params.fnName || '');
+  if (!HK_CF_ALLOWLIST.has(fnName)) {
+    return res.status(404).json({ error: { status: 'NOT_FOUND', message: 'Unknown endpoint.' } });
+  }
+  const origin = req.get('origin');
+  if (origin) {
+    if (!isSameOriginProxyReq(req)) {
+      return res.status(403).json({ error: { status: 'PERMISSION_DENIED', message: 'Cross-origin request denied.' } });
+    }
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+  }
+
+  const authHeader = String(req.get('authorization') || '').trim();
+  if (!/^Bearer\s+[A-Za-z0-9\-_.=]{20,}$/i.test(authHeader)) {
+    return res.status(401).json({ error: { status: 'UNAUTHENTICATED', message: 'Sign in required.' } });
+  }
+
+  const rawBody = req.body;
+  if (!rawBody || typeof rawBody !== 'object' || Array.isArray(rawBody)) {
+    return res.status(400).json({ error: { status: 'INVALID_ARGUMENT', message: 'Invalid JSON payload.' } });
+  }
+  const callableBody = ('data' in rawBody && rawBody.data && typeof rawBody.data === 'object' && !Array.isArray(rawBody.data))
+    ? { data: rawBody.data }
+    : { data: rawBody };
+
+  const ac = new AbortController();
+  const timeout = setTimeout(() => ac.abort(), 12000);
+  try {
+    const upstream = await fetch(`${HK_CF_BASE}/${fnName}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': authHeader
+      },
+      body: JSON.stringify(callableBody),
+      signal: ac.signal
+    });
+    const text = await upstream.text();
+    let parsed = null;
+    try { parsed = text ? JSON.parse(text) : null; } catch { parsed = null; }
+    if (!parsed || typeof parsed !== 'object') {
+      return res.status(502).json({
+        error: { status: 'UNAVAILABLE', message: 'Test cloud service returned an unavailable response.' }
+      });
+    }
+    return res.status(upstream.status).json(parsed);
+  } catch (err) {
+    return res.status(502).json({
+      error: { status: 'UNAVAILABLE', message: err?.name === 'AbortError' ? 'Test cloud service timed out.' : 'Test cloud service unreachable.' }
+    });
+  } finally {
+    clearTimeout(timeout);
+  }
+});
 
 // Gemini Chat API Proxy
 app.post('/api/chat', async (req, res) => {
