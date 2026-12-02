@@ -59,7 +59,9 @@ const DEMO_CHAT_MESSAGES = [
 
 let localMsgs = [...DEMO_CHAT_MESSAGES];
 
-async function start(){
+export async function start(){
+ if(document.body.dataset.page && document.body.dataset.page!=='group')return;
+ if(!document.getElementById('chatWindow'))return;
  if(unsub){unsub();unsub=null;}
  groupId=getQuery('id')||'demo-grp-coders';
  if(groupId.startsWith('demo')||!db){
@@ -82,10 +84,11 @@ async function start(){
  });
 }
 
-document.getElementById('chatForm')?.addEventListener('submit',async e=>{
+document.addEventListener('submit',async e=>{
+ if(e.target?.id!=='chatForm')return;
  e.preventDefault();
  const input=document.getElementById('chatInput');
- const text=input.value.trim();if(!text)return;
+ const text=input?.value?.trim()||'';if(!text)return;
  const broadcastCheck=document.getElementById('broadcastCheck');
  const wantsBroadcast=isLeader&&broadcastCheck?.checked;
  input.value='';
@@ -165,4 +168,4 @@ document.addEventListener('click',async e=>{
  }
 });
 
-subscribeAuth((u,p)=>{if(!requireAuth())return;start()});
+subscribeAuth((u,p)=>{if(document.body.dataset.page && document.body.dataset.page!=='group')return;if(!requireAuth())return;start()});

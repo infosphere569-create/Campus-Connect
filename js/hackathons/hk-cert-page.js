@@ -74,7 +74,7 @@ async function renderVerify(cid) {
       </div>
       <h2 style="color:var(--hk-bad);margin:6px 0 4px">${cert ? 'Certificate Revoked' : 'Credential Not Found'}</h2>
       <p class="hk-sm hk-muted">${cert ? 'The hackathon organiser has revoked this certificate and it is no longer valid.' : 'No official hackathon certificate matches this ID in Campus Connect One records.'}</p>
-      <div style="margin-top:16px"><a class="hk-btn" href="hackthons.html">Explore Hackathons</a></div>`;
+      <div style="margin-top:16px"><a class="hk-btn" href="hackathons.html">Explore Hackathons</a></div>`;
     icons();
     return;
   }

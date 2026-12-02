@@ -2,7 +2,7 @@
 // Host views (dashboard, create wizard, manage) live in hk-host.js.
 import { initBg } from './hk-bg.js';
 import * as C from './hk-core.js';
-import { card, spot, empty, skeletonCards, detailHeader, detailBody, factsCard, bindTabs, statusBadge, countdownHtml, startCountdowns, mediaStyle, applicationStepperHtml } from './hk-ui.js';
+import { card, spot, empty, skeletonCards, detailHeader, detailBody, factsCard, bindTabs, statusBadge, countdownHtml, startCountdowns, mediaStyle, applicationStepperHtml, computeApplicationStatus } from './hk-ui.js';
 import { hostDash, wizard } from './hk-host.js';
 import { manage } from './hk-manage.js';
 import { dash } from './hk-dash.js';
@@ -448,42 +448,20 @@ function registerModal(h){
 async function myHacks(t){
   await ensureAll(); if(stale(t)) return;
   const hMap = new Map((S.all || []).map(h => [h.id, h]));
-  let stopTimers = null, unsubRegs = null, certById = new Map();
+  let stopTimers = null, unsubRegs = null, unsubSubs = null, unsubCerts = null, certById = new Map();
+  const hackUnsubs = new Map();
+  let curRegs = [], subMap = new Map(), certMap = new Map();
   const ST_MAP = {
     selected: { cls: 'selected', ic: 'award', label: 'Finalist · Selected' },
     shortlisted: { cls: 'shortlisted', ic: 'sparkles', label: 'Shortlisted · Next Round' },
     waitlisted: { cls: 'waitlisted', ic: 'hourglass', label: 'Waitlisted' },
     rejected: { cls: 'rejected', ic: 'circle-x', label: 'Not Selected' },
-    registered: { cls: 'registered', ic: 'ticket-check', label: 'Registered' }
+    registered: { cls: 'registered', ic: 'clock', label: 'Registered · Pending' }
   };
 
-  const renderRegs = async regs => {
+  const paintRegs = () => {
     if(stale(t) || curPath() !== '/my') return;
-    S.regs = regs;
-    const missingIds = [...new Set(regs.map(r => r.hackathonId).filter(id => id && !hMap.has(id)))];
-    if(missingIds.length){
-      const extra = await Promise.all(missingIds.map(id => C.fetchOne(id).catch(() => null)));
-      extra.forEach(x => { if(x) hMap.set(x.id, x); });
-      if(stale(t) || curPath() !== '/my') return;
-    }
-
-    const [subDocs, myCertList] = await Promise.all([
-      Promise.all(regs.map(r => r.hackathonId ? C.getSubmission(r.hackathonId, S.user.uid).catch(() => null) : null)),
-      HC.fetchMyHackathonCerts(S.user.uid).catch(() => [])
-    ]);
-    if(stale(t) || curPath() !== '/my') return;
-    const subMap = new Map();
-    regs.forEach((r, idx) => { if(r.hackathonId && subDocs[idx]) subMap.set(r.hackathonId, subDocs[idx]); });
-
-    const certMap = new Map();
-    certById = new Map();
-    (myCertList || []).filter(c => c && c.status !== 'revoked' && c.hackathonId).forEach(c => {
-      certById.set(c.id, c);
-      if(!certMap.has(c.hackathonId)) certMap.set(c.hackathonId, []);
-      certMap.get(c.hackathonId).push(c);
-    });
-    certMap.forEach(arr => arr.sort((a, b) => (a.category === 'winner' ? -1 : 1) - (b.category === 'winner' ? -1 : 1) || (b.issuedAtMs || 0) - (a.issuedAtMs || 0)));
-
+    const regs = curRegs;
     const now = Date.now();
     const cardsHtml = regs.map(r => {
       const h = hMap.get(r.hackathonId) || { id: r.hackathonId, title: r.hackathonTitle || 'Hackathon' };
@@ -501,6 +479,19 @@ async function myHacks(t){
       const myWin = isRevealed ? winArr.find(w => w.uid === S.user.uid) : null;
       const isWinnerCard = !!(myWin || (isRevealed && !winArr.length && r.status === 'selected'));
       const mySub = subMap.get(r.hackathonId) || null;
+      const protoSub = typeof C.getPrototypeSubmission === 'function' ? C.getPrototypeSubmission(mySub) : null;
+      const appStatus = computeApplicationStatus({
+        reg: r,
+        sub: mySub,
+        hasSubmission: h.submission?.open !== false,
+        protoOpen: !!h.submission?.prototype?.open,
+        protoSub,
+        isWinner: isWinnerCard,
+        winPlace: myWin?.place || '',
+        winnersRevealed: isRevealed,
+        winRevealAtMs: winRev.revealAtMs || 0,
+        now
+      });
       const earnedCerts = certMap.get(r.hackathonId) || [];
       const topCert = earnedCerts[0] || null;
       const stepperHtml = applicationStepperHtml({
@@ -509,6 +500,7 @@ async function myHacks(t){
         hasSubmission: h.submission?.open !== false,
         isWinner: isWinnerCard,
         winPlace: myWin?.place || '',
+        winnersRevealed: isRevealed,
         compact: true
       });
       const cd = countdownHtml(h, r, isWinnerCard);
@@ -541,10 +533,14 @@ async function myHacks(t){
         ] : [])
       ].join('');
 
+      const bannerCls = isRevealed ? (isWinnerCard ? 'selected' : (r.status === 'rejected' ? 'rejected' : st.cls)) : st.cls;
+      const bannerLabel = isRevealed ? (isWinnerCard ? `Result Published · ${myWin?.place || 'Winner'}` : 'Result Published') : st.label;
+      const bannerIc = isRevealed ? 'trophy' : st.ic;
+
       return `<article class="hk-my-card ${isWinnerCard ? 'is-winner' : ''}">
-        <div class="hk-my-banner ${st.cls}">
-          <span style="display:inline-flex;align-items:center;gap:6px"><i data-lucide="${st.ic}"></i>${st.label}</span>
-          <span>${curRound ? esc(curRound) : esc(r.teamMode === 'solo' ? 'Solo' : 'Team ' + (r.teamName || ''))}</span>
+        <div class="hk-my-banner ${bannerCls}">
+          <span style="display:inline-flex;align-items:center;gap:6px"><i data-lucide="${bannerIc}"></i>${esc(bannerLabel)}</span>
+          <span>${curRound ? esc(curRound) : esc(appStatus.label)}</span>
         </div>
         <div class="hk-my-body">
           ${winRibbon}
@@ -576,6 +572,60 @@ async function myHacks(t){
     stopTimers?.();
     stopTimers = startCountdowns(view);
     icons();
+  };
+
+  const syncHackathonWatchers = regs => {
+    const ids = new Set(regs.map(r => r.hackathonId).filter(Boolean));
+    for(const [hid, unsub] of hackUnsubs.entries()){
+      if(!ids.has(hid)){ unsub?.(); hackUnsubs.delete(hid); }
+    }
+    for(const hid of ids){
+      if(hackUnsubs.has(hid)) continue;
+      const u = FS.onSnapshot(FS.doc(C.db, 'hkHackathons', hid), snap => {
+        if(!snap.exists() || stale(t) || curPath() !== '/my') return;
+        const liveH = { id: snap.id, ...snap.data() };
+        const prev = hMap.get(hid);
+        const keyOf = x => JSON.stringify({ st: x?.status, r: x?.rounds, s: x?.submission?.open, p: x?.submission?.prototype, w: x?.submission?.winnerReveal });
+        if(!prev || keyOf(prev) !== keyOf(liveH)){
+          hMap.set(hid, liveH);
+          paintRegs();
+        }
+      }, () => {});
+      hackUnsubs.set(hid, u);
+    }
+  };
+
+  const renderRegs = async regs => {
+    if(stale(t) || curPath() !== '/my') return;
+    S.regs = regs;
+    curRegs = regs;
+    const missingIds = [...new Set(regs.map(r => r.hackathonId).filter(id => id && !hMap.has(id)))];
+    if(missingIds.length){
+      const extra = await Promise.all(missingIds.map(id => C.fetchOne(id).catch(() => null)));
+      extra.forEach(x => { if(x) hMap.set(x.id, x); });
+      if(stale(t) || curPath() !== '/my') return;
+    }
+
+    if(!subMap.size && regs.length){
+      const subDocs = await Promise.all(regs.map(r => r.hackathonId ? C.getSubmission(r.hackathonId, S.user.uid).catch(() => null) : null));
+      if(stale(t) || curPath() !== '/my') return;
+      regs.forEach((r, idx) => { if(r.hackathonId && subDocs[idx]) subMap.set(r.hackathonId, subDocs[idx]); });
+    }
+    if(!certById.size && regs.length){
+      const myCertList = await HC.fetchMyHackathonCerts(S.user.uid).catch(() => []);
+      if(stale(t) || curPath() !== '/my') return;
+      certMap = new Map();
+      certById = new Map();
+      (myCertList || []).filter(c => c && c.status !== 'revoked' && c.hackathonId).forEach(c => {
+        certById.set(c.id, c);
+        if(!certMap.has(c.hackathonId)) certMap.set(c.hackathonId, []);
+        certMap.get(c.hackathonId).push(c);
+      });
+      certMap.forEach(arr => arr.sort((a, b) => (a.category === 'winner' ? -1 : 1) - (b.category === 'winner' ? -1 : 1) || (b.issuedAtMs || 0) - (a.issuedAtMs || 0)));
+    }
+
+    syncHackathonWatchers(regs);
+    paintRegs();
   };
 
   const refreshCardCertUi = cert => {
@@ -616,7 +666,37 @@ async function myHacks(t){
   view.addEventListener('click', onCertQuickAction);
 
   unsubRegs = C.watchMyRegistrations(S.user.uid, regs => { renderRegs(regs); });
-  S.cleanup = () => { stopTimers?.(); unsubRegs?.(); view.removeEventListener('click', onCertQuickAction); };
+  unsubSubs = FS.onSnapshot(FS.query(FS.collection(C.db, 'hkSubmissions'), FS.where('uid', '==', S.user.uid)), snap => {
+    if(stale(t) || curPath() !== '/my') return;
+    const nextSubMap = new Map();
+    snap.docs.forEach(d => {
+      const data = { id: d.id, ...d.data() };
+      if(data.hackathonId) nextSubMap.set(data.hackathonId, data);
+    });
+    subMap = nextSubMap;
+    if(curRegs.length) paintRegs();
+  }, () => {});
+  unsubCerts = FS.onSnapshot(FS.query(FS.collection(C.db, 'hkCertificates'), FS.where('uid', '==', S.user.uid)), snap => {
+    if(stale(t) || curPath() !== '/my') return;
+    certMap = new Map();
+    certById = new Map();
+    snap.docs.map(d => ({ id: d.id, ...d.data() })).filter(c => c && c.status !== 'revoked' && c.hackathonId).forEach(c => {
+      certById.set(c.id, c);
+      if(!certMap.has(c.hackathonId)) certMap.set(c.hackathonId, []);
+      certMap.get(c.hackathonId).push(c);
+    });
+    certMap.forEach(arr => arr.sort((a, b) => (a.category === 'winner' ? -1 : 1) - (b.category === 'winner' ? -1 : 1) || (b.issuedAtMs || 0) - (a.issuedAtMs || 0)));
+    if(curRegs.length) paintRegs();
+  }, () => {});
+  S.cleanup = () => {
+    stopTimers?.();
+    unsubRegs?.();
+    unsubSubs?.();
+    unsubCerts?.();
+    hackUnsubs.forEach(u => u?.());
+    hackUnsubs.clear();
+    view.removeEventListener('click', onCertQuickAction);
+  };
 }
 
 /* ---------- Notifications ---------- */

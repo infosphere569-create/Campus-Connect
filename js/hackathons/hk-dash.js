@@ -1,7 +1,7 @@
 // Participant dashboard for one hackathon: round tracker, proctored test, compact submission, prototype round, logistics, winners podium & official certificates.
 import * as C from './hk-core.js';
 import * as HC from './hk-cert.js';
-import { empty, countdownHtml, startCountdowns, applicationStepperHtml } from './hk-ui.js';
+import { empty, countdownHtml, startCountdowns, applicationStepperHtml, computeApplicationStatus } from './hk-ui.js';
 
 const { $, $$, esc, icons, toast, FS } = C;
 const extractProto = sub => {
@@ -99,117 +99,184 @@ export async function dash(cx, hid, opts = {}){
     }
   }
 
-  function computeNextStep(now, rounds, subCfg, ideaDl, subOpen, isSubReviewed, protoCfg, protoSub, winCfg, winnersRevealed, myWin){
+  function computeNextStep(now, rounds, subCfg, ideaDl, subOpen, isSubReviewed, protoCfg, protoSub, winCfg, winnersRevealed, myWin, logi, appStatus){
     const curIdx = reg.stage || 0;
     const curRound = rounds[curIdx];
     const nextRound = rounds[curIdx + 1];
+    const roundLabel = nextRound?.name || curRound?.name || (protoCfg.open ? (protoCfg.title || 'Prototype Round') : '');
+    const protoEligible = !!(protoCfg.open && (protoCfg.audience !== 'shortlisted' || ['shortlisted', 'selected'].includes(reg.status) || protoSub));
+    const protoDl = +protoCfg.deadlineMs || 0;
+    const protoOpenNow = !protoDl || now <= protoDl;
+
+    if(winnersRevealed){
+      if(myWin){
+        return {
+          tone: 'gold', icon: 'trophy', roundLabel: rounds[rounds.length - 1]?.name || 'Grand Finale',
+          title: `Result Published · ${myWin?.place ? myWin.place + ' — ' : ''}Official Winner`,
+          desc: myWin?.prize
+            ? `Awarded ${myWin.prize}. Check the Official Winners podium and logistics details below.`
+            : (reg.hostNote ? `Organiser note: ${reg.hostNote}` : 'Your team has been announced as an Official Winner! View the podium below.'),
+          cta: `<button type="button" class="hk-btn sm gold" data-jump="#winnersSection"><i data-lucide="trophy"></i>View Winner Podium</button>`
+        };
+      }
+      return {
+        tone: reg.status === 'rejected' ? 'bad' : 'sky',
+        icon: 'trophy',
+        roundLabel: rounds[rounds.length - 1]?.name || 'Final Result',
+        title: 'Official Results Published',
+        desc: myCerts.length
+          ? 'Hackathon winners have been published. View the podium and download your official certificate below.'
+          : 'The organiser has published the official hackathon results. Check the Winner Podium below.',
+        cta: myCerts.length
+          ? `<button type="button" class="hk-btn sm primary" data-jump="#certSection"><i data-lucide="award"></i>View Certificate</button>`
+          : `<button type="button" class="hk-btn sm" data-jump="#winnersSection"><i data-lucide="trophy"></i>View Result Podium</button>`
+      };
+    }
 
     if(reg.status === 'rejected'){
       return {
-        tone: 'bad', icon: 'circle-x', badge: 'Update',
-        title: 'Participation status updated',
-        desc: 'Your team was not shortlisted for the next stage of this hackathon. Thank you for participating!',
+        tone: 'bad', icon: 'circle-x', roundLabel,
+        title: 'Not shortlisted for the Next Round',
+        desc: reg.hostNote || 'Your team was not shortlisted for the next stage of this hackathon. Thank you for participating!',
         cta: ''
       };
     }
 
-    if(winnersRevealed && myWin){
-      return {
-        tone: 'gold', icon: 'trophy', badge: myWin?.place || 'Official Winner',
-        title: `Congratulations! ${myWin?.place ? myWin.place + ' — ' : ''}Official Winner`,
-        desc: myWin?.prize
-          ? `Prize / Recognition: ${myWin.prize}. Check your registered email and official logistics card below.`
-          : (reg.hostNote ? `Organiser note: ${reg.hostNote}` : 'Your team has been officially announced as a Winner! Check event logistics and your email.'),
-        cta: `<button type="button" class="hk-btn sm gold" data-jump="#winnersSection"><i data-lucide="trophy"></i>View Winner Podium</button>`
-      };
-    }
-
-    // Step 1: Screening test if open & not attempted
+    // Active / Upcoming Screening Test takes priority when unattempted
     if(meta){
       const testClosed = meta.endMs && now > meta.endMs;
       const testNotYet = meta.startMs && now < meta.startMs;
       if(!att?.submittedAtMs && !testClosed){
         if(testNotYet){
           return {
-            tone: 'sky', icon: 'clock', badge: 'Upcoming Test',
-            title: `Next step: ${meta.title || 'Screening test'} opens ${C.fmtDT(meta.startMs)}`,
+            tone: 'sky', icon: 'clock', roundLabel: meta.title || roundLabel,
+            title: `${appStatus.label} · ${meta.title || 'Screening test'} opens ${C.fmtDT(meta.startMs)}`,
             desc: `${meta.count} questions · ${meta.durationMin} minutes · ${meta.total} marks. Review instructions below before starting.`,
             cta: `<button type="button" class="hk-btn sm" data-jump="#testCard"><i data-lucide="clipboard-check"></i>View test details</button>`
           };
         }
         return {
-          tone: 'warn', icon: 'clipboard-check', badge: 'Action Required',
-          title: `Next step: Take ${meta.title || 'Screening test'}${meta.endMs ? ' before ' + C.fmtDT(meta.endMs) : ''}`,
+          tone: 'warn', icon: 'clipboard-check', roundLabel: meta.title || roundLabel,
+          title: `Action required: Take ${meta.title || 'Screening test'}${meta.endMs ? ' before ' + C.fmtDT(meta.endMs) : ''}`,
           desc: `Live now · ${meta.count} questions · ${meta.durationMin} minutes · ${meta.total} marks.`,
           cta: `<button type="button" class="hk-btn sm primary" data-start><i data-lucide="play"></i>${att ? 'Resume test' : 'Start test'}</button>`
         };
       }
     }
 
-    // Step 2: Prototype / Build Round if open & eligible
-    const protoEligible = !!(protoCfg.open && (protoCfg.audience !== 'shortlisted' || ['shortlisted', 'selected'].includes(reg.status) || protoSub));
-    if(protoEligible){
-      const protoDl = +protoCfg.deadlineMs || 0;
-      const protoOpenNow = !protoDl || now <= protoDl;
-      if(!protoSub && protoOpenNow){
+    // Round 2 Finalist
+    if(reg.status === 'selected'){
+      if(protoEligible && !protoSub && protoOpenNow){
         return {
-          tone: 'p', icon: 'rocket', badge: protoCfg.title || 'Prototype Round',
-          title: `Next step: Submit your ${protoCfg.title || 'Prototype'}${protoDl ? ' by ' + C.fmtDT(protoDl) : ''}`,
+          tone: 'gold', icon: 'rocket', roundLabel: protoCfg.title || roundLabel || 'Final Round',
+          title: `Finalist · Submit ${protoCfg.title || 'Final Prototype'}${protoDl ? ' by ' + C.fmtDT(protoDl) : ''}`,
+          desc: protoCfg.instructions || 'Your team is a Finalist! Submit your working prototype and demo links below.',
+          cta: `<button type="button" class="hk-btn sm gold" data-jump="#protoCard"><i data-lucide="rocket"></i>Submit prototype</button>`
+        };
+      }
+      if(winCfg.revealAtMs && now < winCfg.revealAtMs){
+        return {
+          tone: 'gold', icon: 'award', roundLabel: roundLabel || 'Grand Finale',
+          title: `Finalist confirmed · Results publish ${C.fmtDT(winCfg.revealAtMs)}`,
+          desc: reg.hostNote || 'Your team qualified for the Final Round. Watch the live reveal countdown and logistics below.',
+          cta: logi && logi.mode ? `<button type="button" class="hk-btn sm gold" data-jump="#logisticsCard"><i data-lucide="map-pin"></i>Reporting Details</button>` : ''
+        };
+      }
+      return {
+        tone: 'gold', icon: 'award', roundLabel: curRound?.name || 'Grand Finale',
+        title: `Selected as Finalist${curRound ? ' · ' + curRound.name : ''}`,
+        desc: reg.hostNote || 'Your team qualified for the final stage. Watch logistics and official result updates here in real-time.',
+        cta: logi && logi.mode ? `<button type="button" class="hk-btn sm gold" data-jump="#logisticsCard"><i data-lucide="map-pin"></i>Reporting Details</button>` : ''
+      };
+    }
+
+    // Shortlisted for Next Round
+    if(reg.status === 'shortlisted'){
+      if(protoEligible && !protoSub && protoOpenNow){
+        return {
+          tone: 'p', icon: 'rocket', roundLabel: protoCfg.title || roundLabel,
+          title: `Shortlisted for Next Round · Submit ${protoCfg.title || 'Prototype'}${protoDl ? ' by ' + C.fmtDT(protoDl) : ''}`,
           desc: protoCfg.instructions || 'Upload your working prototype build details, GitHub repository, and demo links below.',
           cta: `<button type="button" class="hk-btn sm primary" data-jump="#protoCard"><i data-lucide="rocket"></i>Submit prototype</button>`
         };
       }
-      if(protoSub && winCfg.revealAtMs && now < winCfg.revealAtMs){
+      if(protoSub){
         return {
-          tone: 'gold', icon: 'sparkles', badge: 'Prototype Submitted',
-          title: `Prototype saved · Winner announcement on ${C.fmtDT(winCfg.revealAtMs)}`,
-          desc: `Your prototype "${protoSub.title}" is submitted for final judging.`,
+          tone: winCfg.revealAtMs && now < winCfg.revealAtMs ? 'gold' : 'p',
+          icon: 'circle-check',
+          roundLabel: protoCfg.title || roundLabel,
+          title: winCfg.revealAtMs && now < winCfg.revealAtMs
+            ? `Shortlisted · Prototype saved · Results reveal ${C.fmtDT(winCfg.revealAtMs)}`
+            : 'Shortlisted · Next Round prototype submitted',
+          desc: `Your prototype "${protoSub.title}" is submitted for final judging. Result updates will appear here in real-time.`,
           cta: `<button type="button" class="hk-btn sm" data-jump="#protoCard"><i data-lucide="eye"></i>View prototype</button>`
         };
       }
+      return {
+        tone: 'p', icon: 'sparkles', roundLabel,
+        title: `Shortlisted for Next Round${nextRound ? ' · ' + nextRound.name : ''}`,
+        desc: reg.hostNote || (logi && logi.mode
+          ? 'Check your reporting & next-round instructions below.'
+          : 'You are shortlisted! Next-round instructions, prototype form, or result updates will appear here in real-time.'),
+        cta: logi && logi.mode
+          ? `<button type="button" class="hk-btn sm primary" data-jump="#logisticsCard"><i data-lucide="map-pin"></i>View details</button>`
+          : ''
+      };
     }
 
-    // Step 3: Project Submission
+    // Waitlisted
+    if(reg.status === 'waitlisted'){
+      return {
+        tone: 'warn', icon: 'hourglass', roundLabel,
+        title: 'Waitlisted for Next Round',
+        desc: reg.hostNote || 'Your team is currently waitlisted. Any promotion to Shortlisted or Finalist updates here automatically in real-time.',
+        cta: ''
+      };
+    }
+
+    // Default ('registered' -> Application Pending)
+    if(protoEligible && !protoSub && protoOpenNow){
+      return {
+        tone: 'p', icon: 'rocket', roundLabel: protoCfg.title || roundLabel,
+        title: `Next Round open: Submit ${protoCfg.title || 'Prototype'}${protoDl ? ' by ' + C.fmtDT(protoDl) : ''}`,
+        desc: protoCfg.instructions || 'Upload your working prototype build details, GitHub repository, and demo links below.',
+        cta: `<button type="button" class="hk-btn sm primary" data-jump="#protoCard"><i data-lucide="rocket"></i>Submit prototype</button>`
+      };
+    }
     if(subCfg.open !== false){
       if(!sub && subOpen){
         return {
-          tone: 'p', icon: 'upload-cloud', badge: 'Next Step',
+          tone: 'warn', icon: 'upload-cloud', roundLabel,
           title: `Submit your project details${ideaDl ? ' by ' + C.fmtDT(ideaDl) : ''}`,
-          desc: 'Fill in your project title, approach, and links below and submit before the organiser starts reviewing.',
+          desc: 'Status is Pending. Fill in your project title, approach, and links below before the organiser starts shortlisting.',
           cta: `<button type="button" class="hk-btn sm primary" data-jump="#subCard"><i data-lucide="lightbulb"></i>Go to submission</button>`
         };
       }
       if(sub && isSubReviewed){
         return {
-          tone: 'ok', icon: 'badge-check', badge: 'Marked as Reviewed',
-          title: `Marked as Reviewed${sub.score != null ? ` · Score ${sub.score}/100` : ''}${nextRound ? ` → Next: ${nextRound.name}` : ''}`,
+          tone: 'sky', icon: 'clock', roundLabel,
+          title: `Submission reviewed${sub.score != null ? ` (${sub.score}/100)` : ''} · Pending Next Round shortlist`,
           desc: sub.feedback
             ? `Judge feedback: ${sub.feedback}`
-            : (nextRound ? `Editing is locked. Get ready for ${nextRound.name}${nextRound.startMs ? ' (' + C.fmtDT(nextRound.startMs) + ')' : ''}.` : 'Your project has been Marked as Reviewed and editing is now disabled.'),
+            : 'Your submission is reviewed. Waiting for the organiser to publish Next Round shortlists.',
           cta: `<button type="button" class="hk-btn sm" data-jump="#subCard"><i data-lucide="eye"></i>View project card</button>`
         };
       }
-      if(sub && subOpen){
+      if(sub){
         return {
-          tone: 'ok', icon: 'circle-check', badge: 'Saved & Editable',
-          title: `Project submitted · You can edit until organiser reviews${ideaDl ? ' (' + C.fmtDT(ideaDl) + ')' : ''}`,
-          desc: `Your project "${sub.title}" is saved. Tap Edit on the card to update before evaluation starts.`,
+          tone: 'sky', icon: 'clock', roundLabel,
+          title: subOpen
+            ? 'Application Pending · Submitted & editable before review'
+            : 'Application Pending · Submission under evaluation',
+          desc: subOpen
+            ? `Your project "${sub.title}" is saved. Shortlist updates for the Next Round will appear here automatically in real-time.`
+            : 'Submissions are locked for evaluation. Your Next Round shortlist status will update here in real-time.',
           cta: `<button type="button" class="hk-btn sm" data-jump="#subCard"><i data-lucide="eye"></i>View project card</button>`
-        };
-      }
-      if(sub && !subOpen){
-        return {
-          tone: 'ok', icon: 'lock', badge: 'Under Evaluation',
-          title: 'Submission window closed · Under review',
-          desc: nextRound
-            ? `Submissions are locked. Next milestone: ${nextRound.name}${nextRound.startMs ? ' on ' + C.fmtDT(nextRound.startMs) : ''}.`
-            : 'Your project is locked for judging. Updates will appear here and in your email.',
-          cta: ''
         };
       }
       if(!sub && !subOpen){
         return {
-          tone: 'bad', icon: 'timer-off', badge: 'Window Closed',
+          tone: 'bad', icon: 'timer-off', roundLabel,
           title: 'Project submission window has closed',
           desc: ideaDl ? `The deadline (${C.fmtDT(ideaDl)}) has passed and no submission was recorded.` : 'The organiser has closed submissions for this hackathon.',
           cta: ''
@@ -217,40 +284,28 @@ export async function dash(cx, hid, opts = {}){
       }
     }
 
-    if(reg.status === 'selected'){
+    if(att?.submittedAtMs){
       return {
-        tone: 'gold', icon: 'award', badge: 'Finalist · Selected',
-        title: `Selected as Finalist${curRound ? ' · ' + curRound.name : ''}`,
-        desc: reg.hostNote || 'Your team qualified for the final stage. Watch the winner reveal countdown and logistics details below.',
-        cta: ''
+        tone: 'sky', icon: 'clock', roundLabel,
+        title: 'Screening test submitted · Pending Next Round shortlist',
+        desc: 'Your test response is recorded. Next Round qualification and result updates will appear here in real-time.',
+        cta: `<button type="button" class="hk-btn sm" data-jump="#testCard"><i data-lucide="clipboard-check"></i>View test status</button>`
       };
     }
 
     if(curRound){
       return {
-        tone: 'p', icon: 'flag', badge: curRound.name,
-        title: `Current stage: ${curRound.name}`,
-        desc: curRound.startMs ? `Scheduled ${C.fmtDT(curRound.startMs)}${curRound.endMs ? ' → ' + C.fmtDT(curRound.endMs) : ''}.` : (curRound.desc || 'Watch announcements and email updates.'),
+        tone: 'sky', icon: 'clock', roundLabel: curRound.name,
+        title: `Pending · Current stage: ${curRound.name}`,
+        desc: curRound.startMs ? `Scheduled ${C.fmtDT(curRound.startMs)}${curRound.endMs ? ' → ' + C.fmtDT(curRound.endMs) : ''}. Live status updates automatically.` : (curRound.desc || 'Watch here for real-time Next Round updates.'),
         cta: ''
       };
     }
 
-    if(myCerts.length){
-      const topC = myCerts[0];
-      return {
-        tone: topC.category === 'winner' ? 'gold' : 'ok',
-        icon: 'award',
-        badge: topC.category === 'winner' ? (topC.rankTitle || 'Winner Certificate') : 'Official Certificate',
-        title: `Your official ${topC.category === 'winner' ? `${topC.rankTitle} ` : ''}certificate is ready!`,
-        desc: 'Download high-resolution PNG/PDF, share with image preview, or add directly to your LinkedIn profile.',
-        cta: `<button type="button" class="hk-btn sm ${topC.category === 'winner' ? 'gold' : 'primary'}" data-jump="#certSection"><i data-lucide="award"></i>View Certificate</button>`
-      };
-    }
-
     return {
-      tone: 'p', icon: 'calendar-check', badge: 'Active',
-      title: h.startMs > now ? `Hackathon starts ${C.fmtDT(h.startMs)}` : 'Hackathon is underway',
-      desc: 'Watch announcements and your email for updates from the organiser.',
+      tone: 'sky', icon: 'clock', roundLabel,
+      title: h.startMs > now ? `Pending · Hackathon starts ${C.fmtDT(h.startMs)}` : 'Pending · Hackathon is underway',
+      desc: 'Live shortlist and Next Round updates will appear here automatically.',
       cta: ''
     };
   }
@@ -298,7 +353,21 @@ export async function dash(cx, hid, opts = {}){
       : '<p class="hk-sm hk-muted">The organiser has not defined separate rounds for this hackathon.</p>';
 
     const effectiveMyWin = myWin || (winnersRevealed && !winnersList.length && reg.status === 'selected' ? { place: 'Official Winner', uid: S.user.uid } : null);
-    const nextStep = computeNextStep(now, rounds, subCfg, ideaDl, subOpen, isSubReviewed, protoCfg, protoSub, winCfg, winnersRevealed, effectiveMyWin);
+    const appStatus = computeApplicationStatus({
+      reg,
+      sub,
+      hasSubmission: subCfg.open !== false,
+      att,
+      protoOpen: !!protoCfg.open,
+      protoSub,
+      isWinner: !!effectiveMyWin,
+      winPlace: effectiveMyWin?.place || '',
+      winnersRevealed,
+      winRevealAtMs: winCfg.revealAtMs || 0,
+      meta,
+      now
+    });
+    const nextStep = computeNextStep(now, rounds, subCfg, ideaDl, subOpen, isSubReviewed, protoCfg, protoSub, winCfg, winnersRevealed, effectiveMyWin, logi, appStatus);
 
     /* ---------- 1. Winning Celebration & Official Winners Podium ---------- */
     let winnersSection = '';
@@ -662,6 +731,7 @@ export async function dash(cx, hid, opts = {}){
               <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
                 <h3 style="font-size:1.12rem">${esc(protoSub.title)}</h3>
                 <span class="hk-chip"><i data-lucide="circle-check"></i>Prototype Submitted</span>
+                <span class="hk-chip ${esc(appStatus.chipCls)}"><i data-lucide="${appStatus.icon}"></i>${esc(appStatus.label)}</span>
               </div>
               <div class="hk-xs hk-muted" style="margin-top:3px">${esc(protoCfg.title || 'Prototype Round')} · Submitted ${C.ago(protoSub.submittedAtMs)}${protoDl ? ` · Deadline ${C.fmtDT(protoDl)}` : ''}</div>
             </div>
@@ -686,7 +756,7 @@ export async function dash(cx, hid, opts = {}){
               </div>
             </div>
             <div class="hk-sub-head-acts">
-              ${protoSub ? `<button type="button" class="hk-btn sm ghost" id="cancelEditProtoBtn"><i data-lucide="x"></i>Cancel</button>` : `<span class="hk-chip gold">Next Round</span>`}
+              ${protoSub ? `<button type="button" class="hk-btn sm ghost" id="cancelEditProtoBtn"><i data-lucide="x"></i>Cancel</button>` : `<span class="hk-chip gold">Next Round</span><span class="hk-chip ${esc(appStatus.chipCls)}"><i data-lucide="${appStatus.icon}"></i>${esc(appStatus.label)}</span>`}
             </div>
           </div>
           ${protoCfg.instructions ? `<div class="hk-msg ok" style="margin-top:10px"><i data-lucide="clipboard-list"></i><span>${esc(protoCfg.instructions)}</span></div>` : ''}
@@ -725,22 +795,27 @@ export async function dash(cx, hid, opts = {}){
       att,
       isWinner: !!effectiveMyWin,
       winPlace: effectiveMyWin?.place || '',
+      winnersRevealed,
       teamLabel: reg.teamMode === 'solo' ? `Solo · ${reg.name}` : `Team ${reg.teamName || reg.name}`,
       roundName: curRound || '',
       hostNote: reg.hostNote || ''
     });
 
-    const nextStepCard = `<div class="hk-next-step ${esc(nextStep.tone)}">
+    const nextStepCard = `<section class="hk-next-step ${esc(nextStep.tone)}" id="nextStepCard" aria-live="polite" aria-label="Next Round and Application Status">
       <div class="ns-ic"><i data-lucide="${nextStep.icon}"></i></div>
       <div class="ns-body">
-        <div class="ns-top"><span class="hk-chip ${nextStep.tone === 'gold' ? 'gold' : nextStep.tone === 'bad' ? 'bad' : nextStep.tone === 'warn' ? 'warn' : ''}">${esc(nextStep.badge)}</span><b>${esc(nextStep.title)}</b></div>
+        <div class="ns-eyebrow-row">
+          <span class="ns-kicker"><span class="hk-live-dot" aria-hidden="true"></span>Next Round${nextStep.roundLabel ? ` · ${esc(nextStep.roundLabel)}` : ''}</span>
+          <span class="hk-chip ${esc(appStatus.chipCls)}" data-live-app-status><i data-lucide="${appStatus.icon}"></i>${esc(appStatus.label)}</span>
+        </div>
+        <div class="ns-top"><b>${esc(nextStep.title)}</b></div>
         <p class="hk-sm hk-muted">${esc(nextStep.desc)}</p>
       </div>
       ${nextStep.cta ? `<div class="ns-cta">${nextStep.cta}</div>` : ''}
-    </div>`;
+    </section>`;
 
     view.innerHTML = `<div class="hk-view"><a class="hk-btn ghost sm" href="#/my" style="margin-bottom:12px"><i data-lucide="arrow-left"></i>My hackathons</a>
-      <div class="hk-page-h"><div><span class="hk-eyebrow">My dashboard</span><h1>${esc(h.title)}</h1><p>Hosted by ${esc(org.name || h.hostName || 'the organiser')}${org.org ? ' · ' + esc(org.org) : ''}</p></div><span class="hk-chip ${st[1]}">${st[0]}</span></div>
+      <div class="hk-page-h"><div><span class="hk-eyebrow">My dashboard</span><h1>${esc(h.title)}</h1><p>Hosted by ${esc(org.name || h.hostName || 'the organiser')}${org.org ? ' · ' + esc(org.org) : ''}</p></div><span class="hk-chip ${winnersRevealed ? esc(appStatus.chipCls) : st[1]}" data-live-page-status>${winnersRevealed ? esc(appStatus.label) : st[0]}</span></div>
       ${appProgressSection}
       ${winnersSection}
       ${certSection}
@@ -1003,50 +1078,139 @@ export async function dash(cx, hid, opts = {}){
     }
   };
 
-  unsubReg = FS.onSnapshot(FS.doc(C.db, 'hkRegistrations', `${hid}_${S.user.uid}`), async snap => {
+  function isEditingForm(){
+    const activeTag = document.activeElement?.tagName;
+    return editingSub || editingProto || ['INPUT', 'TEXTAREA'].includes(activeTag);
+  }
+
+  function syncLivePanelsInPlace(){
+    const now = Date.now(), rounds = C.roundsOf(h), st = STATUS_TXT[reg.status] || STATUS_TXT.registered;
+    const subCfg = C.normalizeSubmissionConfig(h.submission);
+    const ideaDl = +(subCfg.ideaDeadlineMs || subCfg.deadlineMs || 0);
+    const protoCfg = subCfg.prototype && typeof subCfg.prototype === 'object' ? subCfg.prototype : {};
+    const logi = subCfg.logistics && typeof subCfg.logistics === 'object' ? subCfg.logistics : null;
+    const winCfg = subCfg.winnerReveal && typeof subCfg.winnerReveal === 'object' ? subCfg.winnerReveal : {};
+    const winnersList = Array.isArray(winCfg.winners) ? winCfg.winners : [];
+    const winnersRevealed = !!(winCfg.announced && (!winCfg.revealAtMs || now >= winCfg.revealAtMs));
+    const myWin = winnersRevealed ? winnersList.find(w => w.uid === S.user.uid) : null;
+    const effectiveMyWin = myWin || (winnersRevealed && !winnersList.length && reg.status === 'selected' ? { place: 'Official Winner', uid: S.user.uid } : null);
+    const protoSub = extractProto(sub);
+    const isSubReviewed = !!(sub && sub.reviewStatus === 'reviewed');
+    const subOpen = subCfg.open !== false && (!ideaDl || now <= ideaDl) && reg.status !== 'rejected';
+    const curRound = rounds[reg.stage || 0]?.name || '';
+    const appStatus = computeApplicationStatus({
+      reg, sub, hasSubmission: subCfg.open !== false, att,
+      protoOpen: !!protoCfg.open, protoSub, isWinner: !!effectiveMyWin,
+      winPlace: effectiveMyWin?.place || '', winnersRevealed,
+      winRevealAtMs: winCfg.revealAtMs || 0, meta, now
+    });
+    const nextStep = computeNextStep(now, rounds, subCfg, ideaDl, subOpen, isSubReviewed, protoCfg, protoSub, winCfg, winnersRevealed, effectiveMyWin, logi, appStatus);
+
+    const apEl = $('#appProgressCard', view);
+    if(apEl){
+      const tmp = document.createElement('div');
+      tmp.innerHTML = applicationStepperHtml({
+        reg, sub, hasSubmission: subCfg.open !== false, att,
+        isWinner: !!effectiveMyWin, winPlace: effectiveMyWin?.place || '', winnersRevealed,
+        teamLabel: reg.teamMode === 'solo' ? `Solo · ${reg.name}` : `Team ${reg.teamName || reg.name}`,
+        roundName: curRound || '', hostNote: reg.hostNote || ''
+      });
+      if(tmp.firstElementChild){
+        apEl.replaceWith(tmp.firstElementChild);
+        icons($('#appProgressCard', view));
+      }
+    }
+
+    const nsEl = $('#nextStepCard', view);
+    if(nsEl){
+      const tmp = document.createElement('div');
+      tmp.innerHTML = `<section class="hk-next-step ${esc(nextStep.tone)}" id="nextStepCard" aria-live="polite" aria-label="Next Round and Application Status">
+        <div class="ns-ic"><i data-lucide="${nextStep.icon}"></i></div>
+        <div class="ns-body">
+          <div class="ns-eyebrow-row">
+            <span class="ns-kicker"><span class="hk-live-dot" aria-hidden="true"></span>Next Round${nextStep.roundLabel ? ` · ${esc(nextStep.roundLabel)}` : ''}</span>
+            <span class="hk-chip ${esc(appStatus.chipCls)}" data-live-app-status><i data-lucide="${appStatus.icon}"></i>${esc(appStatus.label)}</span>
+          </div>
+          <div class="ns-top"><b>${esc(nextStep.title)}</b></div>
+          <p class="hk-sm hk-muted">${esc(nextStep.desc)}</p>
+        </div>
+        ${nextStep.cta ? `<div class="ns-cta">${nextStep.cta}</div>` : ''}
+      </section>`;
+      if(tmp.firstElementChild){
+        nsEl.replaceWith(tmp.firstElementChild);
+        icons($('#nextStepCard', view));
+      }
+    }
+
+    const pgChip = $('[data-live-page-status]', view);
+    if(pgChip){
+      pgChip.className = `hk-chip ${winnersRevealed ? esc(appStatus.chipCls) : st[1]}`;
+      pgChip.textContent = winnersRevealed ? appStatus.label : st[0];
+    }
+    return appStatus;
+  }
+
+  function applyLiveUpdate(){
+    if(isEditingForm()) return syncLivePanelsInPlace();
+    render();
+    return null;
+  }
+
+  unsubReg = FS.onSnapshot(FS.doc(C.db, 'hkRegistrations', `${hid}_${S.user.uid}`), snap => {
     if(!snap.exists() || cx.stale()) return;
     const live = snap.data();
-    if(live.status !== reg.status || (live.stage || 0) !== (reg.stage || 0) || (live.hostNote || '') !== (reg.hostNote || '')){
-      const activeTag = document.activeElement?.tagName;
-      if(editingSub || editingProto || ['INPUT', 'TEXTAREA'].includes(activeTag)){
-        reg = { ...reg, ...live };
-        toast(`Status updated: ${(STATUS_TXT[live.status] || STATUS_TXT.registered)[0]}`, 'info');
-      } else {
-        await loadAll();
-        render();
+    const statusChanged = live.status !== reg.status;
+    if(statusChanged || (live.stage || 0) !== (reg.stage || 0) || (live.hostNote || '') !== (reg.hostNote || '')){
+      reg = { ...reg, ...live };
+      const liveAppStatus = applyLiveUpdate();
+      if(statusChanged){
+        const lbl = liveAppStatus?.label || computeApplicationStatus({ reg, sub, hasSubmission: C.normalizeSubmissionConfig(h.submission).open !== false, att }).label;
+        toast(`Next Round status updated: ${lbl}`, 'info');
+      }
+      if(live.status === 'selected'){
+        HC.fetchMyHackathonCerts(S.user.uid).then(all => {
+          if(cx.stale()) return;
+          const sorted = sortCerts(all);
+          if(sorted.length !== myCerts.length){ myCerts = sorted; if(!isEditingForm()) render(); }
+        }).catch(() => {});
       }
     }
   }, () => {});
 
-  unsubHack = FS.onSnapshot(FS.doc(C.db, 'hkHackathons', hid), async snap => {
+  unsubHack = FS.onSnapshot(FS.doc(C.db, 'hkHackathons', hid), snap => {
     if(!snap.exists() || cx.stale()) return;
     const liveH = { id: snap.id, ...snap.data() };
-    const prevKey = JSON.stringify({ p: h?.submission?.prototype, l: h?.submission?.logistics, w: h?.submission?.winnerReveal });
-    const nextKey = JSON.stringify({ p: liveH?.submission?.prototype, l: liveH?.submission?.logistics, w: liveH?.submission?.winnerReveal });
-    if(prevKey !== nextKey){
+    const keyOf = x => JSON.stringify({
+      r: x?.rounds, st: x?.status,
+      so: x?.submission?.open, dl: x?.submission?.deadlineMs, idl: x?.submission?.ideaDeadlineMs,
+      p: x?.submission?.prototype, l: x?.submission?.logistics, w: x?.submission?.winnerReveal
+    });
+    if(keyOf(h) !== keyOf(liveH)){
+      const prevRev = !!(h?.submission?.winnerReveal?.announced && (!h?.submission?.winnerReveal?.revealAtMs || Date.now() >= h.submission.winnerReveal.revealAtMs));
       h = liveH;
-      const activeTag = document.activeElement?.tagName;
-      if(!editingSub && !editingProto && !['INPUT', 'TEXTAREA'].includes(activeTag)){
-        render();
-      }
+      const nowRev = !!(h?.submission?.winnerReveal?.announced && (!h?.submission?.winnerReveal?.revealAtMs || Date.now() >= h.submission.winnerReveal.revealAtMs));
+      applyLiveUpdate();
+      if(!prevRev && nowRev) toast('Official results published!', 'info');
     }
   }, () => {});
 
   unsubSub = FS.onSnapshot(FS.doc(C.db, 'hkSubmissions', `${hid}_${S.user.uid}`), snap => {
     if(cx.stale()) return;
     const liveSub = snap.exists() ? { id: snap.id, ...snap.data() } : null;
-    if(!liveSub) return;
-    const changed = liveSub.reviewStatus !== sub?.reviewStatus || liveSub.score !== sub?.score || (liveSub.feedback || '') !== (sub?.feedback || '');
+    const changed = (!liveSub !== !sub)
+      || liveSub?.reviewStatus !== sub?.reviewStatus
+      || liveSub?.score !== sub?.score
+      || (liveSub?.feedback || '') !== (sub?.feedback || '')
+      || (liveSub?.updatedAtMs || 0) !== (sub?.updatedAtMs || 0);
     if(changed){
-      const becameFinal = liveSub.reviewStatus === 'reviewed' && sub?.reviewStatus !== 'reviewed';
+      const becameFinal = liveSub?.reviewStatus === 'reviewed' && sub?.reviewStatus !== 'reviewed';
       sub = liveSub;
       if(becameFinal){
         editingSub = false;
         toast('Your project was Marked as Reviewed — editing is now disabled.', 'info');
-      }
-      const activeTag = document.activeElement?.tagName;
-      if(becameFinal || (!editingSub && !editingProto && !['INPUT', 'TEXTAREA'].includes(activeTag))){
         render();
+      } else {
+        applyLiveUpdate();
       }
     }
   }, () => {});
@@ -1060,10 +1224,7 @@ export async function dash(cx, hid, opts = {}){
       myCerts = nextList;
       if(selectedCertIdx >= myCerts.length) selectedCertIdx = 0;
       if(gotNew) toast('Your official Hackathon Certificate is ready!', 'success');
-      const activeTag = document.activeElement?.tagName;
-      if(!editingSub && !editingProto && !['INPUT', 'TEXTAREA'].includes(activeTag)){
-        render();
-      }
+      applyLiveUpdate();
     }
   }, () => {});
 
@@ -1074,10 +1235,7 @@ export async function dash(cx, hid, opts = {}){
     const nextKey = JSON.stringify([liveMeta?.title, liveMeta?.startMs, liveMeta?.endMs, liveMeta?.resultRevealMs, liveMeta?.durationMin, liveMeta?.count, liveMeta?.updatedAtMs]);
     if(prevKey !== nextKey){
       meta = liveMeta;
-      const activeTag = document.activeElement?.tagName;
-      if(!editingSub && !editingProto && !['INPUT', 'TEXTAREA'].includes(activeTag)){
-        render();
-      }
+      applyLiveUpdate();
     }
   }, () => {});
 
@@ -1088,10 +1246,7 @@ export async function dash(cx, hid, opts = {}){
     const nextKey = JSON.stringify([liveAtt?.submittedAtMs, liveAtt?.score, liveAtt?.pendingGrade, liveAtt?.correctCount, liveAtt?.submitReason]);
     if(prevKey !== nextKey){
       att = liveAtt;
-      const activeTag = document.activeElement?.tagName;
-      if(!editingSub && !editingProto && !['INPUT', 'TEXTAREA'].includes(activeTag)){
-        render();
-      }
+      applyLiveUpdate();
     }
   }, () => {});
 

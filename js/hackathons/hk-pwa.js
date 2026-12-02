@@ -3,6 +3,15 @@ let hkDeferredPrompt = null;
 
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
+    const hadController = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hadController) return;
+      try {
+        if (sessionStorage.getItem('hk-sw-reloaded') === 'v14') return;
+        sessionStorage.setItem('hk-sw-reloaded', 'v14');
+      } catch {}
+      location.reload();
+    });
     navigator.serviceWorker.register('sw-hackathons.js', { updateViaCache: 'none' })
       .then(reg => { try { reg.update?.(); } catch {} })
       .catch(err => console.warn('[HK PWA] SW Error:', err));

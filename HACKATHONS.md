@@ -4,7 +4,7 @@ Pages (all use the same Firebase project / login as Campus Connect One):
 
 | Route | File | Who |
 |---|---|---|
-| `/hackthons` | `hackthons.html` | public landing |
+| `/hackathons` | `hackathons.html` | public landing (legacy `/hackthons` redirects here) |
 | `/login-hackthons` | `login-hackthons.html` | login + role cards (Participant / Host) |
 | `/hackthons-portal` | `hackthons-portal.html` | participant + host app (sidebar, bottom nav on mobile) |
 | `/hackthons-admin` | `hackthons-admin.html` | staff only (`role` = `platformAdmin` or `moderator`) |

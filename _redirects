@@ -1,3 +1,5 @@
 # Campus Connect uses direct .html navigation.
 # Do not add /home -> /home.html style proxy rules here.
 # Cloudflare Pages already handles extensionless HTML routes automatically.
+/hackthons /hackathons.html 301
+/hackthons.html /hackathons.html 301

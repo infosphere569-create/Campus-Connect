@@ -12,6 +12,18 @@
   },
   "hosting": {
     "public": ".",
+    "redirects": [
+      {
+        "source": "/hackthons",
+        "destination": "/hackathons.html",
+        "type": 301
+      },
+      {
+        "source": "/hackthons.html",
+        "destination": "/hackathons.html",
+        "type": 301
+      }
+    ],
     "ignore": [
       "firebase.json",
       "server-functions/**",

@@ -213,7 +213,110 @@ export function countUp(el, to, ms = 1100){
   const start = performance.now(), f = t => { const p = Math.min(1, (t - start) / ms), e = 1 - Math.pow(1 - p, 3); el.textContent = Math.round(to * e).toLocaleString('en-IN'); if(p < 1) requestAnimationFrame(f); };
   requestAnimationFrame(f);
 }
-export function computeApplicationProgress({ reg, sub = null, hasSubmission = true, att = null, isWinner = false, winPlace = '' } = {}){
+export function computeApplicationStatus({
+  reg,
+  sub = null,
+  hasSubmission = true,
+  att = null,
+  protoOpen = false,
+  protoSub = null,
+  isWinner = false,
+  winPlace = '',
+  winnersRevealed = false,
+  winRevealAtMs = 0,
+  meta = null,
+  now = Date.now()
+} = {}){
+  const status = reg?.status || 'registered';
+  const testOpenOrUpcoming = !!(meta && !att?.submittedAtMs && !(meta.endMs && now > meta.endMs));
+  const isReviewed = !!(sub && sub.reviewStatus === 'reviewed');
+  const isReviewing = !!(sub && (sub.reviewStatus === 'reviewing' || sub.score != null));
+
+  if(winnersRevealed){
+    return {
+      key: isWinner ? 'result_winner' : 'result_published',
+      label: 'Result Published',
+      shortLabel: 'Result Published',
+      tone: isWinner ? 'gold' : (status === 'rejected' ? 'bad' : 'sky'),
+      chipCls: isWinner ? 'gold' : (status === 'rejected' ? 'bad' : 'sky'),
+      icon: 'trophy',
+      detail: isWinner
+        ? (winPlace ? `${winPlace} · Official Winner` : 'Official Winner')
+        : 'Official results have been published'
+    };
+  }
+  if(status === 'rejected'){
+    return {
+      key: 'rejected',
+      label: 'Not Selected',
+      shortLabel: 'Not Selected',
+      tone: 'bad',
+      chipCls: 'bad',
+      icon: 'circle-x',
+      detail: 'Not shortlisted for the next round'
+    };
+  }
+  if(status === 'selected'){
+    return {
+      key: 'selected',
+      label: 'Finalist',
+      shortLabel: 'Finalist',
+      tone: 'gold',
+      chipCls: 'gold',
+      icon: 'award',
+      detail: winRevealAtMs && winRevealAtMs > now
+        ? `Selected as Finalist · Result scheduled`
+        : 'Selected for the Final Round'
+    };
+  }
+  if(status === 'shortlisted'){
+    return {
+      key: 'shortlisted',
+      label: 'Shortlisted',
+      shortLabel: 'Shortlisted',
+      tone: 'p',
+      chipCls: '',
+      icon: 'sparkles',
+      detail: protoSub
+        ? 'Shortlisted · Next round prototype submitted'
+        : protoOpen
+          ? 'Shortlisted · Next round submission open'
+          : 'Shortlisted for the Next Round'
+    };
+  }
+  if(status === 'waitlisted'){
+    return {
+      key: 'waitlisted',
+      label: 'Waitlisted',
+      shortLabel: 'Waitlisted',
+      tone: 'warn',
+      chipCls: 'warn',
+      icon: 'hourglass',
+      detail: 'Waitlisted for the next round'
+    };
+  }
+  return {
+    key: 'pending',
+    label: 'Pending',
+    shortLabel: 'Pending',
+    tone: testOpenOrUpcoming || (hasSubmission && !sub) ? 'warn' : 'sky',
+    chipCls: testOpenOrUpcoming || (hasSubmission && !sub) ? 'warn' : 'sky',
+    icon: 'clock',
+    detail: testOpenOrUpcoming
+      ? 'Pending · Complete screening test'
+      : isReviewed
+        ? 'Pending · Reviewed, awaiting Next Round shortlist'
+        : isReviewing
+          ? 'Pending · Under organiser review'
+          : (sub || att?.submittedAtMs)
+            ? 'Pending · Awaiting Next Round shortlist'
+            : hasSubmission
+              ? 'Pending · Submit project to qualify'
+              : 'Pending · Awaiting organiser decision'
+  };
+}
+
+export function computeApplicationProgress({ reg, sub = null, hasSubmission = true, att = null, isWinner = false, winPlace = '', winnersRevealed = false } = {}){
   const status = reg?.status || 'registered';
   const submittedProject = !!sub;
   const hasAttempt = !!(att && att.submittedAtMs);
@@ -222,11 +325,14 @@ export function computeApplicationProgress({ reg, sub = null, hasSubmission = tr
   const isReviewing = !!(sub && (sub.reviewStatus === 'reviewing' || sub.score != null));
 
   let activeIndex = 0;
-  let mode = 'active'; // 'active' | 'pending_submit' | 'waitlisted' | 'rejected' | 'winner'
+  let mode = 'active'; // 'active' | 'pending_submit' | 'waitlisted' | 'rejected' | 'winner' | 'result_published'
 
   if(isWinner){
     activeIndex = 4;
     mode = 'winner';
+  } else if(winnersRevealed){
+    activeIndex = 4;
+    mode = 'result_published';
   } else if(status === 'selected'){
     activeIndex = 3;
     mode = 'active';
@@ -257,7 +363,7 @@ export function computeApplicationProgress({ reg, sub = null, hasSubmission = tr
       icon: 'file-text',
       note: () => {
         if(mode === 'pending_submit') return hasSubmission ? 'Action needed' : 'Registered';
-        if(!submittedWork && (mode === 'rejected' || mode === 'waitlisted')) return 'Not submitted';
+        if(!submittedWork && (mode === 'rejected' || mode === 'waitlisted' || mode === 'result_published')) return 'Not submitted';
         return submittedProject && sub?.updatedAtMs ? ago(sub.updatedAtMs) : 'Work received';
       }
     },
@@ -277,8 +383,8 @@ export function computeApplicationProgress({ reg, sub = null, hasSubmission = tr
       icon: 'sparkles',
       note: () => {
         if(mode === 'waitlisted') return 'Waitlisted';
-        if(mode === 'rejected') return 'Not selected';
-        if(activeIndex > 2) return 'Cleared';
+        if(mode === 'rejected' || (mode === 'result_published' && status === 'rejected')) return 'Not selected';
+        if(activeIndex > 2) return ['shortlisted', 'selected'].includes(status) || isWinner ? 'Cleared' : 'Evaluated';
         if(activeIndex === 2) return 'Next round';
         return 'Upcoming';
       }
@@ -288,16 +394,16 @@ export function computeApplicationProgress({ reg, sub = null, hasSubmission = tr
       label: 'Finalist',
       icon: 'award',
       note: () => {
-        if(activeIndex > 3) return 'Confirmed';
+        if(activeIndex > 3) return status === 'selected' || isWinner ? 'Confirmed' : 'Completed';
         if(activeIndex === 3) return 'Final stage';
         return 'Upcoming';
       }
     },
     {
       key: 'winner',
-      label: 'Winner',
+      label: mode === 'result_published' ? 'Result Published' : 'Winner',
       icon: 'trophy',
-      note: () => (mode === 'winner' ? (winPlace || 'Official winner') : 'Finale')
+      note: () => (mode === 'winner' ? (winPlace || 'Official winner') : mode === 'result_published' ? 'Results out' : 'Finale')
     }
   ];
 
@@ -307,8 +413,11 @@ export function computeApplicationProgress({ reg, sub = null, hasSubmission = tr
     let label = d.label;
 
     if(idx < activeIndex){
-      if(idx === 0 && !submittedWork && (mode === 'rejected' || mode === 'waitlisted')){
+      if(idx === 0 && !submittedWork && (mode === 'rejected' || mode === 'waitlisted' || mode === 'result_published')){
         state = 'skipped';
+      } else if(mode === 'result_published' && idx >= 2 && !['shortlisted', 'selected'].includes(status)){
+        state = status === 'rejected' && idx === 2 ? 'bad' : 'skipped';
+        if(status === 'rejected' && idx === 2) icon = 'circle-x';
       } else {
         state = 'done';
         icon = 'check';
@@ -325,6 +434,10 @@ export function computeApplicationProgress({ reg, sub = null, hasSubmission = tr
       } else if(mode === 'winner'){
         state = 'gold';
         icon = 'trophy';
+      } else if(mode === 'result_published'){
+        state = status === 'rejected' ? 'bad' : 'sky';
+        icon = 'trophy';
+        label = 'Result Published';
       } else if(mode === 'pending_submit'){
         state = 'pending';
       } else {
@@ -344,10 +457,12 @@ export function computeApplicationProgress({ reg, sub = null, hasSubmission = tr
 
   const cur = steps[activeIndex];
   const summaryLabel = mode === 'pending_submit'
-    ? (hasSubmission ? 'Awaiting Submission' : 'Registered')
+    ? (hasSubmission ? 'Pending' : 'Registered')
     : mode === 'winner'
-      ? (winPlace ? `Winner · ${winPlace}` : 'Official Winner')
-      : cur.label;
+      ? (winPlace ? `Result Published · ${winPlace}` : 'Result Published')
+      : mode === 'result_published'
+        ? 'Result Published'
+        : cur.label;
 
   return {
     steps,
@@ -365,12 +480,13 @@ export function applicationStepperHtml({
   att = null,
   isWinner = false,
   winPlace = '',
+  winnersRevealed = false,
   compact = false,
   teamLabel = '',
   roundName = '',
   hostNote = ''
 } = {}){
-  const prog = computeApplicationProgress({ reg, sub, hasSubmission, att, isWinner, winPlace });
+  const prog = computeApplicationProgress({ reg, sub, hasSubmission, att, isWinner, winPlace, winnersRevealed });
   const listHtml = `<ol class="hk-app-steps ${compact ? 'compact' : ''}" aria-label="Application progress">${prog.steps.map(s => `
     <li class="hk-app-step is-${s.state}" ${s.isCurrent ? 'aria-current="step"' : ''}>
       <span class="as-node"><i data-lucide="${s.icon}"></i></span>

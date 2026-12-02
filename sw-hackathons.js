@@ -1,12 +1,14 @@
-// Campus Connect One Hackathons Service Worker v13
-const CACHE_VERSION = 'hk-pwa-v13';
+// Campus Connect One Hackathons Service Worker v14
+const CACHE_VERSION = 'hk-pwa-v14';
 const SHELL_CACHE = `${CACHE_VERSION}-shell`;
 const RUNTIME_CACHE = `${CACHE_VERSION}-runtime`;
 
 const SHELL_ASSETS = [
   '/',
-  'hackthons',
-  'hackthons.html',
+  'hackathons',
+  'hackathons.html',
+  'hackathon',
+  'hackathon.html',
   'hackthons-portal',
   'hackthons-portal.html',
   'login-hackthons',
@@ -17,6 +19,9 @@ const SHELL_ASSETS = [
   'js/hackathons/hk-portal.js',
   'js/hackathons/hk-core.js',
   'js/hackathons/hk-ui.js',
+  'js/hackathons/hk-bg.js',
+  'js/hackathons/hk-landing.js',
+  'js/hackathons/hk-public.js',
   'js/hackathons/hk-dash.js',
   'js/hackathons/hk-host.js',
   'js/hackathons/hk-manage.js',
@@ -124,8 +129,8 @@ self.addEventListener('fetch', (event) => {
                         await caches.match('login-hackthons', { ignoreSearch: true });
           if (login) return login;
 
-          const landing = await caches.match('hackthons.html', { ignoreSearch: true }) ||
-                          await caches.match('hackthons', { ignoreSearch: true });
+          const landing = await caches.match('hackathons.html', { ignoreSearch: true }) ||
+                          await caches.match('hackathons', { ignoreSearch: true });
           if (landing) return landing;
 
           // Fail-safe response (never return undefined which triggers ERR_FAILED)

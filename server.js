@@ -161,6 +161,13 @@ app.use('/icons', express.static(path.join(__dirname, 'icon')));
 app.use('/icon', express.static(path.join(__dirname, 'icon')));
 app.use('/vendor', express.static(path.join(__dirname, 'node_modules')));
 
+// Legacy Hackathons landing page redirects -> /hackathons.html
+app.get(['/hackthons', '/hackthons.html'], (req, res) => {
+  const qIdx = req.originalUrl.indexOf('?');
+  const qs = qIdx >= 0 ? req.originalUrl.slice(qIdx) : '';
+  res.redirect(301, `/hackathons.html${qs}`);
+});
+
 // Serve static files with html extension support
 app.use(express.static(__dirname, {
   extensions: ['html'],

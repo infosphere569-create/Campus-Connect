@@ -240,6 +240,17 @@ export const VIEW_TEMPLATES = {
           </div>
         </div>
       </section>
+      <aside class="desktop-aside">
+        <div class="card">
+          <div class="kicker">Community rules</div>
+          <h3>Keep it useful.</h3>
+          <p class="small muted" data-group-rules-aside>Be useful, respectful and on-topic.</p>
+        </div>
+        <div class="card" style="margin-top:14px">
+          <div class="kicker">Members</div>
+          <div class="stack" data-members></div>
+        </div>
+      </aside>
     </div>
   `,
 
@@ -546,8 +557,9 @@ const CONTROLLERS = {
     if (typeof m.load === 'function') m.load();
   },
   'group.html': async () => {
-    const m = await import('./group.js');
+    const [m, chat] = await Promise.all([import('./group.js'), import('./group-chat.js')]);
     if (typeof m.load === 'function') m.load();
+    if (typeof chat.start === 'function') chat.start();
   },
   'events.html': async () => {
     const m = await import('./events.js');
@@ -649,7 +661,7 @@ export async function navigateTo(urlStr, pushHistory = true) {
   const targetPage = normalizePageName(urlStr);
 
   // Leave SPA for auth, external landing pages, or standalone Hackathon portal pages
-  const EXTERNAL_PAGES = ['index.html', 'login.html', 'onboarding.html', 'about.html', 'privacy.html', 'terms.html', 'safety.html', 'institutional.html', 'student-life.html', 'hackthons.html', 'hackthons-portal.html', 'hackthons-admin.html', 'login-hackthons.html', 'hackathon.html'];
+  const EXTERNAL_PAGES = ['index.html', 'login.html', 'onboarding.html', 'about.html', 'privacy.html', 'terms.html', 'safety.html', 'institutional.html', 'student-life.html', 'hackathons.html', 'hackthons.html', 'hackthons-portal.html', 'hackthons-admin.html', 'login-hackthons.html', 'hackathon.html', 'hackathon-certificate.html'];
   if (EXTERNAL_PAGES.includes(targetPage) || targetUrl.origin !== window.location.origin) {
     window.location.href = urlStr;
     return;

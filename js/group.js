@@ -10,7 +10,9 @@ const DEMO_GROUP_MAP = {
  'demo': { id: 'demo', name: 'Campus Coders', category: 'Coding', memberCount: 142, status: 'approved', description: 'Competitive programming, open-source projects, hackathons and tech interview prep.', rules: 'Share solutions, help juniors, no spam.' }
 };
 
-async function load(){
+export async function load(){
+ if(document.body.dataset.page && document.body.dataset.page!=='group')return;
+ if(!document.querySelector('[data-group-name]'))return;
  const id=getQuery('id')||'demo-grp-coders', inviteCode=getQuery('invite');
  let resolvedId=id;
 
@@ -66,13 +68,15 @@ async function refreshJoinButton(){
 }
 
 function renderGroup(){
- document.querySelector('[data-group-name]').textContent=group.name;
- document.querySelector('[data-group-category]').textContent=group.category||'Community';
- document.querySelector('[data-group-description]').textContent=group.description||'';
- document.querySelector('[data-member-count]').textContent=`${group.memberCount||0} members`;
- document.querySelector('[data-group-avatar]').textContent=initials(group.name);
- document.querySelector('[data-group-rules]').textContent=group.rules||'Be respectful and on-topic.';
- document.querySelector('[data-group-rules-aside]').textContent=group.rules||'Be respectful and on-topic.';
+ if(!group)return;
+ const setText=(sel,val)=>{const el=document.querySelector(sel);if(el)el.textContent=val;};
+ setText('[data-group-name]',group.name||'Community');
+ setText('[data-group-category]',group.category||'Community');
+ setText('[data-group-description]',group.description||'');
+ setText('[data-member-count]',`${group.memberCount||0} members`);
+ setText('[data-group-avatar]',initials(group.name||'C'));
+ setText('[data-group-rules]',group.rules||'Be respectful and on-topic.');
+ setText('[data-group-rules-aside]',group.rules||'Be respectful and on-topic.');
  const cover=document.querySelector('[data-group-cover]');
  if(cover&&group.coverURL)cover.style.backgroundImage=`url("${group.coverURL}")`,cover.style.backgroundSize='cover',cover.style.backgroundPosition='center';
  const isLeader=db&&group.id!=='demo'&&group.createdBy===currentUser?.uid;
@@ -92,6 +96,7 @@ async function loadLeaderRequests(){
 }
 
 async function loadGroupPosts(){const box=document.querySelector('[data-group-posts]');
+ if(!box)return;
  if(!db||group.id==='demo'){box.innerHTML='<div class="card empty"><i data-lucide="wifi-off"></i><h3>Not connected</h3><p class="muted">Connect Firebase to see this group\u2019s posts.</p></div>';window.lucide?.createIcons();return}
  let posts=[];try{const snap=await getDocs(query(collection(db,'posts'),where('groupId','==',group.id),limit(15)));posts=snap.docs.map(d=>({id:d.id,...d.data()}))}catch{}
  if(!posts.length){box.innerHTML='<div class="card empty"><i data-lucide="message-circle"></i><h3>No posts yet</h3><p class="muted">Share the first update, question or resource with this group.</p></div>';window.lucide?.createIcons();return}
@@ -132,7 +137,7 @@ document.addEventListener('click',async e=>{
     await setDoc(doc(db,'groupMembers',`${group.id}_${currentUser.uid}`),{groupId:group.id,uid:currentUser.uid,displayName:currentProfile?.displayName||'',role:'member',joinedAt:serverTimestamp()});
     await updateDoc(doc(db,'groups',group.id),{memberCount:increment(1)});
     group.memberCount=(group.memberCount||0)+1;
-    document.querySelector('[data-member-count]').textContent=`${group.memberCount} members`;
+    const mcEl=document.querySelector('[data-member-count]');if(mcEl)mcEl.textContent=`${group.memberCount} members`;
     toast('Joined the group');
     loadMembers();
    }
@@ -174,7 +179,7 @@ document.addEventListener('click',async e=>{
 
  const approveReq=e.target.closest('[data-approve-req]');if(approveReq){
   approveReq.disabled=true;
-  try{await httpsCallable(getFunctions(),'reviewGroupRequest')({requestId:approveReq.dataset.approveReq,decision:'approved'});toast('Request approved');loadLeaderRequests();loadMembers();const s=await getDoc(doc(db,'groups',group.id));if(s.exists()){group=({id:s.id,...s.data()});document.querySelector('[data-member-count]').textContent=`${group.memberCount||0} members`}}
+  try{await httpsCallable(getFunctions(),'reviewGroupRequest')({requestId:approveReq.dataset.approveReq,decision:'approved'});toast('Request approved');loadLeaderRequests();loadMembers();const s=await getDoc(doc(db,'groups',group.id));if(s.exists()){group=({id:s.id,...s.data()});const mc=document.querySelector('[data-member-count]');if(mc)mc.textContent=`${group.memberCount||0} members`}}
   catch(err){toast(err.message||'Could not approve. Is reviewGroupRequest deployed?','error');approveReq.disabled=false}
   return;
  }
@@ -186,8 +191,9 @@ document.addEventListener('click',async e=>{
  }
 });
 
-document.getElementById('coverInput')?.addEventListener('change',async e=>{
- const file=e.target.files[0];if(!file||!db||group.id==='demo')return;
+document.addEventListener('change',async e=>{
+ if(e.target?.id!=='coverInput')return;
+ const file=e.target.files?.[0];if(!file||!db||!group||group.id==='demo')return;
  try{
   toast('Uploading cover…');
   const url=await uploadImage(file,`groups/${group.id}/cover-${Date.now()}`);
@@ -199,7 +205,7 @@ document.getElementById('coverInput')?.addEventListener('change',async e=>{
  }catch(err){toast(err.message||'Could not update cover photo.','error')}
 });
 
-subscribeAuth((u,p)=>{if(!requireAuth())return;load()});
+subscribeAuth((u,p)=>{if(document.body.dataset.page && document.body.dataset.page!=='group')return;if(!requireAuth())return;load()});
 
 export async function getMembershipState(groupId){
  const [member,request]=await Promise.all([isGroupMember(groupId),hasGroupRequest(groupId)]);

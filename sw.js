@@ -1,5 +1,5 @@
-// Campus Connect One Service Worker v49
-const CACHE_VERSION = 'cc-v49';
+// Campus Connect One Service Worker v50
+const CACHE_VERSION = 'cc-v50';
 const SHELL_CACHE = `${CACHE_VERSION}-shell`;
 const RUNTIME_CACHE = `${CACHE_VERSION}-runtime`;
 
@@ -20,7 +20,7 @@ const SHELL_ASSETS = [
   'about.html',
   'admin.html',
   'login.html',
-  'hackthons.html',
+  'hackathons.html',
   'hackathon.html',
   'login-hackthons.html',
   'hackthons-portal.html',

@@ -14,6 +14,27 @@ let currentHk = null;
 watchUser((user, { hk }) => {
   currentUser = user;
   currentHk = hk || null;
+  const navLogin = $('#navLoginBtn');
+  const navStart = $('#navStartBtn');
+  const bottomStart = $('#bottomStartBtn');
+  const allBtn = $('#allHackathonsBtn');
+  if(user && hk){
+    let savedRole = '';
+    try { savedRole = sessionStorage.getItem('hk-role') || ''; } catch {}
+    const role = ['participant', 'host'].includes(savedRole) ? savedRole : (hk.activeRole === 'host' ? 'host' : 'participant');
+    const targetHash = role === 'host' ? '#/host' : '#/home';
+    if(navLogin){ navLogin.textContent = 'Portal'; navLogin.href = `hackthons-portal.html${targetHash}`; }
+    if(navStart){ navStart.innerHTML = 'Open dashboard <i data-lucide="arrow-right"></i>'; navStart.href = `hackthons-portal.html${targetHash}`; }
+    if(bottomStart){ bottomStart.textContent = 'Open portal'; bottomStart.href = `hackthons-portal.html${targetHash}`; }
+    if(allBtn){ allBtn.href = 'hackthons-portal.html#/explore'; }
+    icons();
+  } else {
+    if(navLogin){ navLogin.textContent = 'Log in'; navLogin.href = 'login-hackthons.html'; }
+    if(navStart){ navStart.innerHTML = 'Get started <i data-lucide="arrow-right"></i>'; navStart.href = 'login-hackthons.html'; }
+    if(bottomStart){ bottomStart.textContent = 'Get started'; bottomStart.href = 'login-hackthons.html'; }
+    if(allBtn){ allBtn.href = 'hackathon.html'; }
+    icons();
+  }
 });
 
 function shareRoleFor(h){

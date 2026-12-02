@@ -128,7 +128,9 @@ async function render(){
     let items = [];
     try { items = await C.fetchApproved(); } catch {}
     const enriched = C.enrich(items).sort((a, b) => b._trend - a._trend);
-    view.innerHTML = `<div class="hk-page-h"><div><span class="hk-eyebrow">Directory</span><h1>All live hackathons</h1><p>Open any hackathon to inspect full rounds, prizes, tracks, and apply.</p></div><a class="hk-btn" href="hackthons-portal.html#/home"><i data-lucide="arrow-left"></i>Hackathons portal</a></div>
+    const backHref = currentUser ? 'hackthons-portal.html#/home' : 'hackathons.html';
+    const backLbl = currentUser ? 'Hackathons portal' : 'Hackathons home';
+    view.innerHTML = `<div class="hk-page-h"><div><span class="hk-eyebrow">Directory</span><h1>All live hackathons</h1><p>Open any hackathon to inspect full rounds, prizes, tracks, and apply.</p></div><a class="hk-btn" href="${backHref}"><i data-lucide="arrow-left"></i>${backLbl}</a></div>
       ${enriched.length ? `<div class="hk-cards">${enriched.map((h, i) => card(h, i, { publicLinks: true })).join('')}</div>` : empty('rocket', 'No hackathons live right now', 'Check back soon or log in to host one.', '<a class="hk-btn primary" href="login-hackthons.html">Get started</a>')}`;
     view.onclick = async e => {
       const sh = e.target.closest('[data-act="share"]');
@@ -152,7 +154,8 @@ async function render(){
   } catch {}
 
   if(!h){
-    view.innerHTML = empty('search-x', 'Hackathon not found', 'This hackathon link may have expired or is not published yet.', '<a class="hk-btn primary" href="hackthons-portal.html#/explore">Browse hackathons</a>');
+    const browseHref = currentUser ? 'hackthons-portal.html#/explore' : 'hackathon.html';
+    view.innerHTML = empty('search-x', 'Hackathon not found', 'This hackathon link may have expired or is not published yet.', `<a class="hk-btn primary" href="${browseHref}">Browse hackathons</a>`);
     icons();
     return;
   }
@@ -170,7 +173,7 @@ async function render(){
 
   view.innerHTML = `<div class="hk-view">
     <div class="hk-pub-crumb">
-      <a class="hk-pub-back" href="hackthons-portal.html#/explore"><i data-lucide="arrow-left"></i>All hackathons</a>
+      <a class="hk-pub-back" href="${currentUser ? 'hackthons-portal.html#/explore' : 'hackathon.html'}"><i data-lucide="arrow-left"></i>All hackathons</a>
       <span class="hk-chip ${ph.tone}">${esc(ph.label)}</span>
     </div>
     ${detailHeader(h)}
@@ -217,12 +220,32 @@ async function render(){
 C.watchUser((user, { hk }) => {
   currentUser = user;
   currentProfile = hk || null;
+  const hid = getHackathonId();
   const topBtn = $('#topAuthBtn');
-  if(user && topBtn){
-    topBtn.textContent = 'Open portal';
-    topBtn.href = `hackthons-portal.html${getHackathonId() ? '#/h/' + encodeURIComponent(getHackathonId()) : ''}`;
+  const brand = $('#pubBrand');
+  const navDiscover = $('#pubNavDiscover');
+  const navAll = $('#pubNavAll');
+  const crumbBack = $('.hk-pub-back');
+  if(user){
+    if(topBtn){
+      topBtn.textContent = 'Open portal';
+      topBtn.href = `hackthons-portal.html${hid ? '#/h/' + encodeURIComponent(hid) : ''}`;
+    }
+    if(brand) brand.href = 'hackthons-portal.html#/home';
+    if(navDiscover) navDiscover.href = 'hackthons-portal.html#/home';
+    if(navAll) navAll.href = 'hackthons-portal.html#/explore';
+    if(crumbBack) crumbBack.href = 'hackthons-portal.html#/explore';
+  } else {
+    if(topBtn){
+      topBtn.textContent = 'Log in';
+      topBtn.href = `login-hackthons.html?role=participant${hid ? '&next=' + encodeURIComponent('#/h/' + hid) : ''}`;
+    }
+    if(brand) brand.href = 'hackathons.html';
+    if(navDiscover) navDiscover.href = 'hackathons.html#featured';
+    if(navAll) navAll.href = 'hackathon.html';
+    if(crumbBack) crumbBack.href = 'hackathon.html';
   }
-  paintBottomNav(getHackathonId());
+  paintBottomNav(hid);
 });
 
 render();

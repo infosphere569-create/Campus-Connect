@@ -8,11 +8,11 @@
 <meta name="description" content="Explore college hackathons near you on Campus Connect One. Register solo or in teams, take screening tests, submit projects, track rounds, and host hackathons end to end.">
 <meta name="keywords" content="Campus Connect One, hackathons, college hackathons, student hackathons India, coding competitions, tech fest, hackathon portal, team hackathon registration, host a hackathon, campus coding events">
 <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1">
-<link rel="canonical" href="https://campusconnectone.online/hackthons.html">
+<link rel="canonical" href="https://campusconnectone.online/hackathons.html">
 <meta name="theme-color" content="#178a54">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Campus Connect One">
-<meta property="og:url" content="https://campusconnectone.online/hackthons.html">
+<meta property="og:url" content="https://campusconnectone.online/hackathons.html">
 <meta property="og:title" content="Campus Connect One Hackathons — Discover, Join &amp; Host College Hackathons">
 <meta property="og:description" content="Discover hackathons at your campus and nearby. Register solo or as a team, take screening tests, submit projects, and track live rounds.">
 <meta property="og:image" content="https://campusconnectone.online/icon.png">
@@ -23,14 +23,14 @@
 <link rel="icon" type="image/png" href="icon/icon-hackathons.png"><link rel="apple-touch-icon" href="icon/icon-hackathons-192.png"><link rel="manifest" href="manifest-hackathons.json">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/hackathons.css?v=13">
+<link rel="stylesheet" href="css/hackathons.css?v=14">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
   "@type": "CollectionPage",
   "name": "Campus Connect One Hackathons",
   "description": "Discover, join, and host college hackathons across campuses with solo or team registration, screening tests, project submissions, and live round tracking.",
-  "url": "https://campusconnectone.online/hackthons.html",
+  "url": "https://campusconnectone.online/hackathons.html",
   "isPartOf": {
     "@type": "WebSite",
     "name": "Campus Connect One",
@@ -45,11 +45,11 @@
 
   <header class="hk-nav" id="nav">
     <div class="hk-wrap hk-nav-in">
-      <a class="hk-brand" href="hackthons.html" aria-label="Campus Connect One Hackathons"><img src="icon.png" alt="Campus Connect One logo" width="38" height="38"><span>Campus Connect One<small class="hk-brand-sub"><i data-lucide="terminal"></i><span>Hackathons</span></small></span></a>
-      <nav class="hk-links" aria-label="Sections"><a href="#featured">Hackathons</a><a href="#how">How it works</a><a href="#features">Features</a><a href="#faq">FAQ</a></nav>
+      <a class="hk-brand" href="hackathons.html" aria-label="Campus Connect One Hackathons"><img src="icon.png" alt="Campus Connect One logo" width="38" height="38"><span>Campus Connect One<small class="hk-brand-sub"><i data-lucide="terminal"></i><span>Hackathons</span></small></span></a>
+      <nav class="hk-links" aria-label="Sections"><a href="#featured">Hackathons</a><a href="#how">How it works</a><a href="#features">Features</a><a href="#faq">FAQ</a><a href="hackathon.html">Directory</a></nav>
       <button class="hk-btn icon ghost" id="themeBtn" aria-label="Toggle theme"><i data-lucide="sun-moon"></i></button>
-      <a class="hk-btn ghost" href="login-hackthons.html">Log in</a>
-      <a class="hk-btn primary" href="login-hackthons.html">Get started <i data-lucide="arrow-right"></i></a>
+      <a class="hk-btn ghost" id="navLoginBtn" href="login-hackthons.html">Log in</a>
+      <a class="hk-btn primary" id="navStartBtn" href="login-hackthons.html">Get started <i data-lucide="arrow-right"></i></a>
     </div>
   </header>
 
@@ -61,8 +61,8 @@
           <h1>Run and join hackathons, <span class="hk-grad-text">end to end.</span></h1>
           <p class="lead">Discover hackathons at your campus and nearest to you. Register solo or as a team, take the screening test, submit your idea, project link and presentation, and track every round in real time.</p>
           <div class="hk-cta-row">
-            <a class="hk-btn primary lg" href="login-hackthons.html?role=participant"><i data-lucide="rocket"></i>I'm a participant</a>
-            <a class="hk-btn gold lg" href="login-hackthons.html?role=host"><i data-lucide="megaphone"></i>I'm an organiser</a>
+            <a class="hk-btn primary lg" href="login-hackthons.html?role=participant" data-role-cta="participant"><i data-lucide="rocket"></i>I'm a participant</a>
+            <a class="hk-btn gold lg" href="login-hackthons.html?role=host" data-role-cta="host"><i data-lucide="megaphone"></i>I'm an organiser</a>
           </div>
           <div class="hk-trust"><span><i data-lucide="map-pin"></i>Nearest first</span><span><i data-lucide="badge-check"></i>Verified campus events</span><span><i data-lucide="mail-check"></i>Email updates</span></div>
         </div>
@@ -86,6 +86,9 @@
     <section class="hk-section" id="featured"><div class="hk-wrap">
       <div class="hk-sec-head hk-reveal"><span class="hk-eyebrow">Live now</span><h2>Hackathons open for you</h2><p>Explore live and upcoming hackathons across campuses. Open any event for full tracks, prizes, schedule and registration.</p></div>
       <div id="featuredList" class="hk-cards"><div class="hk-skel" style="height:320px"></div><div class="hk-skel" style="height:320px"></div><div class="hk-skel" style="height:320px"></div></div>
+      <div class="hk-cta-row" style="justify-content:center;margin-top:26px">
+        <a class="hk-btn" id="allHackathonsBtn" href="hackathon.html"><i data-lucide="compass"></i>Browse all hackathons</a>
+      </div>
     </div></section>
 
     <section class="hk-section" id="how"><div class="hk-wrap">
@@ -93,10 +96,10 @@
       <div class="hk-tracks">
         <div class="hk-track p hk-reveal"><span class="hk-chip"><i data-lucide="rocket"></i>participant</span><h3 style="font-size:1.45rem;margin-top:12px">Find it. Join it. Ship it.</h3>
           <ol class="hk-steps-l"><li><div><b>Complete your profile once</b><span>College, course, year and skills power your dashboard.</span></div></li><li><div><b>Register solo or with a team</b><span>The team leader registers and adds members. Confirmation arrives by email.</span></div></li><li><div><b>Test, submit, track</b><span>Take screening tests, submit idea, project links and PPT link, and watch your live round status.</span></div></li></ol>
-          <a class="hk-btn primary" style="margin-top:20px" href="login-hackthons.html?role=participant">Continue as participant <i data-lucide="arrow-right"></i></a></div>
+          <a class="hk-btn primary" style="margin-top:20px" href="login-hackthons.html?role=participant" data-role-cta="participant">Continue as participant <i data-lucide="arrow-right"></i></a></div>
         <div class="hk-track h hk-reveal"><span class="hk-chip gold"><i data-lucide="megaphone"></i>organiser</span><h3 style="font-size:1.45rem;margin-top:12px">Create. Evaluate. Announce.</h3>
           <ol class="hk-steps-l"><li><div><b>Launch your hackathon</b><span>Banner, tracks, rounds, screening tests, prizes and submission rules in one guided setup.</span></div></li><li><div><b>Manage registrations</b><span>Review applicant profiles, filter by round, export CSV or PDF and score submissions.</span></div></li><li><div><b>Notify teams in one click</b><span>Send live portal alerts and branded status emails to team leaders.</span></div></li></ol>
-          <a class="hk-btn gold" style="margin-top:20px" href="login-hackthons.html?role=host">Continue as organiser <i data-lucide="arrow-right"></i></a></div>
+          <a class="hk-btn gold" style="margin-top:20px" href="login-hackthons.html?role=host" data-role-cta="host">Continue as organiser <i data-lucide="arrow-right"></i></a></div>
       </div>
     </div></section>
 
@@ -106,7 +109,7 @@
         <div class="hk-glass hk-feat hk-reveal"><div class="fi"><i data-lucide="map-pinned"></i></div><h3>Campus &amp; nearby</h3><p>Your campus first, then trending and nearest events using your location.</p></div>
         <div class="hk-glass hk-feat hk-reveal"><div class="fi"><i data-lucide="users-round"></i></div><h3>Solo or team</h3><p>Team size limits, member details and a single team leader per entry.</p></div>
         <div class="hk-glass hk-feat hk-reveal"><div class="fi"><i data-lucide="list-ordered"></i></div><h3>Live rounds</h3><p>Track round progress, live countdowns, shortlists and selection status in real time.</p></div>
-        <div class="hk-glass hk-feat hk-reveal"><div class="fi"><i data-lucide="clipboard-check"></i></div><h3>Screening tests</h3><p>Timed MCQ tests with auto-timers and instant evaluation.</p></div>
+        <div class="hk-glass hk-feat hk-reveal"><div class="fi"><i data-lucide="clipboard-check"></i></div><h3>Screening tests</h3><p>Timed MCQ &amp; coding screening tests with auto-timers and instant evaluation.</p></div>
         <div class="hk-glass hk-feat hk-reveal"><div class="fi"><i data-lucide="lightbulb"></i></div><h3>Project submission</h3><p>Idea, repository, demo, video and PPT links go straight to the organiser.</p></div>
         <div class="hk-glass hk-feat hk-reveal"><div class="fi"><i data-lucide="mail-check"></i></div><h3>Instant updates</h3><p>Live in-app notifications and email confirmations at every stage.</p></div>
         <div class="hk-glass hk-feat hk-reveal"><div class="fi"><i data-lucide="download"></i></div><h3>Exports</h3><p>Download registrations as CSV or a print-ready PDF report.</p></div>
@@ -127,14 +130,14 @@
     </div></section>
 
     <section class="hk-section"><div class="hk-wrap"><div class="hk-cta hk-reveal"><h2>Your next build starts here</h2><p>Join a hackathon near you, or bring your campus community together by hosting one.</p>
-      <div class="hk-cta-row" style="justify-content:center;margin:0"><a class="hk-btn lg" style="background:#fff;color:#0c5535;border:0" href="login-hackthons.html">Get started</a><a class="hk-btn lg ghost" style="color:#fff;border:1.5px solid rgba(255,255,255,.5)" href="index.html">Back to Campus Connect One</a></div></div></div></section>
+      <div class="hk-cta-row" style="justify-content:center;margin:0"><a class="hk-btn lg" style="background:#fff;color:#0c5535;border:0" id="bottomStartBtn" href="login-hackthons.html">Get started</a><a class="hk-btn lg ghost" style="color:#fff;border:1.5px solid rgba(255,255,255,.5)" href="index.html">Back to Campus Connect One</a></div></div></div></section>
   </main>
 
-  <footer class="hk-foot"><div class="hk-wrap hk-foot-in"><span>© <span id="yr"></span> Campus Connect One × Hackathons</span><nav><a href="index.html">Campus Connect One</a><a href="about.html">About</a><a href="privacy.html">Privacy</a><a href="terms.html">Terms</a><a href="contact.html">Contact</a></nav></div></footer>
+  <footer class="hk-foot"><div class="hk-wrap hk-foot-in"><span>© <span id="yr"></span> Campus Connect One × Hackathons</span><nav><a href="index.html">Campus Connect One</a><a href="hackathon.html">All Hackathons</a><a href="hackathon-certificate.html">Verify Certificate</a><a href="about.html">About</a><a href="privacy.html">Privacy</a><a href="terms.html">Terms</a><a href="contact.html">Contact</a></nav></div></footer>
 </div>
 
-<script src="js/hackathons/hk-icons.js"></script>
-<script src="js/hackathons/hk-pwa.js"></script>
-<script type="module" src="js/hackathons/hk-landing.js"></script>
+<script src="js/hackathons/hk-icons.js?v=14"></script>
+<script src="js/hackathons/hk-pwa.js?v=14"></script>
+<script type="module" src="js/hackathons/hk-landing.js?v=14"></script>
 </body>
 </html>
