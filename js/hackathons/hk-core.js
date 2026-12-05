@@ -2603,15 +2603,17 @@ export function computeWeightedScore(rubric, criteriaScores = {}){
 export function isWinnersAnnounced(h){
   return !!(h?.submission?.winnerReveal?.announced);
 }
-export function isJudgePortalClosed(h){
+export function isJudgePortalClosed(h, user = null){
   if(!h) return true;
+  if(user && isHackHost(h, user)) return false;
   if(h.judgesPortalClosed) return true;
   if(h.status === 'closed') return true;
   if(isWinnersAnnounced(h)) return true;
   return false;
 }
-export function isVolunteerPortalClosed(h){
+export function isVolunteerPortalClosed(h, user = null){
   if(!h) return true;
+  if(user && isHackHost(h, user)) return false;
   if(h.volunteersPortalClosed) return true;
   if(h.status === 'closed') return true;
   if(isWinnersAnnounced(h)) return true;

@@ -199,7 +199,8 @@ function paintShellMeta(){
   const email = S.user?.email || '';
   const photo = C.safeUrl(S.user?.photoURL || '') || 'icon.png';
   const st = statsSummary();
-  const closed = C.isVolunteerPortalClosed(S.h);
+  const closedForVolunteers = C.isVolunteerPortalClosed(S.h);
+  const closed = !S.isHost && closedForVolunteers;
 
   const tt = $('#topHackTitle', root);
   const tv = $('#topVolSub', root);
@@ -208,11 +209,14 @@ function paintShellMeta(){
 
   const ts = $('#topStats', root);
   if(ts){
-    ts.innerHTML = `
-      <span class="hk-chip ${closed ? 'bad' : ''}"><i data-lucide="${closed ? 'lock' : 'radio'}"></i>${closed ? 'Check-In Closed' : 'Live Sync'}</span>
-      <span class="hk-chip"><i data-lucide="users"></i>Checked ${st.checked}/${st.total}</span>
-      <span class="hk-chip gold"><i data-lucide="hourglass"></i>Pending ${st.pending}</span>
-    `;
+    ts.innerHTML = S.isHost
+      ? `<span class="hk-chip gold"><i data-lucide="shield-check"></i>Host Desk (Active)</span>
+         ${closedForVolunteers ? `<span class="hk-chip neutral"><i data-lucide="lock"></i>Volunteers Closed</span>` : `<span class="hk-chip"><i data-lucide="radio"></i>Volunteers Live</span>`}
+         <span class="hk-chip"><i data-lucide="users"></i>Checked ${st.checked}/${st.total}</span>
+         <span class="hk-chip gold"><i data-lucide="hourglass"></i>Pending ${st.pending}</span>`
+      : `<span class="hk-chip ${closed ? 'bad' : ''}"><i data-lucide="${closed ? 'lock' : 'radio'}"></i>${closed ? 'Check-In Closed' : 'Live Sync'}</span>
+         <span class="hk-chip"><i data-lucide="users"></i>Checked ${st.checked}/${st.total}</span>
+         <span class="hk-chip gold"><i data-lucide="hourglass"></i>Pending ${st.pending}</span>`;
   }
 
   const navItems = [
@@ -253,7 +257,7 @@ function stopScanner(){
 }
 
 async function startScanner(){
-  if(C.isVolunteerPortalClosed(S.h)){
+  if(!S.isHost && C.isVolunteerPortalClosed(S.h)){
     return toast('Volunteer check-in is closed by the organiser.', 'error');
   }
   const videoEl = $('#volQrVideo', root);
@@ -307,7 +311,7 @@ function flashSuccessOverlay(label){
 }
 
 async function handleCheckInToken(rawInput){
-  if(C.isVolunteerPortalClosed(S.h)){
+  if(!S.isHost && C.isVolunteerPortalClosed(S.h)){
     toast('Volunteer check-in is closed by the organiser.', 'error');
     return;
   }
@@ -398,7 +402,7 @@ function renderTeamCard(r){
   const members = C.regMembersList(r);
   const map = r.checkedInMembers && typeof r.checkedInMembers === 'object' ? r.checkedInMembers : {};
   const doneCnt = members.filter(m => !!(map[m.key]?.checkedInAtMs)).length;
-  const closed = C.isVolunteerPortalClosed(S.h);
+  const closed = !S.isHost && C.isVolunteerPortalClosed(S.h);
 
   return `<article class="hk-card-s hk-stack" style="gap:10px" data-teamcard="${esc(r.id)}">
     <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap">
@@ -495,13 +499,25 @@ function renderWorkspace(){
   mountShell();
   paintShellMeta();
   const view = $('#view', root);
-  const closed = C.isVolunteerPortalClosed(S.h);
+  const closedForVolunteers = C.isVolunteerPortalClosed(S.h);
+  const closed = !S.isHost && closedForVolunteers;
   const st = statsSummary();
 
   const closedBanner = closed ? `<div class="hk-msg err" style="margin-bottom:14px">
     <i data-lucide="lock"></i>
     <div><b>Volunteer Portal Closed</b><div class="hk-xs">Attendance scanning has been closed by the host. Previous verified records remain visible read-only.</div></div>
-  </div>` : '';
+  </div>` : (S.isHost && closedForVolunteers ? `<div class="hk-card-s" style="margin-bottom:14px;background:color-mix(in srgb,var(--hk-gold) 12%,var(--hk-surface2));border-color:color-mix(in srgb,var(--hk-gold) 35%,var(--hk-line));padding:12px 14px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+    <div style="display:flex;align-items:center;gap:10px">
+      <i data-lucide="shield-check" style="color:var(--hk-gold)"></i>
+      <div>
+        <b>Host Desk Override Active</b>
+        <div class="hk-xs hk-muted">Volunteer scanning is closed for regular volunteers${C.isWinnersAnnounced(S.h) ? ' (Winners Announced)' : ''}, but as the organiser you have full live scanning and check-in access.</div>
+      </div>
+    </div>
+    <div style="display:flex;gap:8px">
+      <button type="button" class="hk-btn sm gold" id="hostToggleVolBtn"><i data-lucide="${S.h.volunteersPortalClosed ? 'unlock' : 'lock'}"></i>${S.h.volunteersPortalClosed ? 'Reopen for Volunteers' : 'Close for Volunteers'}</button>
+    </div>
+  </div>` : '');
 
   if(S.tab === 'history'){
     stopScanner();
@@ -668,6 +684,23 @@ function bindWorkspaceEvents(){
       renderWorkspace();
       return;
     }
+    const htv = e.target.closest('#hostToggleVolBtn');
+    if(htv){
+      htv.disabled = true;
+      try {
+        const nextClosed = !S.h.volunteersPortalClosed;
+        await C.patchHackathon(S.h.id, { volunteersPortalClosed: nextClosed });
+        S.h.volunteersPortalClosed = nextClosed;
+        toast(nextClosed ? 'Volunteer portal closed for regular volunteers.' : 'Volunteer portal reopened for regular volunteers!', 'success');
+        renderWorkspace();
+      } catch(err){
+        toast(err?.message || 'Could not update volunteer portal status.', 'error');
+      } finally {
+        htv.disabled = false;
+        icons(root);
+      }
+      return;
+    }
     const fq = e.target.closest('[data-focusqr]');
     if(fq){
       const [regId, mKey] = fq.dataset.focusqr.split(':');
@@ -763,15 +796,16 @@ async function startLivePortal(){
   S.logs = logsRes;
 
   S.unsubs.push(C.watchHackathonDoc(hid, liveH => {
-    const prevClosed = C.isVolunteerPortalClosed(S.h);
+    const prevClosed = !S.isHost && C.isVolunteerPortalClosed(S.h);
     S.h = liveH;
     S.volunteerEntry = C.activeVolunteersList(liveH).find(v => v.email === (S.user?.email || '').trim().toLowerCase()) || S.volunteerEntry;
     if(!S.isHost && (!C.isHackVolunteer(liveH, S.user) || (liveH.volunteerToken && urlToken !== liveH.volunteerToken))){
       renderLoginGate({ errorMsg: 'Your Volunteer portal link was revoked or updated by the organiser.', allowSwitch: true });
       return;
     }
-    if(prevClosed !== C.isVolunteerPortalClosed(liveH)){
-      if(C.isVolunteerPortalClosed(liveH)) stopScanner();
+    const nowClosed = !S.isHost && C.isVolunteerPortalClosed(liveH);
+    if(prevClosed !== nowClosed){
+      if(nowClosed) stopScanner();
       renderWorkspace();
     } else {
       paintShellMeta();

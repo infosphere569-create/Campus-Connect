@@ -189,8 +189,8 @@ function paintShellMeta(){
   const name = judgeDisplayName();
   const email = S.user?.email || '';
   const photo = C.safeUrl(S.user?.photoURL || '') || 'icon.png';
-  const rubric = C.normalizeRubric(S.h?.rubric);
-  const judgingClosed = C.isJudgePortalClosed(S.h);
+  const closedForJudges = C.isJudgePortalClosed(S.h);
+  const judgingClosed = !S.isHost && closedForJudges;
 
   const tt = $('#topHackTitle', root);
   const tj = $('#topJudgeSub', root);
@@ -200,10 +200,12 @@ function paintShellMeta(){
   const scoredByMe = new Set(S.scores.filter(s => s.judgeUid === S.user?.uid).map(s => s.subId));
   const ts = $('#topStats', root);
   if(ts){
-    ts.innerHTML = `
-      <span class="hk-chip ${judgingClosed ? 'bad' : ''}"><i data-lucide="${judgingClosed ? 'lock' : 'check-circle-2'}"></i>${judgingClosed ? 'Round Closed' : 'Judging Live'}</span>
-      <span class="hk-chip gold"><i data-lucide="scale"></i>Scored ${scoredByMe.size} / ${S.subs.length}</span>
-    `;
+    ts.innerHTML = S.isHost
+      ? `<span class="hk-chip gold"><i data-lucide="shield-check"></i>Host View (Active)</span>
+         ${closedForJudges ? `<span class="hk-chip neutral"><i data-lucide="lock"></i>Judges Closed</span>` : `<span class="hk-chip"><i data-lucide="scale"></i>Judging Live</span>`}
+         <span class="hk-chip gold"><i data-lucide="scale"></i>Scored ${scoredByMe.size} / ${S.subs.length}</span>`
+      : `<span class="hk-chip ${judgingClosed ? 'bad' : ''}"><i data-lucide="${judgingClosed ? 'lock' : 'check-circle-2'}"></i>${judgingClosed ? 'Round Closed' : 'Judging Live'}</span>
+         <span class="hk-chip gold"><i data-lucide="scale"></i>Scored ${scoredByMe.size} / ${S.subs.length}</span>`;
   }
 
   const navItems = [
@@ -263,7 +265,7 @@ function renderSubCard(sub){
     .sort((a, b) => (a.judgeUid === S.user?.uid ? -1 : b.judgeUid === S.user?.uid ? 1 : (a.updatedAtMs || 0) - (b.updatedAtMs || 0)));
   const myScore = allForSub.find(s => s.judgeUid === S.user?.uid) || null;
   const avg = allForSub.length ? Math.round(allForSub.reduce((sum, x) => sum + Number(x.weightedScore || 0), 0) / allForSub.length) : null;
-  const closed = C.isJudgePortalClosed(S.h);
+  const closed = !S.isHost && C.isJudgePortalClosed(S.h);
   const isEditing = S.editingSubId === sub.id && !closed;
 
   let proto = null;
@@ -397,7 +399,8 @@ function renderWorkspace(){
   paintShellMeta();
   const view = $('#view', root);
   const rubric = C.normalizeRubric(S.h?.rubric);
-  const closed = C.isJudgePortalClosed(S.h);
+  const closedForJudges = C.isJudgePortalClosed(S.h);
+  const closed = !S.isHost && closedForJudges;
 
   const closedBanner = closed ? `<div class="hk-msg err" style="margin-bottom:14px">
     <i data-lucide="lock"></i>
@@ -405,7 +408,15 @@ function renderWorkspace(){
       <b>Judges Round Closed by Organiser</b>
       <div class="hk-xs">You can review your submitted team scores below. Submitting new scores and editing submitted scores are disabled.</div>
     </div>
-  </div>` : '';
+  </div>` : (S.isHost && closedForJudges ? `<div class="hk-card-s" style="margin-bottom:14px;background:color-mix(in srgb,var(--hk-gold) 12%,var(--hk-surface2));border-color:color-mix(in srgb,var(--hk-gold) 35%,var(--hk-line));padding:12px 14px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+    <div style="display:flex;align-items:center;gap:10px">
+      <i data-lucide="shield-check" style="color:var(--hk-gold)"></i>
+      <div>
+        <b>Host Evaluation View Active</b>
+        <div class="hk-xs hk-muted">Judges round is closed to external judges${C.isWinnersAnnounced(S.h) ? ' (Winners Announced)' : ''}, but as the organiser you have full scoring and testing access.</div>
+      </div>
+    </div>
+  </div>` : '');
 
   if(S.tab === 'rubric'){
     const totalW = rubric.reduce((sum, x) => sum + x.weight, 0);
@@ -512,7 +523,7 @@ function bindWorkspaceEvents(){
     const form = e.target.closest('[data-scoreform]');
     if(!form) return;
     e.preventDefault();
-    if(C.isJudgePortalClosed(S.h)) return toast('Judging round is closed. Scores cannot be modified.', 'error');
+    if(!S.isHost && C.isJudgePortalClosed(S.h)) return toast('Judging round is closed. Scores cannot be modified.', 'error');
     const subId = form.dataset.scoreform;
     const sub = S.subs.find(x => x.id === subId);
     if(!sub) return;
@@ -557,7 +568,7 @@ function bindWorkspaceEvents(){
     }
     const ed = e.target.closest('[data-editscore]');
     if(ed){
-      if(C.isJudgePortalClosed(S.h)) return toast('Judges round is closed — editing disabled.', 'info');
+      if(!S.isHost && C.isJudgePortalClosed(S.h)) return toast('Judges round is closed — editing disabled.', 'info');
       S.editingSubId = ed.dataset.editscore;
       redrawCardsOnly();
       return;
