@@ -140,37 +140,154 @@ addEventListener('hashchange', route);
 const secH = (ic, t, right = '') => `<div class="hk-sec"><h2><i data-lucide="${ic}"></i>${t}</h2>${right}</div>`;
 async function home(t){
   await Promise.all([ensureAll(), S.role !== 'host' ? ensureRegs() : Promise.resolve()]); if(stale(t)) return;
-  if(!S.loc){
-    const pc = C.findCity(S.hk?.city); if(pc) S.loc = { lat: pc.lat, lng: pc.lng, city: pc.city, state: pc.state, source: 'profile' };
-    if(!sessionStorage.getItem('hk-geo-asked')){
-      sessionStorage.setItem('hk-geo-asked', '1');
-      C.locateGps().then(l => { S.loc = l; if(curPath() === '/home') route(); }).catch(() => {});
-    }
-  }
-  const all = active(enriched()), college = myCollege();
-  const regIds = new Set((S.regs || []).map(r => r.hackathonId));
-  const cardOpts = h => ({ registered: regIds.has(h.id), role: S.role, showBookmark: true, bookmarked: S.bookmarks.has(h.id) });
-  const mine = all.filter(h => h._campus).sort((a, b) => (a.startMs || 9e15) - (b.startMs || 9e15));
-  const trending = [...all].sort((a, b) => b._trend - a._trend).slice(0, 8);
-  const near = all.filter(h => h._dist != null && h.mode !== 'online').sort((a, b) => a._dist - b._dist).slice(0, 8);
-  const closing = all.filter(h => h._phase.key === 'closing').sort((a, b) => a.regDeadlineMs - b.regDeadlineMs).slice(0, 4);
+  const now = Date.now();
+  const allH = active(enriched()), college = myCollege();
+  const regList = S.regs || [];
+  const hMap = new Map((S.all || []).map(h => [h.id, h]));
 
-  const campusBlock = mine.length
-    ? `<div class="hk-spots">${mine.map(spot).join('')}</div>`
-    : `<div class="hk-banner"><i data-lucide="graduation-cap" style="width:28px;height:28px;color:var(--hk-gold)"></i><div class="grow"><b>${college ? `No hackathon at ${esc(college)} yet` : 'Add your college to see hackathons at your campus'}</b><div class="hk-sm hk-muted">${college ? 'Ask your club or department to host one, or explore the nearest events below.' : 'Your campus events are highlighted here once your college is set.'}</div></div>${college ? '' : '<a class="hk-btn gold sm" href="#/profile">Set college</a>'}</div>`;
+  // Section A: "Your hackathons" - active registrations whose events have not ended and are not closed by host
+  const activeRegs = regList.filter(r => {
+    const h = hMap.get(r.hackathonId);
+    if(!h) return false;
+    const ended = h._phase.key === 'ended' || h._phase.key === 'closed' || (h.endMs && now > h.endMs);
+    return !ended;
+  }).sort((a, b) => {
+    const ha = hMap.get(a.hackathonId), hb = hMap.get(b.hackathonId);
+    const da = ha?.regDeadlineMs || ha?.startMs || 9e15;
+    const db = hb?.regDeadlineMs || hb?.startMs || 9e15;
+    return da - db;
+  });
+
+  const activeRegIds = new Set(activeRegs.map(r => r.hackathonId));
+
+  // Section B: All hackathons below, excluding events already in Section A
+  let homeFilter = 'all'; // 'all' | 'campus' | 'nearby' | 'closing'
+  let displayList = allH.filter(h => !activeRegIds.has(h.id));
+
+  const ST_MAP = {
+    selected: { cls: 'selected', ic: 'award', label: 'Finalist · Selected' },
+    shortlisted: { cls: 'shortlisted', ic: 'sparkles', label: 'Shortlisted · Next Round' },
+    waitlisted: { cls: 'waitlisted', ic: 'hourglass', label: 'Waitlisted' },
+    rejected: { cls: 'rejected', ic: 'circle-x', label: 'Not Selected' },
+    registered: { cls: 'registered', ic: 'clock', label: 'Registered · Pending' }
+  };
+
+  const renderYourHacks = () => {
+    if(!activeRegs.length) return '';
+    return `<div style="margin-bottom:28px">
+      <div class="hk-sec"><h2><i data-lucide="ticket"></i>Your hackathons</h2><span class="hk-chip p">${activeRegs.length} active</span></div>
+      <div class="hk-stack" style="gap:14px">
+        ${activeRegs.map(r => {
+          const h = hMap.get(r.hackathonId) || { id: r.hackathonId, title: r.hackathonTitle || 'Hackathon' };
+          const st = ST_MAP[r.status] || ST_MAP.registered;
+          const rounds = C.roundsOf(h);
+          const stepper = applicationStepperHtml({ reg: r, hasSubmission: h.submission?.open !== false, compact: true });
+          const isRejected = r.status === 'rejected';
+          const actionBtn = isRejected
+            ? ''
+            : `<a class="hk-btn sm primary" href="#/my/${esc(h.id)}"><i data-lucide="layout-dashboard"></i>Open dashboard</a>`;
+          return `<div class="hk-card-s" style="display:grid;gap:12px;border-left:4px solid var(--hk-p)">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+              <div style="display:flex;align-items:center;gap:10px">
+                <div style="width:40px;height:40px;border-radius:10px;background-size:cover;background-position:center;${mediaStyle(h)}"></div>
+                <div>
+                  <h3 style="font-size:1.02rem">${esc(h.title || r.hackathonTitle)}</h3>
+                  <div class="hk-xs hk-muted">${esc(h.brandName || h.hostName || 'Organiser')} · ${r.teamMode === 'solo' ? 'Solo' : 'Team ' + esc(r.teamName || '')}</div>
+                </div>
+              </div>
+              <div style="display:flex;align-items:center;gap:8px">
+                <span class="hk-chip ${st.cls}"><i data-lucide="${st.ic}"></i>${st.label}</span>
+                ${actionBtn}
+              </div>
+            </div>
+            ${stepper}
+          </div>`;
+        }).join('')}
+      </div>
+    </div>`;
+  };
+
+  const renderHorizontalCard = (h, i) => {
+    const [ml, mi] = C.MODE[h.mode] || C.MODE.offline;
+    const hasImg = !!C.safeUrl(h.thumbURL || h.bannerURL);
+    return `<a class="hk-card-h" href="hackathon.html?id=${esc(h.id)}" data-open="${esc(h.id)}" style="animation-delay:${Math.min(i, 12) * 40}ms">
+      <div class="hk-card-media ${hasImg ? '' : 'hk-ph'}" style="${mediaStyle(h)}">${hasImg ? '' : esc(C.initials(h.title))}
+        <div class="tl"><span class="hk-chip"><i data-lucide="${mi}"></i>${ml}</span>${h._campus ? '<span class="hk-chip gold"><i data-lucide="graduation-cap"></i>Campus</span>' : ''}</div>
+      </div>
+      <div class="hk-card-body">
+        <div class="hk-card-host">${h.hostVerified ? '<i data-lucide="badge-check"></i>' : ''}<span>${esc(h.brandName || h.hostName || 'Host')}</span></div>
+        <h3 class="hk-clamp2">${esc(h.title)}</h3>
+        <p class="hk-clamp2">${esc(h.tagline || '')}</p>
+        <div class="hk-meta"><span><i data-lucide="calendar-days"></i>${C.dateRange(h.startMs, h.endMs)}</span><span><i data-lucide="map-pin"></i>${esc(h.mode === 'online' ? 'Online' : (h.city || 'TBA'))}${h._dist != null && h.mode !== 'online' ? ` · ${C.fmtKm(h._dist)}` : ''}</span></div>
+        <div class="hk-card-foot"><span class="hk-prize"><i data-lucide="trophy"></i>${h.prizePool ? C.money(h.prizePool) : 'Perks & swag'}</span><span class="hk-reg"><i data-lucide="users"></i>${h.regCount || 0} joined</span></div>
+      </div>
+    </a>`;
+  };
 
   view.innerHTML = `<div class="hk-view">
-    <div class="hk-page-h"><div><span class="hk-eyebrow">${S.role === 'host' ? 'Browse' : 'Discover'}</span><h1>Hey ${esc(firstName())}, ready to build?</h1><p>Hackathons at your campus and around you.</p></div><div class="hk-loc">${locChip()}</div></div>
-    <div class="hk-search" style="margin-bottom:6px"><i data-lucide="search"></i><input class="hk-input" id="homeQ" placeholder="Search hackathons, colleges, cities, tags…" aria-label="Search hackathons"></div>
-    ${secH('graduation-cap', 'Your campus', mine.length ? `<span class="hk-chip gold">${mine.length} at ${esc(college.length > 24 ? college.slice(0, 22) + '…' : college)}</span>` : '')}${campusBlock}
-    ${secH('flame', 'Trending now', '<a class="hk-btn ghost sm" href="#/explore">See all <i data-lucide="arrow-right"></i></a>')}
-    ${trending.length ? `<div class="hk-rail">${trending.map((h, i) => card(h, i, cardOpts(h))).join('')}</div>` : empty('rocket', 'No hackathons live yet', S.role === 'host' ? 'Create one for your campus from your dashboard.' : 'Check back soon, or ask your club to host one.', S.role === 'host' ? '<a class="hk-btn gold" href="#/host/new">Create hackathon</a>' : '')}
-    ${secH('navigation', 'Nearest to you', locChip())}
-    ${S.loc ? (near.length ? `<div class="hk-rail">${near.map((h, i) => card(h, i, cardOpts(h))).join('')}</div>` : empty('map-pinned', 'Nothing nearby yet', `No in-person hackathons found around ${S.loc.city}. Check Explore for online events.`, '<a class="hk-btn" href="#/explore">Explore all</a>')) : empty('map-pin', 'Turn on location to see nearby events', 'Allow location access or pick your city to rank hackathons by distance.', '<button class="hk-btn primary" data-act="loc">Set location</button>')}
-    ${closing.length ? `${secH('timer', 'Closing soon')}<div class="hk-cards">${closing.map((h, i) => card(h, i, cardOpts(h))).join('')}</div>` : ''}
+    <div class="hk-page-h"><div><span class="hk-eyebrow">Discover</span><h1>Hey ${esc(firstName())}, ready to build?</h1></div><div class="hk-loc">${locChip()}</div></div>
+    <div class="hk-search" style="margin-bottom:16px"><i data-lucide="search"></i><input class="hk-input" id="homeQ" placeholder="Search hackathons, colleges, cities, tags…" aria-label="Search hackathons"></div>
+    ${renderYourHacks()}
+    <div class="hk-sec">
+      <h2><i data-lucide="compass"></i>All hackathons</h2>
+      <div class="hk-chseg" id="homeFilters" style="margin-left:auto">
+        <button type="button" class="on" data-filt="all">All</button>
+        <button type="button" data-filt="campus">My campus</button>
+        <button type="button" data-filt="nearby">Nearby</button>
+        <button type="button" data-filt="closing">Closing soon</button>
+      </div>
+    </div>
+    <div id="homeList" class="hk-stack" style="gap:14px"></div>
   </div>`;
-  $('#homeQ').addEventListener('keydown', e => { if(e.key === 'Enter'){ S.f = { ...S.f, q: e.target.value.trim() }; nav('#/explore'); } });
+
+  const drawList = () => {
+    let filtered = [...displayList];
+    if(homeFilter === 'campus'){
+      filtered = filtered.filter(h => h._campus);
+    } else if(homeFilter === 'nearby'){
+      if(!S.loc){
+        locModal();
+        homeFilter = 'all';
+        $$('#homeFilters button').forEach(b => b.classList.toggle('on', b.dataset.filt === 'all'));
+        return;
+      }
+      filtered = filtered.filter(h => h._dist != null && h.mode !== 'online').sort((a, b) => a._dist - b._dist);
+    } else if(homeFilter === 'closing'){
+      filtered = filtered.filter(h => h._phase.key === 'closing').sort((a, b) => (a.regDeadlineMs || a.startMs) - (b.regDeadlineMs || b.startMs));
+    } else {
+      // Default order: my campus first, then registration closing soonest
+      filtered.sort((a, b) => (b._campus ? 1 : 0) - (a._campus ? 1 : 0) || (a.regDeadlineMs || a.startMs || 9e15) - (b.regDeadlineMs || b.startMs || 9e15));
+    }
+
+    const listEl = $('#homeList', view);
+    if(!listEl) return;
+    listEl.innerHTML = filtered.length
+      ? filtered.map((h, i) => renderHorizontalCard(h, i)).join('')
+      : empty('compass', 'No hackathons in this view', 'Try switching to All or check back for new events.', '');
+    icons();
+  };
+
+  $('#homeFilters', view)?.addEventListener('click', e => {
+    const btn = e.target.closest('[data-filt]');
+    if(!btn) return;
+    homeFilter = btn.dataset.filt;
+    $$('#homeFilters button', view).forEach(b => b.classList.toggle('on', b === btn));
+    if(homeFilter === 'nearby' && !S.loc){
+      locModal();
+    }
+    drawList();
+  });
+
+  $('#homeQ', view)?.addEventListener('keydown', e => {
+    if(e.key === 'Enter'){
+      S.f = { ...S.f, q: e.target.value.trim() };
+      nav('#/explore');
+    }
+  });
+
+  drawList();
 }
+
 
 /* ---------- Explore ---------- */
 async function explore(t){
