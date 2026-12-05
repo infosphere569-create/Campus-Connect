@@ -1,0 +1,113 @@
+{
+  "entities": {
+    "hkHackathon": {
+      "title": "Hackathon Event",
+      "description": "Hackathon event hosted on Campus Connect One, including judges, volunteers, invite tokens, rubric, rounds, logistics, and winner reveal configuration.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "hostUid": { "type": "string" },
+        "status": { "type": "string", "enum": ["draft", "pending", "approved", "changes_requested", "rejected", "closed"] },
+        "mode": { "type": "string", "enum": ["online", "offline", "hybrid"] },
+        "judges": { "type": "array" },
+        "judgeEmails": { "type": "array", "items": { "type": "string" } },
+        "judgeUids": { "type": "array", "items": { "type": "string" } },
+        "judgeToken": { "type": "string" },
+        "judgesPortalClosed": { "type": "boolean" },
+        "volunteers": { "type": "array" },
+        "volunteerEmails": { "type": "array", "items": { "type": "string" } },
+        "volunteerUids": { "type": "array", "items": { "type": "string" } },
+        "volunteerToken": { "type": "string" },
+        "volunteersPortalClosed": { "type": "boolean" },
+        "rubric": { "type": "array" }
+      },
+      "required": ["title", "hostUid", "status"]
+    },
+    "hkRegistration": {
+      "title": "Hackathon Team / Solo Registration",
+      "description": "Team or solo registration for a hackathon with member list, status progression, and member-level single-use venue QR attendance state.",
+      "type": "object",
+      "properties": {
+        "hackathonId": { "type": "string" },
+        "uid": { "type": "string" },
+        "hostUid": { "type": "string" },
+        "name": { "type": "string" },
+        "email": { "type": "string" },
+        "teamName": { "type": "string" },
+        "teamMode": { "type": "string", "enum": ["solo", "team"] },
+        "members": { "type": "array" },
+        "memberUids": { "type": "array", "items": { "type": "string" } },
+        "status": { "type": "string", "enum": ["registered", "shortlisted", "selected", "waitlisted", "rejected"] },
+        "stage": { "type": "integer" },
+        "attendanceStatus": { "type": "string", "enum": ["absent", "checked_in"] },
+        "checkedInAtMs": { "type": "integer" },
+        "checkedInByUid": { "type": "string" },
+        "checkedInByName": { "type": "string" },
+        "checkedInByEmail": { "type": "string" },
+        "checkedInMembers": { "type": "object" },
+        "usedQrTokens": { "type": "array", "items": { "type": "string" } }
+      },
+      "required": ["hackathonId", "uid", "hostUid", "status", "stage"]
+    },
+    "hkJudgeScore": {
+      "title": "Judge Rubric Evaluation",
+      "description": "Per-judge weighted score and evaluation note for a team submission, editable only by its author judge while judging is open.",
+      "type": "object",
+      "properties": {
+        "hackathonId": { "type": "string" },
+        "hostUid": { "type": "string" },
+        "subId": { "type": "string" },
+        "regId": { "type": "string" },
+        "teamName": { "type": "string" },
+        "projectTitle": { "type": "string" },
+        "judgeUid": { "type": "string" },
+        "judgeName": { "type": "string" },
+        "judgeEmail": { "type": "string" },
+        "criteriaScores": { "type": "object" },
+        "weightedScore": { "type": "number" },
+        "comment": { "type": "string" },
+        "updatedAtMs": { "type": "integer" }
+      },
+      "required": ["hackathonId", "subId", "judgeUid", "weightedScore"]
+    },
+    "hkAttendanceLog": {
+      "title": "Immutable Attendance Verification Log",
+      "description": "Audit trail of every team/member QR check-in or manual attendance verification by a volunteer or host, preserved even if a volunteer is removed and re-added.",
+      "type": "object",
+      "properties": {
+        "hackathonId": { "type": "string" },
+        "hostUid": { "type": "string" },
+        "regId": { "type": "string" },
+        "teamName": { "type": "string" },
+        "memberKey": { "type": "string" },
+        "memberName": { "type": "string" },
+        "memberEmail": { "type": "string" },
+        "volunteerUid": { "type": "string" },
+        "volunteerName": { "type": "string" },
+        "volunteerEmail": { "type": "string" },
+        "method": { "type": "string", "enum": ["qr", "manual"] },
+        "qrToken": { "type": "string" },
+        "verifiedAtMs": { "type": "integer" }
+      },
+      "required": ["hackathonId", "regId", "memberKey", "volunteerUid", "verifiedAtMs"]
+    }
+  },
+  "firestore": {
+    "/hkHackathons/{hid}": {
+      "schema": { "$ref": "#/entities/hkHackathon" },
+      "description": "Hackathon event records."
+    },
+    "/hkRegistrations/{rid}": {
+      "schema": { "$ref": "#/entities/hkRegistration" },
+      "description": "Participant/team registrations and venue attendance status."
+    },
+    "/hkJudgeScores/{sid}": {
+      "schema": { "$ref": "#/entities/hkJudgeScore" },
+      "description": "Judge rubric scores per submission."
+    },
+    "/hkAttendanceLogs/{lid}": {
+      "schema": { "$ref": "#/entities/hkAttendanceLog" },
+      "description": "Immutable volunteer attendance scan audit logs."
+    }
+  }
+}

@@ -59,6 +59,7 @@ export function toMs(v){
 }
 export const fmtDate = ms => { const n = toMs(ms); if(!n) return '—'; try { return new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(n)); } catch { return '—'; } };
 export const fmtDT = ms => { const n = toMs(ms); if(!n) return '—'; try { return new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }).format(new Date(n)); } catch { return '—'; } };
+export const fmtSec = ms => { const n = toMs(ms); if(!n) return '—'; try { return new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' }).format(new Date(n)); } catch { return '—'; } };
 export function dateRange(a, b){
   const ma = toMs(a), mb = toMs(b);
   if(!ma) return 'Dates TBA';
@@ -2232,39 +2233,343 @@ export async function answerQuestion(qid, user, hk, answerText, pinned = false){
 }
 export const deleteQuestion = qid => FS.deleteDoc(FS.doc(db, 'hkQuestions', qid));
 
-/* ---------------- Feature 6: QR Check-In & Attendance ---------------- */
-export function checkInPayload(h, reg){
-  if(!h?.id || !reg?.id) return '';
-  return `CCO-CHK:${h.id}:${reg.id}`;
+/* ---------------- Feature 6: Single-Use Scannable QR Passes, Member Check-In & Volunteer Attendance Logs ---------------- */
+export function randomInviteToken(prefix = 'tk'){
+  const alpha = 'abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let body = '';
+  try {
+    const arr = new Uint8Array(18);
+    crypto.getRandomValues(arr);
+    for(const v of arr) body += alpha[v % alpha.length];
+  } catch {
+    for(let i = 0; i < 18; i++) body += alpha[Math.floor(Math.random() * alpha.length)];
+  }
+  return `${prefix}_${body}`;
 }
+
+export function hasOfflineMode(h){
+  if(!h) return false;
+  if(h.mode && h.mode !== 'online') return true;
+  const logiMode = h.submission?.logistics?.mode || '';
+  if(logiMode === 'offline' || logiMode === 'hybrid') return true;
+  const rds = roundsOf(h);
+  return rds.some(r => /offline|venue|in-?person|campus|onsite/i.test(`${r.name || ''} ${r.desc || ''}`));
+}
+
+export function memberAttendanceKey(m, idx = 0){
+  const raw = String(m?.uid || m?.email || m?.name || idx).toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 14) || String(idx);
+  return `m_${idx}_${raw}`;
+}
+
+export function regMembersList(reg){
+  if(!reg) return [];
+  const out = [{
+    key: 'leader',
+    name: String(reg.name || 'Team Leader').trim(),
+    email: String(reg.email || '').trim().toLowerCase(),
+    role: reg.teamMode === 'solo' ? 'Solo Participant' : 'Team Leader',
+    uid: reg.uid || ''
+  }];
+  const mems = Array.isArray(reg.members) ? reg.members : [];
+  mems.forEach((m, idx) => {
+    if(!m) return;
+    out.push({
+      key: memberAttendanceKey(m, idx),
+      name: String(m.name || `Member ${idx + 2}`).trim(),
+      email: String(m.email || '').trim().toLowerCase(),
+      role: String(m.role || 'Member').trim(),
+      uid: m.uid || ''
+    });
+  });
+  return out;
+}
+
+function qrPassSig(hid, regId, memberKey, salt = ''){
+  const input = `${hid}|${regId}|${memberKey}|${salt}|cco_att_v2`;
+  let h1 = 2166136261, h2 = 3735928559;
+  for(let i = 0; i < input.length; i++){
+    const c = input.charCodeAt(i);
+    h1 ^= c; h1 = Math.imul(h1, 16777619);
+    h2 ^= (c + i * 7); h2 = Math.imul(h2, 2654435761);
+  }
+  return ((h1 >>> 0).toString(36) + (h2 >>> 0).toString(36)).slice(0, 8).toUpperCase();
+}
+
+export function qrPassToken(h, reg, memberKey = 'team'){
+  if(!h?.id || !reg?.id) return '';
+  const mk = String(memberKey || 'team').replace(/[^a-zA-Z0-9_-]/g, '') || 'team';
+  const sig = qrPassSig(h.id, reg.id, mk, String(reg.createdAtMs || reg.uid || '1'));
+  return `CCO-ATT:${h.id}:${reg.id}:${mk}:${sig}`;
+}
+
+export function checkInPayload(h, reg, memberKey = 'team'){
+  return qrPassToken(h, reg, memberKey);
+}
+
 export function parseCheckInToken(raw){
   const s = String(raw || '').trim();
-  if(!s) return { regId: '', hid: '', query: '' };
+  if(!s) return { kind: 'empty', regId: '', hid: '', memberKey: '', sig: '', token: '', query: '' };
+  if(s.startsWith('CCO-ATT:')){
+    const parts = s.split(':');
+    return {
+      kind: 'att',
+      hid: parts[1] || '',
+      regId: parts[2] || '',
+      memberKey: parts[3] || 'team',
+      sig: parts[4] || '',
+      token: s,
+      query: s
+    };
+  }
   if(s.startsWith('CCO-CHK:')){
     const parts = s.split(':');
-    return { hid: parts[1] || '', regId: parts[2] || '', query: s };
+    return { kind: 'legacy', hid: parts[1] || '', regId: parts[2] || '', memberKey: 'team', sig: '', token: s, query: s };
   }
-  return { hid: '', regId: s, query: s };
+  return { kind: 'search', hid: '', regId: s, memberKey: 'team', sig: '', token: '', query: s };
 }
-export async function toggleCheckIn(reg, actor, checkedIn = true){
-  if(!reg?.id) throw new Error('Registration not found.');
+
+export function isMemberCheckedIn(reg, memberKey){
+  if(!reg) return false;
+  const map = reg.checkedInMembers && typeof reg.checkedInMembers === 'object' ? reg.checkedInMembers : {};
+  return !!(map[memberKey]?.checkedInAtMs);
+}
+
+export async function recordMemberCheckIn(h, reg, actor, { memberKey = 'team', method = 'qr', token = '' } = {}){
+  if(!h?.id || !reg?.id) throw new Error('Registration record not found.');
   const now = Date.now();
-  const patch = checkedIn ? {
-    attendanceStatus: 'checked_in',
-    checkedInAtMs: now,
-    checkedInByUid: actor?.uid || '',
-    checkedInByName: String(actor?.displayName || actor?.organiserName || 'Organiser').slice(0, 80)
-  } : {
+  const actorUid = actor?.uid || '';
+  const actorName = String(actor?.displayName || actor?.name || actor?.organiserName || actor?.email || 'Organiser').trim().slice(0, 80);
+  const actorEmail = String(actor?.email || '').trim().toLowerCase();
+  const members = regMembersList(reg);
+  const targets = memberKey === 'team'
+    ? members
+    : members.filter(m => m.key === memberKey);
+
+  if(!targets.length) throw new Error('Team member record not found.');
+
+  const regRef = FS.doc(db, 'hkRegistrations', reg.id);
+  let updatedData = null;
+  const newlyMarked = [];
+
+  await FS.runTransaction(db, async tx => {
+    const snap = await tx.get(regRef);
+    if(!snap.exists()) throw new Error('Registration record no longer exists.');
+    const cur = snap.data();
+    const used = Array.isArray(cur.usedQrTokens) ? [...cur.usedQrTokens] : [];
+    const curMembersMap = (cur.checkedInMembers && typeof cur.checkedInMembers === 'object') ? { ...cur.checkedInMembers } : {};
+
+    if(token && used.includes(token)){
+      const prevAt = curMembersMap[memberKey === 'team' ? 'leader' : memberKey]?.checkedInAtMs || cur.checkedInAtMs || 0;
+      const err = new Error(`QR pass already scanned & expired${prevAt ? ' (' + fmtSec(prevAt) + ')' : ''}.`);
+      err.code = 'ALREADY_SCANNED';
+      err.atMs = prevAt;
+      throw err;
+    }
+
+    if(memberKey !== 'team' && curMembersMap[memberKey]?.checkedInAtMs){
+      const err = new Error(`${curMembersMap[memberKey].name || 'Member'} already checked in at ${fmtSec(curMembersMap[memberKey].checkedInAtMs)}.`);
+      err.code = 'ALREADY_SCANNED';
+      err.atMs = curMembersMap[memberKey].checkedInAtMs;
+      throw err;
+    }
+
+    const toMark = memberKey === 'team'
+      ? targets.filter(m => !curMembersMap[m.key]?.checkedInAtMs)
+      : targets;
+
+    if(memberKey === 'team' && !toMark.length){
+      const prevAt = cur.checkedInAtMs || curMembersMap.leader?.checkedInAtMs || 0;
+      const err = new Error(`All members of ${cur.teamName || cur.name} are already checked in${prevAt ? ' (' + fmtSec(prevAt) + ')' : ''}.`);
+      err.code = 'ALREADY_SCANNED';
+      err.atMs = prevAt;
+      throw err;
+    }
+
+    toMark.forEach(m => {
+      const rec = {
+        name: m.name,
+        email: m.email,
+        role: m.role,
+        checkedInAtMs: now,
+        checkedInByUid: actorUid,
+        checkedInByName: actorName,
+        checkedInByEmail: actorEmail,
+        method,
+        token: token || qrPassToken(h, { id: reg.id, ...cur }, m.key)
+      };
+      curMembersMap[m.key] = rec;
+      newlyMarked.push({ key: m.key, ...rec });
+    });
+
+    if(token && !used.includes(token)) used.push(token);
+    // Also mark individual tokens of members checked in by team pass as consumed so old single QR passes can't be reused misleadingly
+    newlyMarked.forEach(m => {
+      if(m.token && !used.includes(m.token)) used.push(m.token);
+    });
+
+    const patch = {
+      attendanceStatus: 'checked_in',
+      checkedInAtMs: cur.checkedInAtMs || now,
+      checkedInByUid: cur.checkedInByUid || actorUid,
+      checkedInByName: cur.checkedInByName || actorName,
+      checkedInByEmail: cur.checkedInByEmail || actorEmail,
+      checkedInMembers: curMembersMap,
+      usedQrTokens: used.slice(-80),
+      updatedAtMs: now
+    };
+    tx.update(regRef, patch);
+    updatedData = { ...cur, ...patch, id: reg.id };
+  });
+
+  // Persist immutable per-member logs in hkAttendanceLogs (kept intact even if volunteer is removed & re-added)
+  await Promise.all(newlyMarked.map(entry => FS.addDoc(FS.collection(db, 'hkAttendanceLogs'), {
+    hackathonId: h.id,
+    hostUid: h.hostUid || '',
+    regId: reg.id,
+    teamName: reg.teamMode === 'solo' ? reg.name : (reg.teamName || reg.name || 'Team'),
+    leaderName: reg.name || '',
+    memberKey: entry.key,
+    memberName: entry.name,
+    memberEmail: entry.email || '',
+    volunteerUid: actorUid,
+    volunteerName: actorName,
+    volunteerEmail: actorEmail,
+    method,
+    qrToken: entry.token || token || '',
+    verifiedAtMs: now
+  }).catch(() => null)));
+
+  return { ok: true, reg: updatedData, entries: newlyMarked, verifiedAtMs: now };
+}
+
+export async function verifyAndCheckInPass(h, regs, actor, rawInput, { targetMemberKey = '' } = {}){
+  const parsed = parseCheckInToken(rawInput);
+  if(parsed.kind === 'empty') throw new Error('Scan a QR pass or enter a pass token / team code.');
+  if(parsed.hid && parsed.hid !== h.id){
+    const err = new Error('Wrong hackathon QR pass — this QR belongs to a different event.');
+    err.code = 'WRONG_HACKATHON';
+    throw err;
+  }
+
+  let match = null;
+  if(parsed.regId){
+    match = regs.find(r => r.id === parsed.regId);
+  }
+  if(!match && parsed.kind === 'search'){
+    const needle = parsed.query.toLowerCase();
+    match = regs.find(r =>
+      (r.teamCode || '').toLowerCase() === needle
+      || (r.email || '').toLowerCase() === needle
+      || (r.members || []).some(m => (m.email || '').toLowerCase() === needle)
+    );
+  }
+  if(!match){
+    const err = new Error(`No registered participant/team found for "${parsed.query}".`);
+    err.code = 'NOT_FOUND';
+    throw err;
+  }
+
+  if(parsed.kind === 'att'){
+    const expected = qrPassToken(h, match, parsed.memberKey || 'team');
+    if(expected !== parsed.token){
+      const err = new Error('Invalid or tampered QR pass signature.');
+      err.code = 'INVALID_TOKEN';
+      throw err;
+    }
+  }
+
+  const mKey = parsed.kind === 'att'
+    ? (parsed.memberKey || 'team')
+    : (targetMemberKey || 'team');
+
+  return recordMemberCheckIn(h, match, actor, {
+    memberKey: mKey,
+    method: parsed.kind === 'search' ? 'manual' : 'qr',
+    token: parsed.token || ''
+  });
+}
+
+export async function toggleCheckIn(reg, actor, checkedIn = true, h = null){
+  if(!reg?.id) throw new Error('Registration not found.');
+  if(checkedIn){
+    if(h?.id){
+      const res = await recordMemberCheckIn(h, reg, actor, { memberKey: 'team', method: 'manual' });
+      return res.reg;
+    }
+    const now = Date.now();
+    const membersMap = { ...(reg.checkedInMembers || {}) };
+    regMembersList(reg).forEach(m => {
+      if(!membersMap[m.key]?.checkedInAtMs){
+        membersMap[m.key] = { name: m.name, email: m.email, role: m.role, checkedInAtMs: now, checkedInByUid: actor?.uid || '', checkedInByName: String(actor?.displayName || actor?.organiserName || 'Organiser').slice(0, 80), method: 'manual' };
+      }
+    });
+    const patch = {
+      attendanceStatus: 'checked_in',
+      checkedInAtMs: now,
+      checkedInByUid: actor?.uid || '',
+      checkedInByName: String(actor?.displayName || actor?.organiserName || 'Organiser').slice(0, 80),
+      checkedInMembers: membersMap,
+      updatedAtMs: now
+    };
+    await updateRegistration(reg.id, patch);
+    return patch;
+  }
+  const patch = {
     attendanceStatus: 'absent',
     checkedInAtMs: 0,
     checkedInByUid: '',
-    checkedInByName: ''
+    checkedInByName: '',
+    checkedInByEmail: '',
+    checkedInMembers: {},
+    usedQrTokens: [],
+    updatedAtMs: Date.now()
   };
   await updateRegistration(reg.id, patch);
   return patch;
 }
 
-/* ---------------- Feature 7: Judges & Weighted Scoring Rubric ---------------- */
+export async function fetchAttendanceLogs(hid){
+  if(!hid) return [];
+  try {
+    const snap = await freshGetDocs(FS.query(FS.collection(db, 'hkAttendanceLogs'), FS.where('hackathonId', '==', hid), FS.limit(1000)));
+    return mapDocs(snap).sort((a, b) => (b.verifiedAtMs || 0) - (a.verifiedAtMs || 0));
+  } catch { return []; }
+}
+
+export function watchAttendanceLogs(hid, cb){
+  if(!hid) return () => {};
+  return FS.onSnapshot(FS.query(FS.collection(db, 'hkAttendanceLogs'), FS.where('hackathonId', '==', hid), FS.limit(1000)), snap => {
+    const list = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => (b.verifiedAtMs || 0) - (a.verifiedAtMs || 0));
+    cb(list);
+  }, () => {});
+}
+
+export function watchHackathonDoc(hid, cb){
+  if(!hid) return () => {};
+  return FS.onSnapshot(FS.doc(db, 'hkHackathons', hid), snap => {
+    if(snap.exists()) cb({ id: snap.id, ...snap.data() });
+  }, () => {});
+}
+
+export function watchHackathonRegistrations(hid, hostUid, cb){
+  if(!hid) return () => {};
+  const q = hostUid
+    ? FS.query(FS.collection(db, 'hkRegistrations'), FS.where('hackathonId', '==', hid), FS.where('hostUid', '==', hostUid))
+    : FS.query(FS.collection(db, 'hkRegistrations'), FS.where('hackathonId', '==', hid));
+  return FS.onSnapshot(q, snap => {
+    const list = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
+    cb(list);
+  }, () => {});
+}
+
+export function watchHackathonJudgeScores(hid, cb){
+  if(!hid) return () => {};
+  return FS.onSnapshot(FS.query(FS.collection(db, 'hkJudgeScores'), FS.where('hackathonId', '==', hid), FS.limit(1000)), snap => {
+    cb(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+  }, () => {});
+}
+
+/* ---------------- Feature 7: Judges, Volunteers & Weighted Scoring Rubric ---------------- */
 export function defaultRubric(){
   return [
     { id: 'innovation', label: 'Innovation & Originality', weight: 30, maxScore: 10 },
@@ -2294,27 +2599,163 @@ export function computeWeightedScore(rubric, criteriaScores = {}){
   if(totalW <= 0) return 0;
   return Math.round((earned / totalW) * 100);
 }
+
+export function isWinnersAnnounced(h){
+  return !!(h?.submission?.winnerReveal?.announced);
+}
+export function isJudgePortalClosed(h){
+  if(!h) return true;
+  if(h.judgesPortalClosed) return true;
+  if(h.status === 'closed') return true;
+  if(isWinnersAnnounced(h)) return true;
+  return false;
+}
+export function isVolunteerPortalClosed(h){
+  if(!h) return true;
+  if(h.volunteersPortalClosed) return true;
+  if(h.status === 'closed') return true;
+  if(isWinnersAnnounced(h)) return true;
+  return false;
+}
+
+export function activeJudgesList(h){
+  const structured = Array.isArray(h?.judges) ? h.judges : [];
+  const byEmail = new Map();
+  structured.forEach(j => {
+    const em = String(j?.email || '').trim().toLowerCase();
+    if(!em) return;
+    byEmail.set(em, {
+      name: String(j.name || em.split('@')[0]).trim().slice(0, 80),
+      email: em,
+      uid: j.uid || '',
+      addedAtMs: Number(j.addedAtMs) || 0
+    });
+  });
+  (Array.isArray(h?.judgeEmails) ? h.judgeEmails : []).forEach(raw => {
+    const em = String(raw || '').trim().toLowerCase();
+    if(em && !byEmail.has(em)){
+      byEmail.set(em, { name: em.split('@')[0], email: em, uid: '', addedAtMs: 0 });
+    }
+  });
+  return [...byEmail.values()];
+}
+
+export function activeVolunteersList(h){
+  const structured = Array.isArray(h?.volunteers) ? h.volunteers : [];
+  const byEmail = new Map();
+  structured.forEach(v => {
+    const em = String(v?.email || '').trim().toLowerCase();
+    if(!em) return;
+    byEmail.set(em, {
+      name: String(v.name || em.split('@')[0]).trim().slice(0, 80),
+      email: em,
+      uid: v.uid || '',
+      addedAtMs: Number(v.addedAtMs) || 0
+    });
+  });
+  (Array.isArray(h?.volunteerEmails) ? h.volunteerEmails : []).forEach(raw => {
+    const em = String(raw || '').trim().toLowerCase();
+    if(em && !byEmail.has(em)){
+      byEmail.set(em, { name: em.split('@')[0], email: em, uid: '', addedAtMs: 0 });
+    }
+  });
+  return [...byEmail.values()];
+}
+
 export function isHackJudge(h, user){
   if(!h || !user) return false;
   const emails = Array.isArray(h.judgeEmails) ? h.judgeEmails.map(x => String(x).trim().toLowerCase()).filter(Boolean) : [];
   const em = (user.email || '').trim().toLowerCase();
-  if(em && emails.includes(em)) return true;
+  if(em) return emails.includes(em);
   return Array.isArray(h.judgeUids) && h.judgeUids.includes(user.uid);
 }
-export const judgeInviteUrl = id => `${location.origin}/login-hackthons.html?role=participant&next=${encodeURIComponent('#/judge/' + id)}`;
-export async function updateHackJudges(hid, { judgeEmails, judgeUids, rubric }){
+
+export function isHackVolunteer(h, user){
+  if(!h || !user) return false;
+  const emails = Array.isArray(h.volunteerEmails) ? h.volunteerEmails.map(x => String(x).trim().toLowerCase()).filter(Boolean) : [];
+  const em = (user.email || '').trim().toLowerCase();
+  if(em) return emails.includes(em);
+  return Array.isArray(h.volunteerUids) && h.volunteerUids.includes(user.uid);
+}
+
+export const judgeInviteUrl = (id, token = '') =>
+  `${location.origin}/hackathons-judge.html?h=${encodeURIComponent(id)}${token ? '&token=' + encodeURIComponent(token) : ''}`;
+
+export const volunteerInviteUrl = (id, token = '') =>
+  `${location.origin}/hackathons-volunteer.html?h=${encodeURIComponent(id)}${token ? '&token=' + encodeURIComponent(token) : ''}`;
+
+export async function updateHackJudges(hid, { judges, judgeEmails, judgeUids, judgeToken, judgesPortalClosed, rubric } = {}){
   const patch = { updatedAtMs: Date.now(), updatedAt: FS.serverTimestamp() };
-  if(Array.isArray(judgeEmails)) patch.judgeEmails = [...new Set(judgeEmails.map(x => String(x).trim().toLowerCase()).filter(Boolean))].slice(0, 20);
-  if(Array.isArray(judgeUids)) patch.judgeUids = [...new Set(judgeUids.filter(Boolean))];
+  if(Array.isArray(judges)){
+    const clean = [];
+    const seen = new Set();
+    judges.forEach(j => {
+      const em = String(j?.email || '').trim().toLowerCase();
+      if(!em || seen.has(em)) return;
+      seen.add(em);
+      clean.push({
+        name: String(j.name || em.split('@')[0]).trim().slice(0, 80),
+        email: em,
+        uid: String(j.uid || ''),
+        addedAtMs: Number(j.addedAtMs) || Date.now()
+      });
+    });
+    patch.judges = clean.slice(0, 50);
+    patch.judgeEmails = clean.map(j => j.email).slice(0, 50);
+    patch.judgeUids = [...new Set(clean.map(j => j.uid).filter(Boolean))];
+  } else {
+    if(Array.isArray(judgeEmails)) patch.judgeEmails = [...new Set(judgeEmails.map(x => String(x).trim().toLowerCase()).filter(Boolean))].slice(0, 50);
+    if(Array.isArray(judgeUids)) patch.judgeUids = [...new Set(judgeUids.filter(Boolean))];
+  }
+  if(typeof judgeToken === 'string' && judgeToken.trim()) patch.judgeToken = judgeToken.trim();
+  if(typeof judgesPortalClosed === 'boolean') patch.judgesPortalClosed = judgesPortalClosed;
   if(Array.isArray(rubric)) patch.rubric = normalizeRubric(rubric);
   await FS.updateDoc(FS.doc(db, 'hkHackathons', hid), patch);
   return patch;
 }
-export async function claimJudgeAccess(hid, user){
+
+export async function updateHackVolunteers(hid, { volunteers, volunteerEmails, volunteerUids, volunteerToken, volunteersPortalClosed } = {}){
+  const patch = { updatedAtMs: Date.now(), updatedAt: FS.serverTimestamp() };
+  if(Array.isArray(volunteers)){
+    const clean = [];
+    const seen = new Set();
+    volunteers.forEach(v => {
+      const em = String(v?.email || '').trim().toLowerCase();
+      if(!em || seen.has(em)) return;
+      seen.add(em);
+      clean.push({
+        name: String(v.name || em.split('@')[0]).trim().slice(0, 80),
+        email: em,
+        uid: String(v.uid || ''),
+        addedAtMs: Number(v.addedAtMs) || Date.now()
+      });
+    });
+    patch.volunteers = clean.slice(0, 100);
+    patch.volunteerEmails = clean.map(v => v.email).slice(0, 100);
+    patch.volunteerUids = [...new Set(clean.map(v => v.uid).filter(Boolean))];
+  } else {
+    if(Array.isArray(volunteerEmails)) patch.volunteerEmails = [...new Set(volunteerEmails.map(x => String(x).trim().toLowerCase()).filter(Boolean))].slice(0, 100);
+    if(Array.isArray(volunteerUids)) patch.volunteerUids = [...new Set(volunteerUids.filter(Boolean))];
+  }
+  if(typeof volunteerToken === 'string' && volunteerToken.trim()) patch.volunteerToken = volunteerToken.trim();
+  if(typeof volunteersPortalClosed === 'boolean') patch.volunteersPortalClosed = volunteersPortalClosed;
+  await FS.updateDoc(FS.doc(db, 'hkHackathons', hid), patch);
+  return patch;
+}
+
+export async function claimJudgeAccess(hid, user, token = ''){
   if(!hid || !user?.uid) return { ok: false, reason: 'invalid' };
   const h = await fetchOne(hid, { fresh: true });
   if(!h) return { ok: false, reason: 'not-found' };
-  if(!isHackJudge(h, user) && !isHackHost(h, user)) return { ok: false, reason: 'not-invited', h };
+  const isHost = isHackHost(h, user);
+  const expectedToken = String(h.judgeToken || '').trim();
+  if(!isHost && expectedToken && token && token !== expectedToken){
+    return { ok: false, reason: 'token-expired', h };
+  }
+  if(!isHost && expectedToken && !token){
+    return { ok: false, reason: 'token-required', h };
+  }
+  if(!isHackJudge(h, user) && !isHost) return { ok: false, reason: 'not-invited', h };
   const uids = Array.isArray(h.judgeUids) ? h.judgeUids : [];
   if(isHackJudge(h, user) && !uids.includes(user.uid)){
     await FS.updateDoc(FS.doc(db, 'hkHackathons', hid), {
@@ -2323,8 +2764,32 @@ export async function claimJudgeAccess(hid, user){
       updatedAt: FS.serverTimestamp()
     }).catch(() => {});
   }
-  return { ok: true, h };
+  const jEntry = activeJudgesList(h).find(j => j.email === (user.email || '').trim().toLowerCase());
+  return { ok: true, h, isHost, judgeEntry: jEntry || null };
 }
+
+export async function claimVolunteerAccess(hid, user, token = ''){
+  if(!hid || !user?.uid) return { ok: false, reason: 'invalid' };
+  const h = await fetchOne(hid, { fresh: true });
+  if(!h) return { ok: false, reason: 'not-found' };
+  const isHost = isHackHost(h, user);
+  const expectedToken = String(h.volunteerToken || '').trim();
+  if(!isHost && expectedToken && token !== expectedToken){
+    return { ok: false, reason: 'token-expired', h };
+  }
+  if(!isHackVolunteer(h, user) && !isHost) return { ok: false, reason: 'not-invited', h };
+  const uids = Array.isArray(h.volunteerUids) ? h.volunteerUids : [];
+  if(isHackVolunteer(h, user) && !uids.includes(user.uid)){
+    await FS.updateDoc(FS.doc(db, 'hkHackathons', hid), {
+      volunteerUids: FS.arrayUnion(user.uid),
+      updatedAtMs: Date.now(),
+      updatedAt: FS.serverTimestamp()
+    }).catch(() => {});
+  }
+  const vEntry = activeVolunteersList(h).find(v => v.email === (user.email || '').trim().toLowerCase());
+  return { ok: true, h, isHost, volunteerEntry: vEntry || null };
+}
+
 export async function fetchJudgedHackathons(uid, email = ''){
   if(!uid) return [];
   const em = String(email || '').trim().toLowerCase();
@@ -2339,7 +2804,8 @@ export async function fetchJudgedHackathons(uid, email = ''){
   lists.flat().forEach(h => { if(!byId.has(h.id)) byId.set(h.id, h); });
   return [...byId.values()].sort((a, b) => (b.updatedAtMs || 0) - (a.updatedAtMs || 0));
 }
-export async function saveJudgeScore(h, sub, user, hk, criteriaScores = {}, comment = ''){
+
+export async function saveJudgeScore(h, sub, user, hk, criteriaScores = {}, comment = '', judgeDisplayName = ''){
   if(!h?.id || !sub?.id || !user?.uid) throw new Error('Missing scoring context.');
   const sid = `${h.id}_${sub.id}_${user.uid}`;
   const rubric = normalizeRubric(h.rubric);
@@ -2349,6 +2815,8 @@ export async function saveJudgeScore(h, sub, user, hk, criteriaScores = {}, comm
     cleanScores[c.id] = Number.isFinite(raw) ? Math.max(0, Math.min(c.maxScore, raw)) : 0;
   });
   const weightedScore = computeWeightedScore(rubric, cleanScores);
+  const jEntry = activeJudgesList(h).find(j => j.email === (user.email || '').trim().toLowerCase());
+  const resolvedName = String(judgeDisplayName || jEntry?.name || hk?.displayName || hk?.organiserName || user.displayName || 'Judge').trim().slice(0, 80);
   const docData = {
     hackathonId: h.id,
     hostUid: h.hostUid || '',
@@ -2357,7 +2825,7 @@ export async function saveJudgeScore(h, sub, user, hk, criteriaScores = {}, comm
     teamName: sub.teamName || sub.leaderName || 'Team',
     projectTitle: sub.title || '',
     judgeUid: user.uid,
-    judgeName: String(hk?.displayName || hk?.organiserName || user.displayName || 'Judge').trim().slice(0, 80),
+    judgeName: resolvedName,
     judgeEmail: String(user.email || '').trim().toLowerCase(),
     criteriaScores: cleanScores,
     weightedScore,
@@ -2367,6 +2835,7 @@ export async function saveJudgeScore(h, sub, user, hk, criteriaScores = {}, comm
   await FS.setDoc(FS.doc(db, 'hkJudgeScores', sid), docData);
   return { id: sid, ...docData };
 }
+
 export async function hackathonJudgeScores(hid, hostUid = ''){
   if(!hid) return [];
   try {
@@ -2376,6 +2845,7 @@ export async function hackathonJudgeScores(hid, hostUid = ''){
     return mapDocs(await freshGetDocs(q));
   } catch { return []; }
 }
+
 export async function myJudgeScores(hid, judgeUid){
   if(!hid || !judgeUid) return [];
   try {

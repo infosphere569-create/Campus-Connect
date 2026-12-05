@@ -1,6 +1,7 @@
 // Hackathon Certificate engine: Firestore data layer, QR generator, crisp 2x PNG/PDF export, Web Share (image + text), LinkedIn Add & modal viewer.
 import * as C from './hk-core.js';
 import * as CC from './hk-cert-core.js';
+import QR from './vendor-qrcode.js';
 
 export * from './hk-cert-core.js';
 
@@ -712,77 +713,189 @@ function loadScriptOnce(src, globalCheck) {
   return p;
 }
 
-const ensureQR = () => loadScriptOnce('https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js', () => !!window.QRCode);
+const ensureJsQr = () => loadScriptOnce('vendor/jsqr/dist/jsQR.js', () => typeof window.jsQR === 'function');
 const ensureCanvas = () => loadScriptOnce('https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js', () => !!window.html2canvas);
 const ensurePdf = () => loadScriptOnce('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js', () => !!(window.jspdf && window.jspdf.jsPDF));
 
-/* ---------------- Deterministic Fallback SVG QR Matrix (if CDN blocked offline) ---------------- */
-function fallbackQrSvgDataUrl(text) {
-  const N = 21;
-  let hash = 2166136261;
-  for (let i = 0; i < text.length; i++) {
-    hash ^= text.charCodeAt(i);
-    hash = Math.imul(hash, 16777619);
-  }
-  const inFinder = (r, c) =>
-    (r < 7 && c < 7) || (r < 7 && c >= N - 7) || (r >= N - 7 && c < 7);
-  const isFinderDot = (r, c) => {
-    const lr = r < 7 ? r : r - (N - 7);
-    const lc = c < 7 ? c : c - (N - 7);
-    if (lr === 0 || lr === 6 || lc === 0 || lc === 6) return true;
-    return lr >= 2 && lr <= 4 && lc >= 2 && lc <= 4;
-  };
-  let rects = '';
-  for (let r = 0; r < N; r++) {
-    for (let c = 0; c < N; c++) {
-      let on = false;
-      if (inFinder(r, c)) on = isFinderDot(r, c);
-      else if (r === 6 || c === 6) on = (r + c) % 2 === 0;
-      else {
-        hash ^= (r * 31 + c * 17 + text.charCodeAt((r + c) % Math.max(1, text.length)));
-        hash = Math.imul(hash, 16777619);
-        on = ((hash >>> 3) & 1) === 1;
-      }
-      if (on) rects += `<rect x="${c + 2}" y="${r + 2}" width="1" height="1" fill="#0F172A"/>`;
-    }
-  }
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${N + 4} ${N + 4}" shape-rendering="crispEdges"><rect width="${N + 4}" height="${N + 4}" fill="#FFFFFF"/>${rects}</svg>`;
-  return 'data:image/svg+xml;base64,' + btoa(svg);
-}
-
 const qrCache = new Map();
 export async function makeQrDataUrl(text) {
-  if (qrCache.has(text)) return qrCache.get(text);
+  const payload = String(text || '').trim();
+  if (!payload) return '';
+  if (qrCache.has(payload)) return qrCache.get(payload);
+  let out = '';
   try {
-    await ensureQR();
-    if (window.QRCode) {
-      const url = await new Promise(res => {
-        const d = document.createElement('div');
-        d.style.cssText = 'position:fixed;left:-9999px;top:0;visibility:hidden';
-        document.body.appendChild(d);
-        new window.QRCode(d, {
-          text,
-          width: 240,
-          height: 240,
-          colorDark: '#0F172A',
-          colorLight: '#ffffff',
-          correctLevel: window.QRCode.CorrectLevel.M
-        });
-        setTimeout(() => {
-          const cv = d.querySelector('canvas');
-          const img = d.querySelector('img');
-          const out = cv ? cv.toDataURL('image/png') : (img?.src || '');
-          d.remove();
-          res(out || fallbackQrSvgDataUrl(text));
-        }, 65);
+    out = await QR.toDataURL(payload, {
+      width: 280,
+      margin: 3,
+      errorCorrectionLevel: 'M',
+      color: { dark: '#0F172A', light: '#FFFFFF' }
+    });
+  } catch {
+    out = '';
+  }
+  if (!out) {
+    try {
+      const svg = await QR.toString(payload, {
+        type: 'svg',
+        margin: 3,
+        errorCorrectionLevel: 'M',
+        color: { dark: '#0F172A', light: '#FFFFFF' }
       });
-      qrCache.set(text, url);
-      return url;
+      out = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+    } catch {
+      out = '';
     }
-  } catch {}
-  const fb = fallbackQrSvgDataUrl(text);
-  qrCache.set(text, fb);
-  return fb;
+  }
+  if (out) qrCache.set(payload, out);
+  return out;
+}
+
+/* ---------------- Dual-Engine Camera QR Scanner (BarcodeDetector + jsQR fallback) ---------------- */
+export async function createQrScanner(videoEl, { onScan, onStatus, onError, facingMode = 'environment' } = {}) {
+  let stream = null;
+  let rafId = 0;
+  let active = true;
+  let paused = false;
+  let busy = false;
+  let lastVal = '';
+  let lastScanAt = 0;
+  let curFacing = facingMode;
+
+  const stop = () => {
+    active = false;
+    if (rafId) {
+      cancelAnimationFrame(rafId);
+      rafId = 0;
+    }
+    if (stream) {
+      try { stream.getTracks().forEach(t => t.stop()); } catch {}
+      stream = null;
+    }
+    if (videoEl) {
+      try { videoEl.srcObject = null; } catch {}
+    }
+  };
+
+  if (!navigator.mediaDevices?.getUserMedia) {
+    const err = new Error('Camera API is unavailable on this browser.');
+    onStatus?.('Camera unavailable in this browser — enter or paste QR token below.');
+    onError?.(err);
+    return { stop, setPaused: () => {}, isRunning: () => false };
+  }
+
+  let detector = null;
+  if (typeof window.BarcodeDetector === 'function') {
+    try { detector = new window.BarcodeDetector({ formats: ['qr_code'] }); } catch { detector = null; }
+  }
+  await ensureJsQr().catch(() => {});
+  const hasJsQr = typeof window.jsQR === 'function';
+
+  if (!detector && !hasJsQr) {
+    const err = new Error('QR decoding engine unavailable.');
+    onStatus?.('QR scanner engine unavailable — use manual entry below.');
+    onError?.(err);
+    return { stop, setPaused: () => {}, isRunning: () => false };
+  }
+
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+
+  const startStream = async (facing) => {
+    if (stream) {
+      try { stream.getTracks().forEach(t => t.stop()); } catch {}
+      stream = null;
+    }
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: facing }, width: { ideal: 1280 }, height: { ideal: 720 } },
+        audio: false
+      });
+    } catch {
+      stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+    }
+    if (!active || !videoEl?.isConnected) {
+      if (stream) try { stream.getTracks().forEach(t => t.stop()); } catch {}
+      return false;
+    }
+    videoEl.srcObject = stream;
+    try { await videoEl.play(); } catch {}
+    return true;
+  };
+
+  try {
+    const started = await startStream(curFacing);
+    if (!started) return { stop, setPaused: () => {}, isRunning: () => false };
+  } catch (err) {
+    onStatus?.('Camera permission denied or no camera found — enter token manually below.');
+    onError?.(err);
+    return { stop, setPaused: () => {}, isRunning: () => false };
+  }
+
+  onStatus?.(`Camera ready (${detector ? 'Native + jsQR' : 'jsQR'} engine) — align QR code inside the frame.`);
+
+  let lastFrameCheck = 0;
+  const emitValue = async (raw) => {
+    const val = String(raw || '').trim();
+    if (!val) return;
+    const now = Date.now();
+    if (val === lastVal && (now - lastScanAt) < 3200) return;
+    lastVal = val;
+    lastScanAt = now;
+    await onScan?.(val);
+  };
+
+  const loop = async () => {
+    if (!active || !videoEl?.isConnected) {
+      stop();
+      return;
+    }
+    const now = performance.now();
+    if (!paused && !busy && videoEl.readyState >= 2 && (now - lastFrameCheck) >= 140) {
+      lastFrameCheck = now;
+      busy = true;
+      try {
+        let found = '';
+        if (detector) {
+          try {
+            const codes = await detector.detect(videoEl);
+            if (codes?.length && codes[0]?.rawValue) found = codes[0].rawValue;
+          } catch {}
+        }
+        if (!found && hasJsQr && videoEl.videoWidth > 0 && videoEl.videoHeight > 0 && ctx) {
+          const vw = videoEl.videoWidth;
+          const vh = videoEl.videoHeight;
+          const scale = Math.min(1, 640 / Math.max(vw, vh));
+          const cw = Math.max(120, Math.round(vw * scale));
+          const ch = Math.max(120, Math.round(vh * scale));
+          if (canvas.width !== cw || canvas.height !== ch) {
+            canvas.width = cw;
+            canvas.height = ch;
+          }
+          ctx.drawImage(videoEl, 0, 0, cw, ch);
+          const imgData = ctx.getImageData(0, 0, cw, ch);
+          const qr = window.jsQR(imgData.data, cw, ch, { inversionAttempts: 'dontInvert' });
+          if (qr?.data) found = qr.data;
+        }
+        if (found) await emitValue(found);
+      } catch {
+      } finally {
+        busy = false;
+      }
+    }
+    if (active) rafId = requestAnimationFrame(loop);
+  };
+
+  rafId = requestAnimationFrame(loop);
+
+  return {
+    stop,
+    setPaused(v) { paused = !!v; },
+    async switchCamera() {
+      curFacing = curFacing === 'environment' ? 'user' : 'environment';
+      await startStream(curFacing);
+    },
+    isRunning() { return active; }
+  };
 }
 
 /* ---------------- Responsive Preview Stage ---------------- */

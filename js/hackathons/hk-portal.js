@@ -8,7 +8,7 @@ import { manage } from './hk-manage.js';
 import { dash } from './hk-dash.js';
 import * as HC from './hk-cert.js';
 import { participantForm, organiserForm } from './hk-forms.js';
-import { mountQaPanel, mountGalleryPanel, mountTeammatesPanel, judgeWorkspace } from './hk-community.js';
+import { mountQaPanel, mountGalleryPanel, mountTeammatesPanel } from './hk-community.js';
 import { signOut } from 'https://www.gstatic.com/firebasejs/12.2.1/firebase-auth.js';
 
 const { $, $$, esc, icons, toast, modal, FS } = C;
@@ -95,7 +95,13 @@ const ROUTES = [
   [/^\/my\/([\w-]+)(?:\/(cert|result)(?:\/([\w-]+))?)?$/, (t, id, focusSection, focusCertId) => guardPart(t, () => dash(ctx(t), id, { focusSection: focusSection || '', focusCertId: focusCertId || '' }))],
   [/^\/host$/, (t) => guardHost(t, () => hostDash(ctx(t)))], [/^\/host\/new$/, (t) => guardHost(t, () => wizard(ctx(t), null))],
   [/^\/host\/edit\/([\w-]+)$/, (t, id) => guardHost(t, () => wizard(ctx(t), id))], [/^\/host\/manage\/([\w-]+)(?:\/([\w-]+))?$/, (t, id, initTab) => guardHost(t, () => manage({ ...ctx(t), initialTab: initTab || 'regs' }, id))],
-  [/^\/judge\/([\w-]+)$/, (t, id) => judgeWorkspace(ctx(t), id)],
+  [/^\/judge\/([\w-]+)$/, (t, id) => {
+    if(S.role === 'host'){
+      location.replace(C.judgeInviteUrl(id));
+      return;
+    }
+    view.innerHTML = `<div class="hk-view">${empty('scale', 'Judges Portal Uses Direct Invite Links', 'Ask the hackathon organiser to share the official Judges Portal link with you directly.', '<a class="hk-btn" href="#/home">Back to home</a>')}</div>`;
+  }],
   [/^\/alerts$/, alerts], [/^\/profile$/, profile]
 ];
 const ctx = t => ({ S, view, stale: () => stale(t), nav, refreshMine, ensureAll, fail, myCollege });
@@ -249,14 +255,13 @@ async function detail(t, id){
   else if(C.canRegister(h)) cta = `<button class="hk-btn primary lg" data-act="register" data-id="${h.id}"><i data-lucide="ticket-check"></i>Register now</button>`;
   else cta = `<button class="hk-btn" disabled>${ph.label}</button>`;
   const bmSidebarBtn = `<button type="button" class="hk-btn sm ${isSaved ? 'gold' : ''}" data-act="bookmark" data-id="${esc(h.id)}"><i data-lucide="${isSaved ? 'bookmark-check' : 'bookmark'}"></i>${isSaved ? 'Saved' : 'Save hackathon'}</button>`;
-  const judgeCtaBtn = (C.isHackJudge(h, S.user) || own) ? `<a class="hk-btn sm gold" href="#/judge/${esc(h.id)}"><i data-lucide="scale"></i>Judge Scoring</a>` : '';
   const notice = h.status !== 'approved' ? `<div class="hk-banner" style="margin:14px 0 0"><i data-lucide="eye"></i><div class="grow"><b>Preview</b><div class="hk-sm hk-muted">Status: ${statusBadge(h.status)} ${h.adminNote ? '· ' + esc(h.adminNote) : ''}</div></div></div>` : '';
   const banNote = partBanned ? `<div class="hk-msg err" style="margin:14px 0 0"><i data-lucide="ban"></i><span>Your participant access has been paused by an admin.${S.hk?.banReason ? ' Reason: ' + esc(S.hk.banReason) : ''} You cannot register for new hackathons. <a href="mailto:support@campusconnectone.online" style="text-decoration:underline;font-weight:700">Contact support</a></span></div>` : '';
   const regNote = reg ? `<div class="hk-banner" style="margin:14px 0 0"><i data-lucide="party-popper" style="color:var(--hk-p)"></i><div class="grow"><b>You're registered${!isLeaderReg ? ' (Joined as teammate)' : ''}</b><div class="hk-sm hk-muted">${reg.teamMode === 'solo' ? 'Solo' : 'Team ' + esc(reg.teamName || '')} · status: ${esc(reg.status)}</div></div></div>` : '';
   const cd = countdownHtml(h, reg, reg?.status === 'selected');
   view.innerHTML = `<div class="hk-view"><button class="hk-btn ghost sm" data-act="back" style="margin-bottom:12px"><i data-lucide="arrow-left"></i>Back</button>
     ${detailHeader(h)}${notice}${banNote}${regNote}${cd ? `<div style="margin:14px 0 0">${cd}</div>` : ''}
-    <div class="hk-detail"><div>${detailBody(h, { showTeammates: true, showQa: true, showGallery: isWinnerRevealOpen(h) })}</div>${factsCard(h, `<div class="hk-cta-inline" style="display:grid;gap:10px">${cta}${bmSidebarBtn}${judgeCtaBtn}</div>${calendarButtonsHtml(h)}`)}</div>
+    <div class="hk-detail"><div>${detailBody(h, { showTeammates: true, showQa: true, showGallery: isWinnerRevealOpen(h) })}</div>${factsCard(h, `<div class="hk-cta-inline" style="display:grid;gap:10px">${cta}${bmSidebarBtn}</div>${calendarButtonsHtml(h)}`)}</div>
     <div class="hk-sticky-cta">${cta}</div>
     <div style="margin-top:18px"><button class="hk-btn sm" data-act="share" data-id="${h.id}" data-title="${esc(h.title)}"><i data-lucide="share-2"></i>Share</button></div></div>`;
   bindTabs(view);
@@ -534,12 +539,6 @@ function registerModal(h, initJoinCode = ''){
 async function myHacks(t){
   await ensureAll(); if(stale(t)) return;
   const hMap = new Map((S.all || []).map(h => [h.id, h]));
-  let judgedHacks = [];
-  C.fetchJudgedHackathons(S.user.uid, S.user.email || '').then(list => {
-    if(stale(t) || curPath() !== '/my') return;
-    judgedHacks = list || [];
-    if(judgedHacks.length) paintRegs();
-  }).catch(() => {});
   let stopTimers = null, unsubRegs = null, unsubSubs = null, unsubCerts = null, certById = new Map();
   const hackUnsubs = new Map(), teamSubUnsubs = new Map();
   let curRegs = [], subMap = new Map(), certMap = new Map();
@@ -660,17 +659,8 @@ async function myHacks(t){
       </article>`;
     }).join('');
 
-    const judgeSection = judgedHacks.length ? `<section class="hk-stack" style="margin-top:22px">
-      <div class="hk-sec"><h2><i data-lucide="scale"></i>Judge Assignments</h2></div>
-      <div class="hk-stack">${judgedHacks.map(jh => `<div class="hk-card-s hk-lrow">
-        <div class="info"><b>${esc(jh.title)}</b><div class="hk-xs hk-muted">${esc(jh.brandName || jh.hostName || 'Organiser')}${jh.city ? ' · ' + esc(jh.city) : ''} · ${(jh.rubric || C.defaultRubric()).length} rubric criteria</div></div>
-        <a class="hk-btn sm gold" href="#/judge/${esc(jh.id)}"><i data-lucide="scale"></i>Open Judge Scoring</a>
-      </div>`).join('')}</div>
-    </section>` : '';
-
     view.innerHTML = `<div class="hk-view"><div class="hk-page-h"><div><span class="hk-eyebrow">Your activity</span><h1>My hackathons</h1><p>Track selection updates, round progress, live countdowns, certificates, and submissions.</p></div><a class="hk-btn primary" href="#/explore"><i data-lucide="compass"></i>Find more</a></div>
-      ${regs.length ? `<div class="hk-stack">${cardsHtml}</div>` : empty('ticket', 'No registrations yet', 'Register for a hackathon and it will show up here.', '<a class="hk-btn primary" href="#/explore">Explore hackathons</a>')}
-      ${judgeSection}</div>`;
+      ${regs.length ? `<div class="hk-stack">${cardsHtml}</div>` : empty('ticket', 'No registrations yet', 'Register for a hackathon and it will show up here.', '<a class="hk-btn primary" href="#/explore">Explore hackathons</a>')}</div>`;
     stopTimers?.();
     stopTimers = startCountdowns(view);
     icons();

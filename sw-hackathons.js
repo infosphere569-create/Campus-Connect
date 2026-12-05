@@ -1,5 +1,5 @@
-// Campus Connect One Hackathons Service Worker v16
-const CACHE_VERSION = 'hk-pwa-v16';
+// Campus Connect One Hackathons Service Worker v17
+const CACHE_VERSION = 'hk-pwa-v17';
 const SHELL_CACHE = `${CACHE_VERSION}-shell`;
 const RUNTIME_CACHE = `${CACHE_VERSION}-runtime`;
 
@@ -15,6 +15,10 @@ const SHELL_ASSETS = [
   'login-hackthons.html',
   'hackathon-certificate',
   'hackathon-certificate.html',
+  'hackathons-judge',
+  'hackathons-judge.html',
+  'hackathons-volunteer',
+  'hackathons-volunteer.html',
   'css/hackathons.css',
   'css/hackathons-theme.css',
   'js/hackathons/hk-portal.js',
@@ -32,6 +36,10 @@ const SHELL_ASSETS = [
   'js/hackathons/hk-cert-core.js',
   'js/hackathons/hk-cert.js',
   'js/hackathons/hk-cert-page.js',
+  'js/hackathons/hk-judge-portal.js',
+  'js/hackathons/hk-volunteer-portal.js',
+  'js/hackathons/vendor-qrcode.js',
+  'vendor/jsqr/dist/jsQR.js',
   'js/hackathons/hk-login.js',
   'js/hackathons/hk-icons.js',
   'js/hackathons/hk-pwa.js',

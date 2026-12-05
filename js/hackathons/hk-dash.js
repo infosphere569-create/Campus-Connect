@@ -30,6 +30,7 @@ export async function dash(cx, hid, opts = {}){
   let pendingFocusCert = focusSection === 'cert', highlightCertSection = focusSection === 'cert', pendingFocusId = focusCertId || '';
   let pendingFocusResult = focusSection === 'result', highlightResultSection = focusSection === 'result', autoFinalizingDraft = false;
   let h = null, reg = null, sub = null, meta = null, att = null, myCerts = [], selectedCertIdx = 0;
+  let selectedPassKey = 'team';
   let leaderUid = S.user.uid, regDocId = `${hid}_${S.user.uid}`, isLeader = true;
   let stopTimer = null, unsubReg = null, unsubHack = null, unsubSub = null, unsubCerts = null, unsubTest = null, unsubAtt = null, revealReloadTimer = 0, highlightClearTimer = 0;
   const viewedCertIds = new Set();
@@ -110,7 +111,12 @@ export async function dash(cx, hid, opts = {}){
     const roundLabel = nextRound?.name || curRound?.name || (protoCfg.open ? (protoCfg.title || 'Prototype Round') : '');
     const protoEligible = !!(protoCfg.open && (protoCfg.audience !== 'shortlisted' || ['shortlisted', 'selected'].includes(reg.status) || protoSub));
     const protoDl = +protoCfg.deadlineMs || 0;
-    const protoOpenNow = !protoDl || now <= protoDl;
+    const offlineGateNeeded = (h.mode !== 'online' || logi?.mode === 'offline' || logi?.mode === 'hybrid' || C.hasOfflineMode(h))
+      && (logi?.mode === 'offline' || logi?.mode === 'hybrid' || (C.hasOfflineMode(h) && protoCfg.audience === 'shortlisted'));
+    const memMapStep = reg.checkedInMembers && typeof reg.checkedInMembers === 'object' ? reg.checkedInMembers : {};
+    const checkedInStep = reg.attendanceStatus === 'checked_in' || Object.values(memMapStep).some(v => v && v.checkedInAtMs > 0);
+    const lockedByAttStep = offlineGateNeeded && !checkedInStep && !protoSub;
+    const protoOpenNow = (!protoDl || now <= protoDl) && !lockedByAttStep;
 
     if(winnersRevealed){
       if(myWin){
@@ -196,6 +202,14 @@ export async function dash(cx, hid, opts = {}){
 
     // Shortlisted for Next Round
     if(reg.status === 'shortlisted'){
+      if(protoEligible && !protoSub && lockedByAttStep){
+        return {
+          tone: 'warn', icon: 'qr-code', roundLabel: protoCfg.title || roundLabel,
+          title: 'Shortlisted · Venue QR Attendance Required for Next Round',
+          desc: 'Show your Venue QR Pass at the check-in desk. As soon as a volunteer scans it, Next Round submission unlocks automatically.',
+          cta: `<button type="button" class="hk-btn sm primary" data-jump="#qrPassCard"><i data-lucide="qr-code"></i>Open Venue QR Pass</button>`
+        };
+      }
       if(protoEligible && !protoSub && protoOpenNow){
         return {
           tone: 'p', icon: 'rocket', roundLabel: protoCfg.title || roundLabel,
@@ -716,12 +730,25 @@ export async function dash(cx, hid, opts = {}){
       }
     }
 
-    /* ---------- 5. Prototype / Build Round Submission Card ---------- */
+    /* ---------- 5. Venue Attendance State & Prototype / Build Round Card ---------- */
+    const showQrPass = h.mode !== 'online' || logi?.mode === 'offline' || logi?.mode === 'hybrid' || C.hasOfflineMode(h);
+    const requiresVenueCheckIn = showQrPass && (
+      logi?.mode === 'offline'
+      || logi?.mode === 'hybrid'
+      || (C.hasOfflineMode(h) && protoCfg.audience === 'shortlisted')
+    );
+    const memMap = reg.checkedInMembers && typeof reg.checkedInMembers === 'object' ? reg.checkedInMembers : {};
+    const membersAll = C.regMembersList(reg);
+    const checkedInCount = membersAll.filter(m => C.isMemberCheckedIn(reg, m.key)).length;
+    const allMembersCheckedIn = membersAll.length > 0 && checkedInCount === membersAll.length;
+    const anyMemberCheckedIn = reg.attendanceStatus === 'checked_in' || checkedInCount > 0 || Object.values(memMap).some(v => v && v.checkedInAtMs > 0);
+    const lockedByAttendance = requiresVenueCheckIn && !anyMemberCheckedIn && !protoSub;
+
     let protoCard = '';
     const protoEligible = !!(protoCfg.open && (protoCfg.audience !== 'shortlisted' || ['shortlisted', 'selected'].includes(reg.status) || protoSub));
     if(protoEligible){
       const protoDl = +protoCfg.deadlineMs || 0;
-      const protoOpenNow = isLeader && (!protoDl || now <= protoDl) && reg.status !== 'rejected';
+      const protoOpenNow = isLeader && (!protoDl || now <= protoDl) && reg.status !== 'rejected' && !lockedByAttendance;
       const pLinks = protoSub ? [
         { url: protoSub.repoUrl, label: 'GitHub Repo', icon: 'git-branch' },
         { url: protoSub.demoUrl, label: 'Prototype Link', icon: 'rocket' },
@@ -766,6 +793,7 @@ export async function dash(cx, hid, opts = {}){
               ${protoSub ? `<button type="button" class="hk-btn sm ghost" id="cancelEditProtoBtn"><i data-lucide="x"></i>Cancel</button>` : `<span class="hk-chip gold">Next Round</span><span class="hk-chip ${esc(appStatus.chipCls)}"><i data-lucide="${appStatus.icon}"></i>${esc(appStatus.label)}</span>`}
             </div>
           </div>
+          ${lockedByAttendance ? `<div class="hk-msg err" style="margin-top:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px"><div style="display:flex;align-items:flex-start;gap:8px;flex:1;min-width:220px"><i data-lucide="qr-code"></i><span><b>Venue Attendance Check-In Required:</b> Show your Venue QR Pass at the check-in desk first. Once scanned by a volunteer or organiser, Next Round submission unlocks automatically here.</span></div><button type="button" class="hk-btn sm primary" data-jump="#qrPassCard"><i data-lucide="qr-code"></i>Open Venue QR Pass</button></div>` : ''}
           ${protoCfg.instructions ? `<div class="hk-msg ok" style="margin-top:10px"><i data-lucide="clipboard-list"></i><span>${esc(protoCfg.instructions)}</span></div>` : ''}
           ${protoDl && now < protoDl ? `<div class="hk-countdown" style="margin-top:10px"><i data-lucide="timer"></i><span>Prototype window closes in</span><span class="tval" data-cd="${protoDl}">${C.countdownText(protoDl, now)}</span></div>` : ''}
           <form id="protoForm" class="hk-form" novalidate style="margin-top:12px">
@@ -780,7 +808,7 @@ export async function dash(cx, hid, opts = {}){
             <div id="protoErr" class="hk-msg err hk-hidden"></div>
             ${protoOpenNow
               ? `<div style="display:flex;gap:10px;flex-wrap:wrap"><button class="hk-btn primary" type="submit"><i data-lucide="rocket"></i>${protoSub ? 'Update Prototype' : 'Submit Prototype'}</button>${protoSub ? `<button type="button" class="hk-btn ghost" id="cancelEditProtoBtn2">Cancel</button>` : ''}</div>`
-              : `<div class="hk-msg ${!isLeader ? 'ok' : 'err'}"><i data-lucide="${!isLeader ? 'users' : 'lock'}"></i><span>${!isLeader ? `Only your team leader (${esc(reg.name)}) submits the Next Round prototype.` : `The prototype deadline (${C.fmtDT(protoDl)}) has passed.`}</span></div>`}
+              : `<div class="hk-msg ${lockedByAttendance ? 'err' : (!isLeader ? 'ok' : 'err')}"><i data-lucide="${lockedByAttendance ? 'qr-code' : (!isLeader ? 'users' : 'lock')}"></i><span>${lockedByAttendance ? 'Locked until a team member checks in via QR at the offline venue desk.' : (!isLeader ? `Only your team leader (${esc(reg.name)}) submits the Next Round prototype.` : `The prototype deadline (${C.fmtDT(protoDl)}) has passed.`)}</span></div>`}
           </form>
         </section>`;
       }
@@ -798,22 +826,49 @@ export async function dash(cx, hid, opts = {}){
       </div>` : (isLeader ? `<div style="margin-top:8px"><button type="button" class="hk-btn sm primary" id="genCodeBtn"><i data-lucide="key-round"></i>Generate Invite Code for Teammates</button></div>` : `<div class="hk-xs hk-muted" style="margin-top:6px">Team leader has not generated an invite code yet.</div>`)}
     </div>` : '';
 
+    const memberTickBadge = m => {
+      const rec = memMap[m.key];
+      if(rec?.checkedInAtMs) return `<span class="hk-chip"><i data-lucide="circle-check"></i>Checked In ✓</span>`;
+      if(reg.attendanceStatus === 'checked_in' && !Object.keys(memMap).length && m.key === 'leader') return `<span class="hk-chip"><i data-lucide="circle-check"></i>Checked In ✓</span>`;
+      return '';
+    };
     const team = `<section class="hk-card-s hk-dcard"><div class="dh"><i data-lucide="users-round"></i><h3>${reg.teamMode === 'solo' ? 'Solo entry' : esc(reg.teamName || 'Your team')}</h3></div>
-      <div class="hk-lrow" style="padding:8px 0"><div class="info"><b>${esc(reg.name)}</b><span class="hk-sm hk-muted">Team leader · ${esc(reg.email)}</span></div></div>
-      ${members.map(m => `<div class="hk-lrow" style="padding:8px 0"><div class="info"><b>${esc(m.name)}</b><span class="hk-sm hk-muted">${esc([m.email, m.college, m.course, m.year, m.role].filter(Boolean).join(' · ') || m.phone || 'Member')}</span></div></div>`).join('')}
+      ${membersAll.map(m => `<div class="hk-lrow" style="padding:8px 0"><div class="info"><b>${esc(m.name)}</b><span class="hk-sm hk-muted">${esc(m.key === 'leader' ? `${m.role} · ${m.email}` : (m.email || m.role))}</span></div>${memberTickBadge(m)}</div>`).join('')}
       ${teamCodeBox}
       <p class="hk-xs hk-muted" style="margin-top:8px">All updates are emailed to the team leader from team@campusconnectone.online.</p></section>`;
 
-    const showQrPass = h.mode !== 'online' || logi?.mode === 'offline' || logi?.mode === 'hybrid';
-    const chkPayload = showQrPass ? C.checkInPayload(h, reg) : '';
-    const isCheckedIn = reg.attendanceStatus === 'checked_in';
+    const passOptions = membersAll.length > 1
+      ? [{ key: 'team', label: 'Whole Team' }, ...membersAll.map(m => ({ key: m.key, label: m.name }))]
+      : [{ key: 'leader', label: membersAll[0]?.name || 'Solo Pass' }];
+    const activePassKey = passOptions.some(o => o.key === selectedPassKey) ? selectedPassKey : passOptions[0].key;
+    const chkPayload = showQrPass ? C.qrPassToken(h, reg, activePassKey) : '';
+    const usedArr = Array.isArray(reg.usedQrTokens) ? reg.usedQrTokens : [];
+    const activeMemRec = activePassKey === 'team'
+      ? (allMembersCheckedIn ? { checkedInAtMs: reg.checkedInAtMs || memMap.leader?.checkedInAtMs || 0 } : null)
+      : (memMap[activePassKey]?.checkedInAtMs ? memMap[activePassKey] : null);
+    const legacyTeamChecked = activePassKey === 'team' && reg.attendanceStatus === 'checked_in' && !Object.keys(memMap).length;
+    const passUsed = !!(usedArr.includes(chkPayload) || activeMemRec?.checkedInAtMs || (activePassKey === 'leader' && reg.attendanceStatus === 'checked_in' && !Object.keys(memMap).length) || legacyTeamChecked);
+    const passUsedAt = activeMemRec?.checkedInAtMs || reg.checkedInAtMs || 0;
+    const isCheckedIn = anyMemberCheckedIn;
     const qrPassCard = showQrPass ? `<section class="hk-card-s hk-dcard" id="qrPassCard">
-      <div class="dh"><i data-lucide="qr-code"></i><h3>Venue Check-In Pass</h3><span class="hk-chip ${isCheckedIn ? '' : 'neutral'}">${isCheckedIn ? 'Checked In ✓' : 'Not Checked In'}</span></div>
-      <div class="hk-qr-pass">
+      <div class="dh"><i data-lucide="qr-code"></i><h3>Venue Check-In Pass</h3><span class="hk-chip ${isCheckedIn ? '' : 'neutral'}">${isCheckedIn ? `${checkedInCount || 1}/${membersAll.length} Verified ✓` : 'Not Checked In'}</span></div>
+      ${passOptions.length > 1 ? `<div class="hk-chseg" style="margin-bottom:10px;flex-wrap:wrap;display:flex">${passOptions.map(o => `<button type="button" class="${o.key === activePassKey ? 'on' : ''}" data-passkey="${esc(o.key)}">${esc(o.label)}</button>`).join('')}</div>` : ''}
+      <div class="hk-qr-pass ${passUsed ? 'is-used' : ''}">
         <img id="dashQrImg" alt="Event check-in QR pass" width="160" height="160" style="border-radius:10px;background:#fff;padding:6px">
-        <code class="hk-xs hk-muted">${esc(chkPayload)}</code>
+        <div class="grow" style="min-width:140px;display:grid;gap:6px">
+          ${passUsed ? `<span class="hk-qr-used-badge"><i data-lucide="circle-check"></i>Pass Scanned &amp; Consumed${passUsedAt ? ' · ' + esc(C.fmtSec(passUsedAt)) : ''}</span>` : `<span class="hk-chip neutral"><i data-lucide="scan-line"></i>Ready for Single-Use Scan</span>`}
+          <code class="hk-xs hk-muted" style="word-break:break-all">${esc(chkPayload)}</code>
+        </div>
       </div>
-      <p class="hk-xs hk-muted" style="margin-top:8px">Show this QR pass at the venue check-in desk for instant attendance scan.</p>
+      ${membersAll.length > 1 ? `<div class="hk-mem-att-list">${membersAll.map(m => {
+        const rec = memMap[m.key];
+        const done = !!(rec?.checkedInAtMs || (reg.attendanceStatus === 'checked_in' && !Object.keys(memMap).length && m.key === 'leader'));
+        return `<div class="hk-mem-att-row ${done ? 'done' : ''}">
+          <div><b class="hk-sm">${esc(m.name)}</b><div class="hk-xs hk-muted">${esc(m.role)}${rec?.checkedInByName ? ' · By ' + esc(rec.checkedInByName) : ''}</div></div>
+          ${done ? `<span class="hk-chip"><i data-lucide="circle-check"></i>Verified ✓${rec?.checkedInAtMs ? ' · ' + esc(C.fmtSec(rec.checkedInAtMs)) : ''}</span>` : `<span class="hk-chip neutral">Pending Scan</span>`}
+        </div>`;
+      }).join('')}</div>` : ''}
+      <p class="hk-xs hk-muted" style="margin-top:8px">${requiresVenueCheckIn ? 'Single-use QR pass. Show this at the offline venue desk to verify attendance and unlock Next Round submission.' : 'Single-use QR pass. Show this at the venue check-in desk for instant attendance scan.'}</p>
     </section>` : '';
 
     const org = h.organiser || {};
@@ -1025,6 +1080,7 @@ export async function dash(cx, hid, opts = {}){
       const d = Object.fromEntries(new FormData(pf).entries());
       const perr = m => { const b = $('#protoErr'); b.classList.toggle('hk-hidden', !m); b.innerHTML = m ? `<i data-lucide="circle-alert"></i><span>${esc(m)}</span>` : ''; icons(); };
       perr('');
+      if(lockedByAttendance) return perr('Venue QR attendance check-in is required before submitting for the Next Round.');
       for(const k of Object.keys(d)) d[k] = String(d[k]).trim();
       if((d.title || '').length < 3) return perr('Add a prototype title.');
       if((d.details || '').length < 15) return perr('Describe what you built (at least 15 characters).');
@@ -1142,6 +1198,12 @@ export async function dash(cx, hid, opts = {}){
       C.downloadHackathonIcs(h);
       return;
     }
+    const passBtn = e.target.closest('[data-passkey]');
+    if(passBtn){
+      selectedPassKey = passBtn.dataset.passkey || 'team';
+      render();
+      return;
+    }
     const jp = e.target.closest('[data-jump]');
     if(jp){
       const el = $(jp.dataset.jump);
@@ -1242,6 +1304,9 @@ export async function dash(cx, hid, opts = {}){
       || (live.stage || 0) !== (reg.stage || 0)
       || (live.hostNote || '') !== (reg.hostNote || '')
       || (live.attendanceStatus || '') !== (reg.attendanceStatus || '')
+      || (live.checkedInAtMs || 0) !== (reg.checkedInAtMs || 0)
+      || JSON.stringify(live.checkedInMembers || {}) !== JSON.stringify(reg.checkedInMembers || {})
+      || JSON.stringify(live.usedQrTokens || []) !== JSON.stringify(reg.usedQrTokens || [])
       || (live.teamCode || '') !== (reg.teamCode || '')
       || (live.teamSize || 1) !== (reg.teamSize || 1);
     if(changed){
