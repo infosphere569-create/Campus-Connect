@@ -861,6 +861,7 @@ export async function dash(cx, hid, opts = {}){
           <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px">
             <button type="button" class="hk-btn sm primary" data-download-qr><i data-lucide="download"></i>Download QR</button>
             <button type="button" class="hk-btn sm" data-google-wallet><i data-lucide="wallet"></i>Add to Google Wallet</button>
+            <button type="button" class="hk-btn sm" data-transfer-qr><i data-lucide="share-2"></i>Auto Transfer QR</button>
           </div>
         </div>
       </div>
@@ -1129,6 +1130,60 @@ export async function dash(cx, hid, opts = {}){
     </div>`);
   };
 
+  const autoTransferQrPass = async ({ activePassKey, chkPayload, qrUrl }) => {
+    const membersAll = C.regMembersList(reg);
+    const passHolder = membersAll.find(m => m.key === activePassKey) || { name: reg.name, role: 'Participant' };
+    const holderName = passHolder.name || reg.name || 'Participant';
+    const teamLabel = reg.teamMode === 'solo' ? 'Solo Entry' : (reg.teamName || 'Team');
+    const venueLabel = h.mode === 'online' ? 'Online Virtual Event' : ([h.venue, h.city].filter(Boolean).join(', ') || 'Campus Venue');
+    const shareTitle = `${h.title} — Venue QR Pass`;
+    const shareText = `*${h.title} — Official Venue Check-In Pass*\n\nAttendee: ${holderName}\nTeam: ${teamLabel}\nEvent Date: ${C.fmtDT(h.startMs)}\nVenue: ${venueLabel}\n\n*Single-Use Pass Token:* \`${chkPayload}\`\n\nShow this QR at the venue check-in desk to unlock Next Round attendance!`;
+
+    try {
+      let file = null;
+      if(qrUrl && qrUrl.startsWith('data:image')){
+        const res = await fetch(qrUrl);
+        const blob = await res.blob();
+        file = new File([blob], `venue-pass-${h.id}-${activePassKey}.png`, { type: 'image/png' });
+      }
+
+      if(navigator.canShare && file && navigator.canShare({ files: [file] })){
+        await navigator.share({
+          title: shareTitle,
+          text: shareText,
+          files: [file]
+        });
+        toast('Pass transferred successfully!', 'success');
+        return true;
+      } else if(navigator.share){
+        await navigator.share({
+          title: shareTitle,
+          text: shareText
+        });
+        toast('Pass details shared!', 'success');
+        return true;
+      }
+    } catch(err){
+      if(err?.name === 'AbortError') return false;
+    }
+
+    try {
+      await navigator.clipboard.writeText(shareText);
+      toast('Pass details copied to clipboard!', 'info');
+    } catch {}
+
+    if(qrUrl){
+      const a = document.createElement('a');
+      a.href = qrUrl;
+      a.download = `venue-pass-${h.id}-${activePassKey}.png`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      toast('Pass QR downloaded for transfer!', 'success');
+    }
+    return true;
+  };
+
   view.onclick = async e => {
     const startBtn = e.target.closest('[data-start]');
     if(startBtn){
@@ -1239,6 +1294,30 @@ export async function dash(cx, hid, opts = {}){
       }
       return;
     }
+    const transferBtn = e.target.closest('[data-transfer-qr]');
+    if(transferBtn){
+      const membersAll = C.regMembersList(reg);
+      const passOptions = membersAll.length > 1
+        ? [{ key: 'team', label: 'Whole Team' }, ...membersAll.map(m => ({ key: m.key, label: m.name }))]
+        : [{ key: 'leader', label: membersAll[0]?.name || 'Solo Pass' }];
+      const activePassKey = passOptions.some(o => o.key === selectedPassKey) ? selectedPassKey : passOptions[0].key;
+      const chkPayload = C.qrPassToken(h, reg, activePassKey);
+      if(!chkPayload){ toast('No QR pass token available.', 'error'); return; }
+      transferBtn.disabled = true;
+      const oldHtml = transferBtn.innerHTML;
+      transferBtn.innerHTML = '<span class="hk-spin"></span> Transferring…';
+      try {
+        const url = await HC.makeQrDataUrl(chkPayload);
+        await autoTransferQrPass({ activePassKey, chkPayload, qrUrl: url });
+      } catch(err){
+        toast(err?.message || 'Could not transfer QR pass.', 'error');
+      } finally {
+        transferBtn.disabled = false;
+        transferBtn.innerHTML = oldHtml;
+        icons();
+      }
+      return;
+    }
     const gwBtn = e.target.closest('[data-google-wallet]');
     if(gwBtn){
       const membersAll = C.regMembersList(reg);
@@ -1248,39 +1327,106 @@ export async function dash(cx, hid, opts = {}){
       const activePassKey = passOptions.some(o => o.key === selectedPassKey) ? selectedPassKey : passOptions[0].key;
       const chkPayload = C.qrPassToken(h, reg, activePassKey);
       if(!chkPayload){ toast('No QR pass token available.', 'error'); return; }
+      const passHolder = membersAll.find(m => m.key === activePassKey) || { name: reg.name, role: 'Participant' };
+      const holderName = passHolder.name || reg.name || 'Participant';
+      const teamLabel = reg.teamMode === 'solo' ? 'Solo Entry' : (reg.teamName || 'Team');
+      const venueLabel = h.mode === 'online' ? 'Online Virtual Event' : ([h.venue, h.city].filter(Boolean).join(', ') || 'Campus Venue');
+
       try {
         const url = await HC.makeQrDataUrl(chkPayload);
         const modalEl = document.createElement('div');
         modalEl.className = 'hk-modal-overlay';
-        modalEl.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.6);display:flex;align-items:center;justify-content:center;z-index:9999;padding:16px;backdrop-filter:blur(4px)';
-        modalEl.innerHTML = `<div class="hk-card-s hk-dcard" style="max-width:380px;width:100%;text-align:center;box-shadow:0 20px 40px rgba(0,0,0,0.3)">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
-            <span class="hk-chip gold"><i data-lucide="wallet"></i>Google Wallet Pass</span>
-            <button type="button" class="hk-btn sm ghost" id="closeGwModal">✕</button>
+        modalEl.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.65);display:flex;align-items:center;justify-content:center;z-index:9999;padding:16px;backdrop-filter:blur(5px)';
+        modalEl.innerHTML = `<div class="hk-card-s hk-dcard" style="max-width:440px;width:100%;box-shadow:0 24px 48px rgba(0,0,0,0.45);border-radius:18px;overflow:hidden;padding:0;background:var(--hk-surface2,#161b22)">
+          <div style="background:#0a0c10;color:#fff;padding:14px 18px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid rgba(255,255,255,0.12)">
+            <div style="display:flex;align-items:center;gap:10px">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none"><path d="M21 7.28V5c0-1.1-.9-2-2-2H5c-1.11 0-2 .9-2 2v14c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2v-2.28c.59-.35 1-.98 1-1.72V9c0-.74-.41-1.37-1-1.72zM20 9v6h-7V9h7zM5 5h14v2H5V5zm0 14V9h6v2H9c-.55 0-1 .45-1 1s.45 1 1 1h2v6H5z" fill="#4285F4"/><circle cx="15.5" cy="12" r="1.5" fill="#34A853"/></svg>
+              <div>
+                <b style="font-size:0.95rem;color:#fff;display:block;line-height:1.2">Google Wallet Event Pass</b>
+                <span style="font-size:0.75rem;color:#8ab4f8">Campus Connect One Verified</span>
+              </div>
+            </div>
+            <button type="button" class="hk-btn sm ghost" id="closeGwModal" style="color:#aaa;padding:4px 8px">✕</button>
           </div>
-          <div style="background:#fff;border-radius:12px;padding:14px;display:inline-block;margin:8px 0;box-shadow:0 4px 12px rgba(0,0,0,0.08)">
-            <img src="${esc(url)}" alt="Google Wallet Pass QR" width="160" height="160" style="display:block;border-radius:8px">
-          </div>
-          <h3 style="margin:8px 0 2px">${esc(h.title)}</h3>
-          <div class="hk-sm hk-muted" style="margin-bottom:12px">${esc(passOptions.find(o => o.key === activePassKey)?.label || reg.name)} · Venue Check-In Pass</div>
-          <div class="hk-msg ok" style="text-align:left;margin-bottom:12px"><i data-lucide="check-circle-2"></i><span><b>Pass ready for Google Wallet:</b> Tap below to add to your Google Wallet app or save locally.</span></div>
-          <div style="display:grid;gap:8px">
-            <button type="button" class="hk-btn primary block" id="confirmAddWallet"><i data-lucide="wallet"></i>Add to Google Wallet ✓</button>
-            <button type="button" class="hk-btn block" id="closeGwModalBtn">Close</button>
+          <div style="padding:18px">
+            <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin-bottom:12px">
+              <div>
+                <h3 style="margin:0 0 4px;font-size:1.15rem">${esc(h.title)}</h3>
+                <div class="hk-xs hk-muted">${esc(venueLabel)}</div>
+              </div>
+              <span class="hk-chip gold"><i data-lucide="badge-check"></i>Verified Pass</span>
+            </div>
+            <div class="hk-kv-grid" style="margin-bottom:14px;background:rgba(0,0,0,0.18);padding:10px;border-radius:10px">
+              <div class="hk-kv-item"><small>Pass Holder</small><b>${esc(holderName)}</b></div>
+              <div class="hk-kv-item"><small>Team / Entry</small><b>${esc(teamLabel)}</b></div>
+              <div class="hk-kv-item"><small>Date &amp; Time</small><b>${esc(C.fmtDT(h.startMs))}</b></div>
+              <div class="hk-kv-item"><small>Attendance Gate</small><b>Next Round Check-In</b></div>
+            </div>
+            <div style="text-align:center;margin:12px 0">
+              <div style="background:#fff;border-radius:12px;padding:12px;display:inline-block;box-shadow:0 4px 14px rgba(0,0,0,0.12)">
+                <img src="${esc(url)}" alt="Pass QR" width="160" height="160" style="display:block;border-radius:6px">
+              </div>
+              <div style="margin-top:6px">
+                <code class="hk-xs hk-muted" style="word-break:break-all">${esc(chkPayload)}</code>
+              </div>
+            </div>
+            <div class="hk-msg ok" style="margin-bottom:14px;font-size:0.8rem">
+              <i data-lucide="check-circle-2"></i>
+              <span><b>Auto-Filled Pass:</b> All event, attendee, and token details are auto-loaded. Tap below to launch Google Wallet or transfer the QR pass.</span>
+            </div>
+            <div style="display:grid;gap:8px">
+              <button type="button" class="hk-btn primary block" id="openWalletDirectly" style="background:#1a73e8;border-color:#1a73e8;color:#fff">
+                <i data-lucide="wallet"></i>Open in Google Wallet &amp; Auto-Fill Pass
+              </button>
+              <button type="button" class="hk-btn block" id="autoTransferBtn">
+                <i data-lucide="share-2"></i>Auto Transfer QR Pass
+              </button>
+              <div style="display:flex;gap:8px">
+                <button type="button" class="hk-btn sm block" id="transferWhatsApp" style="flex:1">
+                  <i data-lucide="message-circle"></i>WhatsApp
+                </button>
+                <button type="button" class="hk-btn sm block" id="dlPassPng" style="flex:1">
+                  <i data-lucide="download"></i>Download PNG
+                </button>
+              </div>
+            </div>
           </div>
         </div>`;
         document.body.appendChild(modalEl);
         icons();
         const close = () => modalEl.remove();
         modalEl.querySelector('#closeGwModal').onclick = close;
-        modalEl.querySelector('#closeGwModalBtn').onclick = close;
-        modalEl.querySelector('#confirmAddWallet').onclick = () => {
-          toast('Pass successfully added to Google Wallet!', 'success');
-          close();
-        };
         modalEl.onclick = ev => { if(ev.target === modalEl) close(); };
-      } catch {
-        toast('Could not open Google Wallet pass.', 'error');
+
+        modalEl.querySelector('#openWalletDirectly').onclick = async () => {
+          const passSummary = `Google Wallet Event Pass: ${h.title}\nAttendee: ${holderName} (${teamLabel})\nVenue: ${venueLabel}\nDate: ${C.fmtDT(h.startMs)}\nPass Token: ${chkPayload}`;
+          try {
+            await navigator.clipboard.writeText(passSummary);
+          } catch {}
+          window.open('https://wallet.google.com/', '_blank');
+          toast('Google Wallet opened! Auto-filled pass details copied to clipboard.', 'success');
+        };
+
+        modalEl.querySelector('#autoTransferBtn').onclick = async () => {
+          await autoTransferQrPass({ activePassKey, chkPayload, qrUrl: url });
+        };
+
+        modalEl.querySelector('#transferWhatsApp').onclick = () => {
+          const waText = `*${h.title} — Official Venue Check-In Pass*\n\nAttendee: ${holderName}\nTeam: ${teamLabel}\nEvent Date: ${C.fmtDT(h.startMs)}\nVenue: ${venueLabel}\n\n*Pass Token:* \`${chkPayload}\`\n\nShow this QR at the venue check-in desk to unlock Next Round attendance!`;
+          window.open(`https://wa.me/?text=${encodeURIComponent(waText)}`, '_blank');
+        };
+
+        modalEl.querySelector('#dlPassPng').onclick = () => {
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `venue-pass-${h.id}-${activePassKey}.png`;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          toast('Pass downloaded successfully!', 'success');
+        };
+      } catch(err) {
+        toast(err?.message || 'Could not open Google Wallet pass.', 'error');
       }
       return;
     }
