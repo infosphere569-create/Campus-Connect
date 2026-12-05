@@ -68,7 +68,7 @@ service cloud.firestore {
           resource.data.authorId == request.auth.uid
           || staff()
           || request.resource.data.diff(resource.data).affectedKeys()
-               .hasOnly(['likes','comments','shares','saves','reportCount','reposts'])
+               .hasOnly(['likes','hearts','fires','reactions','comments','shares','saves','reportCount','reposts'])
         );
 
       allow delete: if signedIn()
@@ -353,6 +353,21 @@ service cloud.firestore {
         allow delete: if self(uid);
         allow update: if false;
       }
+    }
+
+    // =========================================================
+    // POST REACTIONS (like, heart, fire)
+    // =========================================================
+
+    match /postReactions/{reactionId} {
+      allow read: if signedIn();
+      allow create: if signedIn()
+        && request.resource.data.uid == request.auth.uid;
+      allow update: if signedIn()
+        && resource.data.uid == request.auth.uid
+        && request.resource.data.uid == request.auth.uid;
+      allow delete: if signedIn()
+        && resource.data.uid == request.auth.uid;
     }
 
 

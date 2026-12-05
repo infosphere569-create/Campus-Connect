@@ -2,7 +2,7 @@ import './theme.js';
 import {db} from './firebase.js';
 import {doc,getDoc,updateDoc,deleteDoc,increment,serverTimestamp} from 'https://www.gstatic.com/firebasejs/12.2.1/firebase-firestore.js';
 import {subscribeAuth,requireAuth,currentProfile,currentUser} from './auth.js';
-import {getLatestPosts,createPost,togglePostLike,getPostComments,addComment,editComment,deleteComment,toggleSave,toggleRepost,uploadImage} from './services.js';
+import {getLatestPosts,createPost,FEED_REACTIONS,getUserPostReactions,togglePostReaction,getPostComments,addComment,editComment,deleteComment,toggleSave,toggleRepost,uploadImage} from './services.js';
 import {paginatePosts} from './content-actions.js';
 import { $, $$, escapeHtml, linkifyHtml, initials, timeAgo, toast, showModal, isDemo, getQuery, isSameInstitution } from './utils.js';
 import {observeLazyImages} from './performance.js';
@@ -22,7 +22,9 @@ const FALLBACK_POSTS = [
     branch: 'CSE',
     college: 'NITRA Technical Campus',
     text: 'Building a student team for the National Smart India Hackathon! We need someone proficient with React / Node.js and UI/UX design. Drop a comment if interested!',
-    likes: 38,
+    likes: 24,
+    hearts: 9,
+    fires: 5,
     comments: 12,
     reposts: 4,
     shares: 6,
@@ -36,7 +38,9 @@ const FALLBACK_POSTS = [
     branch: 'ECE',
     college: 'NITRA Technical Campus',
     text: 'Reminder: The Central Library silent reading room is extending its hours until 10 PM starting this Monday for mid-term preparations.',
-    likes: 54,
+    likes: 34,
+    hearts: 14,
+    fires: 6,
     comments: 7,
     reposts: 2,
     shares: 8,
@@ -51,7 +55,9 @@ const FALLBACK_POSTS = [
     branch: 'Career Development',
     college: 'NITRA Technical Campus',
     text: 'Upcoming campus drive: Tech Mahindra and TCS aptitude screening registrations close tonight at 11:59 PM. Make sure your resume is updated in your profile!',
-    likes: 89,
+    likes: 48,
+    hearts: 22,
+    fires: 19,
     comments: 26,
     reposts: 19,
     shares: 32,
@@ -60,11 +66,69 @@ const FALLBACK_POSTS = [
   }
 ];
 
+function reactionStorageKey(){
+  return `cc-feed-reactions-${currentUser?.uid || 'guest'}`;
+}
+function loadLocalReactions(){
+  try {
+    const raw = localStorage.getItem(reactionStorageKey());
+    return raw ? JSON.parse(raw) : {};
+  } catch { return {}; }
+}
+function saveLocalReactions(map){
+  try { localStorage.setItem(reactionStorageKey(), JSON.stringify(map)); } catch {}
+}
+function getReactionCount(p, type){
+  if(type === 'like') return Math.max(0, Number(p.likes ?? p.reactions?.like ?? 0));
+  if(type === 'heart') return Math.max(0, Number(p.hearts ?? p.reactions?.heart ?? 0));
+  if(type === 'fire') return Math.max(0, Number(p.fires ?? p.reactions?.fire ?? 0));
+  return 0;
+}
+function setReactionCount(p, type, nextVal){
+  const v = Math.max(0, nextVal);
+  if(type === 'like') p.likes = v;
+  else if(type === 'heart') p.hearts = v;
+  else if(type === 'fire') p.fires = v;
+}
+function totalReactions(p){
+  return getReactionCount(p, 'like') + getReactionCount(p, 'heart') + getReactionCount(p, 'fire');
+}
+async function hydrateUserReactions(items){
+  const localMap = loadLocalReactions();
+  let remoteMap = new Map();
+  if(db && currentUser?.uid && !isDemo()){
+    remoteMap = await getUserPostReactions(currentUser.uid);
+  }
+  for(const p of items){
+    const active = new Set(remoteMap.get(p.id) || []);
+    const localTypes = Array.isArray(localMap[p.id]) ? localMap[p.id] : [];
+    for(const t of localTypes){
+      if(!active.has(t)){
+        active.add(t);
+        if(p.id.startsWith('demo') || p.id.startsWith('local')){
+          setReactionCount(p, t, getReactionCount(p, t) + 1);
+        }
+      }
+    }
+    p._reactions = active;
+  }
+}
+
 function postTemplate(p){
-  const liked = Boolean(p._liked);
+  const myReactions = p._reactions instanceof Set ? p._reactions : new Set();
   const saved = Boolean(p._saved);
   const reposted = Boolean(p._reposted);
   const sameCollege = p.college && profile?.college && isSameInstitution(p.college, profile.college);
+  const totalReact = totalReactions(p);
+  const reactionsHtml = FEED_REACTIONS.map(({ type, emoji, label }) => {
+    const active = myReactions.has(type);
+    const count = getReactionCount(p, type);
+    return `<button type="button" class="reaction-btn ${active ? 'active' : ''}" data-react="${type}" aria-pressed="${active}" aria-label="${label} (${count})" title="${label}">
+      <span class="reaction-emoji" aria-hidden="true">${emoji}</span>
+      <span class="reaction-label">${label}</span>
+      <span class="reaction-count">${count}</span>
+    </button>`;
+  }).join('');
 
   return `<article class="card post-card" data-post-id="${escapeHtml(p.id||'')}" data-author-id="${escapeHtml(p.authorId||'')}">
     <div class="post-head">
@@ -78,8 +142,11 @@ function postTemplate(p){
     </div>
     <div class="post-text" data-raw="${escapeHtml(p.text||'')}">${linkifyHtml(p.text||'')}</div>
     ${p.imageURL?`<img class="post-media" data-src="${escapeHtml(p.imageURL)}" alt="Post image" loading="lazy" decoding="async">`:''}
+    <div class="post-reactions" role="group" aria-label="Reactions">
+      ${reactionsHtml}
+      <span class="reaction-total" ${totalReact > 0 ? '' : 'hidden'}>${totalReact} ${totalReact === 1 ? 'reaction' : 'reactions'}</span>
+    </div>
     <div class="post-actions">
-      <button class="action ${liked?'active':''}" data-like><i data-lucide="heart"></i><span>${p.likes||0}</span></button>
       <button class="action" data-comment><i data-lucide="message-circle"></i><span>${p.comments||0}</span></button>
       <button class="action ${reposted?'active':''}" data-repost><i data-lucide="repeat-2"></i><span>${p.reposts||0}</span></button>
       <button class="action" data-share><i data-lucide="share-2"></i>Share</button>
@@ -155,9 +222,10 @@ async function loadPosts(){
   }
   clearTimeout(timeoutId);
   if (!items.length) {
-    items = FALLBACK_POSTS;
+    items = FALLBACK_POSTS.map(p => ({ ...p }));
   }
 
+  await hydrateUserReactions(items);
   allFetchedPosts = items;
   renderActivePosts();
 
@@ -245,10 +313,13 @@ function composer(){
           branch: profile?.branch || 'Student',
           college: profile?.college || 'Campus',
           likes: 0,
+          hearts: 0,
+          fires: 0,
           comments: 0,
           reposts: 0,
           shares: 0,
           saves: 0,
+          _reactions: new Set(),
           createdAt: new Date()
         };
         allFetchedPosts.unshift(newLocalPost);
@@ -526,21 +597,66 @@ document.addEventListener('click', async e => {
   if(!post) return;
   const id = post.dataset.postId;
 
-  if(e.target.closest('[data-like]')){
-    const btn = e.target.closest('[data-like]');
-    const span = btn.querySelector('span');
-    const n = Number(span.textContent||0);
+  if(e.target.closest('[data-react]')){
+    const btn = e.target.closest('[data-react]');
+    const type = btn.dataset.react;
+    const postItem = allFetchedPosts.find(x => x.id === id);
+    const countEl = btn.querySelector('.reaction-count');
+    const totalEl = post.querySelector('.reaction-total');
+    const prevCount = postItem ? getReactionCount(postItem, type) : Number(countEl?.textContent || 0);
     const wasActive = btn.classList.contains('active');
     const nextActive = !wasActive;
+    const nextCount = Math.max(0, prevCount + (nextActive ? 1 : -1));
 
-    btn.classList.toggle('active', nextActive);
-    span.textContent = String(Math.max(0, n + (nextActive ? 1 : -1)));
+    const applyUi = (active, count) => {
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', String(active));
+      const lbl = btn.getAttribute('title') || type;
+      btn.setAttribute('aria-label', `${lbl} (${count})`);
+      if(countEl) countEl.textContent = String(count);
+      if(postItem){
+        if(!(postItem._reactions instanceof Set)) postItem._reactions = new Set();
+        if(active) postItem._reactions.add(type);
+        else postItem._reactions.delete(type);
+        setReactionCount(postItem, type, count);
+      }
+      if(totalEl){
+        const tot = postItem
+          ? totalReactions(postItem)
+          : [...post.querySelectorAll('.reaction-count')].reduce((s, el) => s + Number(el.textContent || 0), 0);
+        totalEl.hidden = tot <= 0;
+        totalEl.textContent = `${tot} ${tot === 1 ? 'reaction' : 'reactions'}`;
+      }
+    };
+
+    applyUi(nextActive, nextCount);
+    if(nextActive){
+      btn.classList.remove('is-popping');
+      void btn.offsetWidth;
+      btn.classList.add('is-popping');
+    }
+
+    const persistLocal = (active) => {
+      const map = loadLocalReactions();
+      const set = new Set(Array.isArray(map[id]) ? map[id] : []);
+      if(active) set.add(type);
+      else set.delete(type);
+      if(set.size) map[id] = [...set];
+      else delete map[id];
+      saveLocalReactions(map);
+    };
+
+    persistLocal(nextActive);
 
     if (db && !id.startsWith('demo') && !id.startsWith('local')) {
-      togglePostLike(id, currentUser.uid).catch(err => {
-        btn.classList.toggle('active', wasActive);
-        span.textContent = String(n);
-        toast(err.message||'Could not save like.','error');
+      togglePostReaction(id, currentUser.uid, type).catch(err => {
+        if (err?.code === 'permission-denied' || /permission|insufficient/i.test(err?.message || '')) {
+          console.warn('Reaction persisted locally (Firestore rules update needed for global sync):', err.message);
+          return;
+        }
+        persistLocal(wasActive);
+        applyUi(wasActive, prevCount);
+        toast(err.message || 'Could not save reaction.', 'error');
       });
     }
     return;
@@ -630,6 +746,7 @@ export async function loadMoreFeed(){
       const page = await paginatePosts(20, feedCursor);
       feedCursor = page.lastDoc;
       if (page.items.length) {
+        await hydrateUserReactions(page.items);
         allFetchedPosts.push(...page.items);
         renderActivePosts();
       }

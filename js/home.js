@@ -6,9 +6,9 @@ import { $, escapeHtml, initials, timeAgo, toast } from './utils.js';
 import { loadEventPreviewsInto } from './quick-rsvp.js';
 
 const DEMO_POSTS = [
-  { id: 'demo-post-1', authorName: 'Aarav Sharma', branch: 'CSE 3rd Year', text: 'Anyone forming teams for the upcoming inter-college hackathon? We need a frontend dev and designer!', likes: 24, comments: 8, createdAt: new Date(Date.now() - 3600000 * 2) },
-  { id: 'demo-post-2', authorName: 'Priya Patel', branch: 'ECE 2nd Year', text: 'Library 2nd floor silent study room is now open until 10 PM throughout exam week.', likes: 42, comments: 5, createdAt: new Date(Date.now() - 3600000 * 5) },
-  { id: 'demo-post-3', authorName: 'Campus Placement Prep', branch: 'Career Cell', text: 'Mock technical interview sessions starting this Saturday. Register through the Groups tab.', likes: 65, comments: 14, createdAt: new Date(Date.now() - 3600000 * 12) }
+  { id: 'demo-post-1', authorName: 'Aarav Sharma', branch: 'CSE 3rd Year', text: 'Anyone forming teams for the upcoming inter-college hackathon? We need a frontend dev and designer!', likes: 16, hearts: 5, fires: 3, comments: 8, createdAt: new Date(Date.now() - 3600000 * 2) },
+  { id: 'demo-post-2', authorName: 'Priya Patel', branch: 'ECE 2nd Year', text: 'Library 2nd floor silent study room is now open until 10 PM throughout exam week.', likes: 26, hearts: 11, fires: 5, comments: 5, createdAt: new Date(Date.now() - 3600000 * 5) },
+  { id: 'demo-post-3', authorName: 'Campus Placement Prep', branch: 'Career Cell', text: 'Mock technical interview sessions starting this Saturday. Register through the Groups tab.', likes: 38, hearts: 16, fires: 11, comments: 14, createdAt: new Date(Date.now() - 3600000 * 12) }
 ];
 
 function postCard(p){
@@ -22,7 +22,7 @@ function postCard(p){
     </div>
     <div class="post-text">${escapeHtml(p.text||'')}</div>
     <div class="post-actions">
-      <span class="action"><i data-lucide="heart"></i>${p.likes||0}</span>
+      <span class="reaction-summary-pill" title="Likes &amp; reactions">👍 ${p.likes||0} · ❤️ ${p.hearts||0} · 🔥 ${p.fires||0}</span>
       <span class="action"><i data-lucide="message-circle"></i>${p.comments||0}</span>
       <a class="action" href="feed.html?post=${encodeURIComponent(p.id)}">Open discussion <i data-lucide="arrow-up-right"></i></a>
     </div>

@@ -33,8 +33,49 @@ export async function createPost(data){if(!db)throw new Error('Firebase is not c
   // Both fields are written with the same value so either rule version is satisfied.
   // Normalize both so a post always carries the field the rules check.
   const authorId=data.authorId||data.authorUid;
-  const searchText=String(data.text||'').trim().toLowerCase();const ref=await addDoc(collection(db,'posts'),{...data,authorId,authorUid:authorId,searchText,likes:0,comments:0,shares:0,saves:0,reposts:0,reportCount:0,createdAt:serverTimestamp(),updatedAt:serverTimestamp()});return ref.id}
+  const searchText=String(data.text||'').trim().toLowerCase();const ref=await addDoc(collection(db,'posts'),{...data,authorId,authorUid:authorId,searchText,likes:0,hearts:0,fires:0,comments:0,shares:0,saves:0,reposts:0,reportCount:0,createdAt:serverTimestamp(),updatedAt:serverTimestamp()});return ref.id}
 export async function togglePostLike(postId,userId){if(!db)throw new Error('Firebase is not configured.');const vote=doc(db,'postLikes',postId,'users',userId);const snap=await getDoc(vote);if(snap.exists()){await deleteDoc(vote);await updateDoc(doc(db,'posts',postId),{likes:increment(-1)});return false}await setDoc(vote,{uid:userId,postId,createdAt:serverTimestamp()});await updateDoc(doc(db,'posts',postId),{likes:increment(1)});return true}
+
+const REACTION_FIELD_MAP={like:'likes',heart:'hearts',fire:'fires'};
+export const FEED_REACTIONS=[
+  {type:'like',emoji:'👍',label:'Like'},
+  {type:'heart',emoji:'❤️',label:'Heart'},
+  {type:'fire',emoji:'🔥',label:'Fire'}
+];
+
+export async function getUserPostReactions(userId){
+  const byPost=new Map();
+  if(!db||!userId)return byPost;
+  try{
+    const snap=await getDocs(query(collection(db,'postReactions'),where('uid','==',userId),limit(200)));
+    for(const d of snap.docs){
+      const data=d.data()||{};
+      if(!data.postId||!REACTION_FIELD_MAP[data.type])continue;
+      if(!byPost.has(data.postId))byPost.set(data.postId,new Set());
+      byPost.get(data.postId).add(data.type);
+    }
+  }catch(err){
+    console.warn('Could not load user reactions:',err?.message||err);
+  }
+  return byPost;
+}
+
+export async function togglePostReaction(postId,userId,type='like'){
+  const field=REACTION_FIELD_MAP[type];
+  if(!field)throw new Error('Unsupported reaction type.');
+  if(!db)throw new Error('Firebase is not configured.');
+  if(!userId)throw new Error('Please sign in to react.');
+  const reactionRef=doc(db,'postReactions',`${postId}_${userId}_${type}`);
+  const snap=await getDoc(reactionRef);
+  if(snap.exists()){
+    await deleteDoc(reactionRef);
+    await updateDoc(doc(db,'posts',postId),{[field]:increment(-1)});
+    return false;
+  }
+  await setDoc(reactionRef,{postId,uid:userId,type,createdAt:serverTimestamp()});
+  await updateDoc(doc(db,'posts',postId),{[field]:increment(1)});
+  return true;
+}
 // firestore.rules puts comments at posts/{postId}/comments/{commentId} -- a
 // SUBCOLLECTION, not a flat top-level "comments" collection. Reading/writing
 // the flat collection (the old code below) is denied outright by the rules'

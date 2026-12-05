@@ -3,7 +3,7 @@ import { isSameInstitution } from './utils.js';
 function clamp(n,min=0,max=1){return Math.max(min,Math.min(max,n))}
 function dateMs(date){const d=date?.toDate?date.toDate():new Date(date);return Number.isNaN(d.getTime())?Date.now():d.getTime()}
 export function recencyScore(date){const ageHours=Math.max(0,(Date.now()-dateMs(date))/3600000);return Math.exp(-ageHours/42)}
-export function engagementScore(p){const likes=Number(p.likes||0),comments=Number(p.comments||0),shares=Number(p.shares||0),saves=Number(p.saves||0);return clamp((Math.log1p(likes)*.30+Math.log1p(comments)*.35+Math.log1p(shares)*.20+Math.log1p(saves)*.15)/5)}
+export function engagementScore(p){const likes=Number(p.likes||0)+Number(p.hearts||0)+Number(p.fires||0),comments=Number(p.comments||0),shares=Number(p.shares||0),saves=Number(p.saves||0);return clamp((Math.log1p(likes)*.30+Math.log1p(comments)*.35+Math.log1p(shares)*.20+Math.log1p(saves)*.15)/5)}
 export function relevanceScore(p,user={}){const hay=`${p.text||''} ${p.category||''} ${p.branch||''} ${p.tags||''}`.toLowerCase();const interests=[...(user.interests||[]),user.branch,user.course].filter(Boolean).map(String);if(!interests.length)return .25;const hits=interests.reduce((s,x)=>s+(hay.includes(x.toLowerCase())?1:0),0);return clamp(.15+hits/(Math.max(1,interests.length))*0.7)}
 export function trendScore(p){return clamp(Number(p.trendVelocity||0)/100)}
 export function qualityScore(p){const text=String(p.text||'').trim();const originality=Number(p.originalityScore ?? .5);const lengthQuality=text.length>=40?1:clamp(text.length/40);return clamp(originality*.6+lengthQuality*.4)}
