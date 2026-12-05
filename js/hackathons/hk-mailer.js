@@ -258,12 +258,13 @@ export function buildHackathonEmail(kind, ctx = {}) {
       sign
     );
   } else if (kind === 'venue_pass') {
+    const qrToken = String(ctx.qrToken || (hid && reg?.id ? C.qrPassToken({ id: hid }, reg, 'team') : '')).trim();
     subject = customSubj || `Your Venue QR Pass & Next Round Access — ${title}`;
     heading = 'Venue QR Pass & Next Round Access';
     L.push(
       greet,
       '',
-      `Your team has been shortlisted for ${roundName} in ${title}! Your official Venue Check-In QR Pass is ready.`,
+      `Your team has been shortlisted for ${roundName} in ${title}! Your official Venue Check-In QR Pass is attached with this message.`,
       '',
       'Pass & Reporting Summary',
       '------------------------',
@@ -273,13 +274,14 @@ export function buildHackathonEmail(kind, ctx = {}) {
       `Venue / Mode  : ${venue}`,
       `Schedule      : ${scheduleText || (curRoundObj?.startMs ? fmtLongDT(curRoundObj.startMs) : 'As listed on dashboard')}`
     );
+    if (qrToken) L.push(`Pass Code     : ${qrToken}`);
     if (note) L.push('', 'Venue Instructions from Organiser', '----------------------------------', note);
     L.push(
       '',
       'How to Check In & Unlock Next Round:',
-      `  1. Click your direct Venue Pass Portal link to open your dashboard instantly: ${portalUrl}`,
-      '  2. Show your Venue QR Pass at the offline venue check-in desk to our volunteer.',
-      '  3. Once scanned by the volunteer, your Next Round prototype submission unlocks automatically.',
+      `  1. Show the attached Venue QR Pass image (or open ${portalUrl}) at the venue desk.`,
+      '  2. Our volunteer will scan your QR pass to verify attendance in one tap.',
+      '  3. Once scanned, your Next Round prototype submission unlocks automatically.',
       '',
       'See you at the venue!',
       '',
@@ -464,9 +466,137 @@ export function buildHackathonEmail(kind, ctx = {}) {
     );
   }
 
+  const qrToken = kind === 'venue_pass'
+    ? String(ctx.qrToken || (hid && reg?.id ? C.qrPassToken({ id: hid }, reg, 'team') : '')).trim()
+    : '';
   const body = L.join('\n');
   const whatsappText = `*${subject}*\n\n${body}`;
-  return { subject, body, whatsappText, heading, portalUrl, eventUrl };
+  return { subject, body, whatsappText, heading, portalUrl, eventUrl, qrToken };
+}
+
+export async function renderVenuePassCardPng(qrDataUrl, { title = 'Hackathon', holderName = 'Participant', teamLabel = '', venueLabel = '', roundName = '', qrToken = '' } = {}) {
+  if (!qrDataUrl || typeof document === 'undefined') return qrDataUrl || '';
+  try {
+    const canvas = document.createElement('canvas');
+    canvas.width = 600;
+    canvas.height = 760;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return qrDataUrl;
+
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, 600, 760);
+
+    // Subtle card border
+    ctx.strokeStyle = '#d1fae5';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(10, 10, 580, 740);
+
+    // Emerald header banner
+    const grad = ctx.createLinearGradient(10, 10, 590, 130);
+    grad.addColorStop(0, '#0c5535');
+    grad.addColorStop(1, '#178a54');
+    ctx.fillStyle = grad;
+    ctx.fillRect(10, 10, 580, 126);
+
+    ctx.fillStyle = 'rgba(255,255,255,0.85)';
+    ctx.font = 'bold 13px system-ui, -apple-system, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText('CAMPUS CONNECT ONE · VENUE QR PASS', 34, 46);
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 24px system-ui, -apple-system, sans-serif';
+    const cleanTitle = String(title || 'Hackathon').slice(0, 36);
+    ctx.fillText(cleanTitle, 34, 84);
+
+    if (roundName) {
+      ctx.fillStyle = 'rgba(255,255,255,0.9)';
+      ctx.font = '600 14px system-ui, -apple-system, sans-serif';
+      ctx.fillText(`Stage: ${String(roundName).slice(0, 44)}`, 34, 114);
+    }
+
+    // Participant / Team details
+    ctx.fillStyle = '#64748b';
+    ctx.font = 'bold 12px system-ui, -apple-system, sans-serif';
+    ctx.fillText('PARTICIPANT / TEAM', 34, 174);
+    ctx.fillStyle = '#0f172a';
+    ctx.font = 'bold 20px system-ui, -apple-system, sans-serif';
+    const lineWho = teamLabel ? `${holderName} · ${teamLabel}` : holderName;
+    ctx.fillText(String(lineWho || 'Participant').slice(0, 38), 34, 202);
+
+    if (venueLabel) {
+      ctx.fillStyle = '#64748b';
+      ctx.font = 'bold 12px system-ui, -apple-system, sans-serif';
+      ctx.fillText('VENUE / MODE', 34, 236);
+      ctx.fillStyle = '#334155';
+      ctx.font = '600 15px system-ui, -apple-system, sans-serif';
+      ctx.fillText(String(venueLabel).slice(0, 48), 34, 260);
+    }
+
+    // Dashed QR frame
+    ctx.save();
+    ctx.setLineDash([8, 6]);
+    ctx.strokeStyle = '#178a54';
+    ctx.lineWidth = 2.5;
+    ctx.fillStyle = '#f4fbf7';
+    ctx.fillRect(110, 286, 380, 376);
+    ctx.strokeRect(110, 286, 380, 376);
+    ctx.restore();
+
+    // Draw crisp QR image
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    await new Promise(res => {
+      img.onload = () => res(true);
+      img.onerror = () => res(false);
+      setTimeout(() => res(false), 1800);
+      img.src = qrDataUrl;
+    });
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(150, 308, 300, 300);
+    try { ctx.drawImage(img, 160, 318, 280, 280); } catch {}
+
+    ctx.fillStyle = '#0c5535';
+    ctx.font = 'bold 13px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(String(qrToken || '').slice(0, 46), 300, 640);
+
+    ctx.fillStyle = '#475569';
+    ctx.font = '600 13px system-ui, -apple-system, sans-serif';
+    ctx.fillText('Show this QR pass at the venue check-in desk to scan & verify.', 300, 704);
+
+    return canvas.toDataURL('image/png');
+  } catch {
+    return qrDataUrl;
+  }
+}
+
+export function downloadDataUrlPng(dataUrl, filename = 'venue-qr-pass.png') {
+  if (!dataUrl || typeof document === 'undefined') return false;
+  try {
+    const a = document.createElement('a');
+    a.href = dataUrl;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function copyPngDataUrlToClipboard(dataUrl) {
+  if (!dataUrl || typeof navigator === 'undefined' || !navigator.clipboard?.write || typeof ClipboardItem === 'undefined') {
+    return false;
+  }
+  try {
+    const resp = await fetch(dataUrl);
+    const blob = await resp.blob();
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function isMobileOrTabletDevice() {

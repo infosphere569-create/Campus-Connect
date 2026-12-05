@@ -1079,7 +1079,7 @@ export async function callTestProxy(fnName, data){
 }
 export const MAIL_KINDS = {
   registration_confirmation: 'Registration confirmed', shortlisted: 'Shortlisted / moved to next round', selected: 'Selected (finalist / winner)', waitlisted: 'Waitlisted',
-  rejected: 'Not selected', submission_reminder: 'Reminder: submit your project', test_reminder: 'Reminder: take the test', custom: 'Custom message'
+  rejected: 'Not selected', venue_pass: 'Venue QR Pass & Next Round Invite', submission_reminder: 'Reminder: submit your project', test_reminder: 'Reminder: take the test', custom: 'Custom message'
 };
 export const notifyTeam = (registrationId, kind, note, roundName, extra = {}) =>
   callFn('hkNotifyTeam', { registrationId, kind, note, roundName, ...(extra || {}) });

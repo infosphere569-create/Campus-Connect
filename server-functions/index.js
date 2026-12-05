@@ -229,8 +229,8 @@ function getTransport(){
   return transporter;
 }
 // Always sent *from* team@campusconnectone.online; replies go to the host.
-const send=async({to,subject,html,text,replyTo})=>{
-  await getTransport().sendMail({from:`"${FROM_NAME}" <${FROM_ADDRESS}>`,to,subject,html,text,replyTo});
+const send=async({to,subject,html,text,replyTo,attachments})=>{
+  await getTransport().sendMail({from:`"${FROM_NAME}" <${FROM_ADDRESS}>`,to,subject,html,text,replyTo,...(Array.isArray(attachments)&&attachments.length?{attachments}:{})});
 };
 // Maps logic-layer errors onto Firebase HttpsError so the client sees a readable message.
 const wrap=fn=>async(request)=>{

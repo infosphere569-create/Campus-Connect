@@ -19,8 +19,29 @@ const KINDS = {
   rejected: "Not selected",
   submission_reminder: "Reminder: submit your project",
   test_reminder: "Reminder: take the test",
+  venue_pass: "Venue QR Pass & Next Round Invite",
   custom: "Custom message"
 };
+
+function qrPassSig(hid, regId, memberKey, salt = "") {
+  const input = `${hid}|${regId}|${memberKey}|${salt}|cco_att_v2`;
+  let h1 = 2166136261, h2 = 3735928559;
+  for (let i = 0; i < input.length; i++) {
+    const c = input.charCodeAt(i);
+    h1 ^= c; h1 = Math.imul(h1, 16777619);
+    h2 ^= (c + i * 7); h2 = Math.imul(h2, 2654435761);
+  }
+  return ((h1 >>> 0).toString(36) + (h2 >>> 0).toString(36)).slice(0, 8).toUpperCase();
+}
+
+function qrPassToken(h, reg, memberKey = "team") {
+  const hid = h && h.id ? String(h.id) : "";
+  const regId = reg && reg.id ? String(reg.id) : "";
+  if (!hid || !regId) return "";
+  const mk = String(memberKey || "team").replace(/[^a-zA-Z0-9_-]/g, "") || "team";
+  const sig = qrPassSig(hid, regId, mk, String((reg && (reg.createdAtMs || reg.uid)) || "1"));
+  return `CCO-ATT:${hid}:${regId}:${mk}:${sig}`;
+}
 
 function hostLine(h) {
   const o = h.organiser || {};
@@ -30,7 +51,7 @@ function hostLine(h) {
 }
 
 function content(kind, c) {
-  const { hackathon: h, reg, round, note, scheduleText, meetLink, customSubject } = c;
+  const { hackathon: h, reg, round, note, scheduleText, meetLink, customSubject, qrToken } = c;
   const who = esc(reg.name || "there");
   const team = reg.teamMode === "team" && reg.teamName ? ` (team <b>${esc(reg.teamName)}</b>)` : "";
   const title = esc(h.title);
@@ -64,6 +85,17 @@ function content(kind, c) {
           "Open your dashboard to review complete round instructions, prepare your presentation or prototype, and check upcoming deadlines."
         ],
         cta: "See next steps"
+      };
+    case "venue_pass":
+      return {
+        subject: subj || `Your Venue QR Pass & Next Round Access — ${h.title}`,
+        head: `Venue QR Pass · ${round || "Next Round"}`,
+        lines: [
+          `Hi ${who}, your entry${team} has been shortlisted for <b>${rn}</b> in <b>${title}</b>! Your official <b>Venue Check-In QR Pass</b> is attached below for quick scanning at the venue desk.`,
+          `<b>Round / Stage:</b> ${rn}<br><b>Mode / Venue:</b> ${esc(venueStr)}${schedLine}${meetLine}${qrToken ? `<br><b>Pass Code:</b> <code>${esc(qrToken)}</code>` : ""}`,
+          "Show the QR image below (or open your Participant Dashboard) to our volunteer at the check-in desk to unlock Next Round attendance & submission."
+        ],
+        cta: "Open Venue QR Pass"
       };
     case "selected":
       return {
@@ -133,23 +165,53 @@ function content(kind, c) {
 
 function renderEmail(kind, ctx) {
   if (!KINDS[kind]) kind = "custom";
-  const h = ctx.hackathon, host = hostLine(h);
-  const c = content(kind, ctx);
+  const h = ctx.hackathon, reg = ctx.reg || {}, host = hostLine(h);
+  const hid = ctx.hackathonId || (h && h.id) || "";
+  const qrToken = kind === "venue_pass"
+    ? String(ctx.qrToken || qrPassToken({ id: hid }, reg, "team") || "").trim()
+    : "";
+  const c = content(kind, { ...ctx, qrToken });
   const noteHtml = ctx.note && String(ctx.note).trim()
     ? `<div style="margin:18px 0;padding:14px 16px;border-left:4px solid #178a54;background:#f1f8f4;border-radius:8px;color:#0f241a"><div style="font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#178a54;margin-bottom:6px">Message from ${esc(host.name)}</div>${nl2br(ctx.note)}</div>` : "";
-  const link = `${PORTAL}#/my/${encodeURIComponent(ctx.hackathonId || "")}`;
+  const link = `${PORTAL}#/my/${encodeURIComponent(hid)}`;
   const bodyLines = c.lines.map(l => `<p style="margin:0 0 14px;line-height:1.6">${l}</p>`).join("");
+
+  let attachments = null;
+  let qrCardHtml = "";
+  if (kind === "venue_pass") {
+    const rawDataUrl = typeof ctx.qrDataUrl === "string" ? ctx.qrDataUrl.trim() : "";
+    const pngMatch = rawDataUrl.match(/^data:image\/png;base64,([A-Za-z0-9+/=]{20,240000})$/);
+    const cid = "venue-qr-pass@campusconnectone.online";
+    if (pngMatch) {
+      const slug = String(reg.teamName || reg.name || reg.id || "pass").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "pass";
+      attachments = [{
+        filename: `venue-qr-pass-${slug}.png`,
+        content: Buffer.from(pngMatch[1], "base64"),
+        cid,
+        contentDisposition: "inline"
+      }];
+    }
+    const holderLabel = reg.teamMode === "team" && reg.teamName ? `${reg.name || "Leader"} · Team ${reg.teamName}` : (reg.name || "Participant");
+    qrCardHtml = `<div style="margin:20px 0;padding:18px;border:2px dashed #178a54;border-radius:14px;background:#f4fbf7;text-align:center">
+      <div style="font-size:11px;font-weight:800;letter-spacing:.12em;text-transform:uppercase;color:#0c5535;margin-bottom:10px">Official Venue Check-In QR Pass</div>
+      ${attachments ? `<img src="cid:${cid}" alt="Venue Check-In QR Pass" width="220" height="220" style="display:block;margin:0 auto 12px;border-radius:12px;border:1px solid #d6e8dd;background:#ffffff;padding:8px">` : ""}
+      <div style="font-size:14px;font-weight:700;color:#0f241a">${esc(holderLabel)}</div>
+      ${qrToken ? `<div style="font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12px;color:#0c5535;margin-top:6px;word-break:break-all">${esc(qrToken)}</div>` : ""}
+      <div style="font-size:12px;color:#566f5f;margin-top:6px">Present this QR pass at the venue check-in desk to scan &amp; verify attendance.</div>
+    </div>`;
+  }
+
   const sig = `<p style="margin:22px 0 0;line-height:1.55">Regards,<br><b>${esc(host.name)}</b>${host.designation ? `<br>${esc(host.designation)}` : ""}${host.org ? `<br>${esc(host.org)}` : ""}${host.email ? `<br><a href="mailto:${esc(host.email)}" style="color:#178a54">${esc(host.email)}</a>` : ""}${host.phone ? ` · ${esc(host.phone)}` : ""}</p>`;
   const html = `<!doctype html><html><body style="margin:0;background:#eef5f0;font-family:Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#0f241a">
 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#eef5f0;padding:24px 12px"><tr><td align="center">
 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #d6e8dd">
 <tr><td style="background:linear-gradient(135deg,#0c5535,#178a54);padding:22px 26px;color:#fff"><div style="font-size:12px;letter-spacing:.14em;text-transform:uppercase;opacity:.85">Campus Connect · Hackathons</div><div style="font-size:22px;font-weight:700;margin-top:6px">${esc(c.head)}</div></td></tr>
-<tr><td style="padding:26px">${bodyLines}${noteHtml}
+<tr><td style="padding:26px">${bodyLines}${qrCardHtml}${noteHtml}
 <p style="margin:22px 0"><a href="${esc(link)}" style="display:inline-block;background:#178a54;color:#fff;text-decoration:none;font-weight:700;padding:12px 22px;border-radius:10px">${esc(c.cta)}</a></p>${sig}</td></tr>
 <tr><td style="padding:16px 26px;background:#f6faf7;border-top:1px solid #d6e8dd;font-size:12px;color:#566f5f;line-height:1.5">Sent by Campus Connect One on behalf of <b>${esc(host.name)}</b> for <b>${esc(h.title)}</b>. Replies go to the organiser${host.email ? ` (${esc(host.email)})` : ""}.<br>© Campus Connect One · ${FROM_ADDRESS}</td></tr>
 </table></td></tr></table></body></html>`;
   const text = [c.head, "", ...c.lines.map(l => l.replace(/<br>/g, "\n").replace(/<[^>]+>/g, "")), ctx.note ? `\nMessage from ${host.name}:\n${ctx.note}` : "", "", `${c.cta}: ${link}`, "", `Regards,\n${host.name}${host.org ? "\n" + host.org : ""}${host.email ? "\n" + host.email : ""}`].join("\n");
-  return { subject: c.subject, html, text, kind };
+  return { subject: c.subject, html, text, kind, ...(attachments ? { attachments } : {}) };
 }
 
-module.exports = { renderEmail, KINDS, FROM_ADDRESS, FROM_NAME, PORTAL, esc };
+module.exports = { renderEmail, KINDS, qrPassToken, FROM_ADDRESS, FROM_NAME, PORTAL, esc };

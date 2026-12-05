@@ -386,6 +386,11 @@ async function handleCheckInToken(rawInput){
       sub: `${names} checked in at ${stamp}`
     };
     S.targetScan = null;
+    try {
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        navigator.vibrate([80, 40, 80]);
+      }
+    } catch {}
     flashSuccessOverlay(`Verified ✓ ${teamLabel}`);
     toast(`Verified ✓ ${teamLabel} (${names})`);
     refreshViewPreserveCamera();

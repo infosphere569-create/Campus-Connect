@@ -165,12 +165,34 @@ export async function manage(cx, id){
     }
   }
 
+  async function buildVenuePassAsset(regObj, { roundVal = '', meetLink = '' } = {}){
+    const isReal = !!regObj?.id;
+    const token = isReal
+      ? C.qrPassToken(h, regObj, 'team')
+      : C.qrPassToken(h, { id: 'preview-reg', uid: 'preview-uid', teamName: regObj?.teamName || 'Sample Team' }, 'team');
+    const rawQr = await HC.makeQrDataUrl(token);
+    const cardPng = await M.renderVenuePassCardPng(rawQr, {
+      title: h.title,
+      holderName: regObj?.name || 'Participant',
+      teamLabel: regObj?.teamMode !== 'solo' && regObj?.teamName ? regObj.teamName : '',
+      venueLabel: meetLink || M.hackathonVenueText(h),
+      roundName: roundVal || rounds[regObj?.stage || 0]?.name || 'Next Round',
+      qrToken: token
+    });
+    const emailPng = (cardPng && /^data:image\/png;base64,[A-Za-z0-9+/=]{20,220000}$/.test(cardPng)) ? cardPng : rawQr;
+    const whoSlug = String(regObj?.teamName || regObj?.name || 'team').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'pass';
+    return { token, rawQr, cardPng, emailPng, filename: `venue-qr-pass-${whoSlug}.png`, isReal };
+  }
+
   async function sendOne(targetReg, opts){
     const { kind, note, roundVal, scheduleText, meetLink, customSubject, channel, winnerPlace, winnerPrize } = opts;
     const regObj = targetReg.reg || regs.find(x => x.id === targetReg.id || x.id === targetReg.regId) || targetReg;
     const winCfg = h.submission?.winnerReveal;
     const winEntry = winCfg?.announced && Array.isArray(winCfg.winners)
       ? winCfg.winners.find(w => (regObj.uid && w.uid === regObj.uid) || (regObj.id && w.regId === regObj.id))
+      : null;
+    const qrAsset = kind === 'venue_pass' && regObj?.id
+      ? await buildVenuePassAsset(regObj, { roundVal, meetLink }).catch(() => null)
       : null;
     const mail = M.buildHackathonEmail(kind, {
       hackathon: h,
@@ -181,6 +203,7 @@ export async function manage(cx, id){
       scheduleText,
       meetLink,
       customSubject,
+      qrToken: qrAsset?.token || '',
       winnerPlace: winnerPlace ?? winEntry?.place ?? '',
       winnerPrize: winnerPrize ?? winEntry?.prize ?? '',
       org,
@@ -191,6 +214,11 @@ export async function manage(cx, id){
 
     if(channel === 'whatsapp'){
       const ph = regObj.phone || targetReg.phone || '';
+      let qrCopied = false;
+      if(qrAsset?.cardPng){
+        qrCopied = await M.copyPngDataUrlToClipboard(qrAsset.cardPng).catch(() => false);
+        M.downloadDataUrlPng(qrAsset.cardPng, qrAsset.filename);
+      }
       if(!M.openWhatsAppClient(ph, mail.whatsappText)){
         throw new Error(`No valid 10-digit phone number for ${regObj.name || 'this participant'}.`);
       }
@@ -198,25 +226,41 @@ export async function manage(cx, id){
       if(!regObj.id){
         localMail = M.recordLocalMailSent(h.id, { to: '', toName: targetReg.name, phone: ph, kind, roundName: roundVal, subject: mail.subject, body: mail.body, note, channel: 'whatsapp', byName: org.name });
       }
-      return { ok: true, mode: 'whatsapp', mail };
+      return { ok: true, mode: 'whatsapp', mail, qrAttached: !!qrAsset, qrCopied };
     }
 
     if(channel === 'gmail'){
       const em = regObj.email || targetReg.email || '';
       if(!em || !em.includes('@')) throw new Error(`No valid email address for ${regObj.name || 'this participant'}.`);
+      let qrCopied = false;
+      if(qrAsset?.cardPng){
+        qrCopied = await M.copyPngDataUrlToClipboard(qrAsset.cardPng).catch(() => false);
+        M.downloadDataUrlPng(qrAsset.cardPng, qrAsset.filename);
+      }
       M.openMailClient(em, mail.subject, mail.body);
       await markRegSentLocally(regObj.id ? regObj : null, kind, 'gmail', mail, note, roundVal);
       if(!regObj.id){
         localMail = M.recordLocalMailSent(h.id, { to: em, toName: targetReg.name, phone: targetReg.phone || '', kind, roundName: roundVal, subject: mail.subject, body: mail.body, note, channel: 'gmail', byName: org.name });
       }
-      return { ok: true, mode: 'gmail', mail };
+      return { ok: true, mode: 'gmail', mail, qrAttached: !!qrAsset, qrCopied };
     }
 
     // Platform auto-email via Cloud Function
     if(!regObj.id) throw new Error('Platform auto-email works for registered teams. Switch this external recipient to Gmail or WhatsApp.');
-    await C.notifyTeam(regObj.id, kind, note, roundVal, { scheduleText, meetLink, customSubject });
+    await C.notifyTeam(
+      regObj.id,
+      kind,
+      note,
+      roundVal,
+      {
+        scheduleText,
+        meetLink,
+        customSubject,
+        ...(qrAsset?.emailPng ? { qrToken: qrAsset.token, qrDataUrl: qrAsset.emailPng } : {})
+      }
+    );
     await markRegSentLocally(regObj, kind, 'platform', mail, note, roundVal);
-    return { ok: true, mode: 'platform', mail };
+    return { ok: true, mode: 'platform', mail, qrAttached: !!qrAsset };
   }
 
   const filtered = () => {
@@ -1178,24 +1222,28 @@ export async function manage(cx, id){
     });
   }
 
-  function getMailerPreviewData(){
+  function getMailerPreviewContext(){
     const first = mailer.queue.find(x => !x.sent) || mailer.queue[0] || regs[0] || { name: 'Team Leader', email: 'team@example.com', teamMode: 'team', teamName: 'Sample Team' };
     const regObj = first.reg || (first.regId ? regs.find(r => r.id === first.regId) : first) || first;
-    return M.buildHackathonEmail(mailer.kind, {
-      hackathon: h,
-      hackathonId: h.id,
-      reg: regObj,
-      round: mailer.roundName,
-      note: mailer.note,
-      scheduleText: mailer.scheduleText || defaultScheduleForKind(mailer.kind, mailer.roundName),
-      meetLink: mailer.meetLink,
-      customSubject: mailer.customSubject,
-      org,
-      testMeta: meta,
-      att: regObj?.uid ? attOf(regObj.uid) : null,
-      sub: regObj?.uid ? subOf(regObj.uid) : null
-    });
+    return {
+      regObj,
+      mail: M.buildHackathonEmail(mailer.kind, {
+        hackathon: h,
+        hackathonId: h.id,
+        reg: regObj,
+        round: mailer.roundName,
+        note: mailer.note,
+        scheduleText: mailer.scheduleText || defaultScheduleForKind(mailer.kind, mailer.roundName),
+        meetLink: mailer.meetLink,
+        customSubject: mailer.customSubject,
+        org,
+        testMeta: meta,
+        att: regObj?.uid ? attOf(regObj.uid) : null,
+        sub: regObj?.uid ? subOf(regObj.uid) : null
+      })
+    };
   }
+  const getMailerPreviewData = () => getMailerPreviewContext().mail;
 
   function mailTab(){
     syncQueueSentFlags();
@@ -1330,6 +1378,19 @@ export async function manage(cx, id){
             </div>
           </div>
           <pre class="mb hk-mailpre" id="mtPrevBody">${esc(mailer.previewMode === 'whatsapp' ? prev.whatsappText : prev.body)}</pre>
+          <div id="mtPrevQrBox" class="${mailer.kind === 'venue_pass' ? '' : 'hk-hidden'}" style="margin:0 14px 12px;padding:12px;border-radius:12px;background:#f4fbf7;border:1.5px dashed #178a54;display:${mailer.kind === 'venue_pass' ? 'flex' : 'none'};align-items:center;gap:14px;flex-wrap:wrap">
+            <img id="mtPrevQrImg" alt="Venue QR Pass" style="width:112px;height:112px;border-radius:8px;background:#fff;padding:6px;border:1px solid #d1fae5;object-fit:contain">
+            <div style="flex:1;min-width:190px">
+              <div class="hk-xs" style="color:#0c5535;font-weight:700;text-transform:uppercase;letter-spacing:.08em">Attached Venue QR Pass Image</div>
+              <div id="mtPrevQrMeta" class="hk-sm" style="margin:2px 0 4px;font-weight:600;color:#0f172a">Preparing pass…</div>
+              <code id="mtPrevQrCode" class="hk-xs" style="display:inline-block;padding:2px 7px;border-radius:6px;background:#e6f6ee;color:#0c5535;word-break:break-all"></code>
+              <div class="hk-xs hk-muted" style="margin:4px 0 8px">Auto Email attaches this QR inline &amp; as PNG. Gmail/WhatsApp also downloads &amp; copies the QR card for quick attachment.</div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap">
+                <button type="button" class="hk-btn sm primary" data-mqr-dl><i data-lucide="download"></i>Download QR Pass</button>
+                <button type="button" class="hk-btn sm" data-mqr-copy><i data-lucide="copy"></i>Copy QR Image</button>
+              </div>
+            </div>
+          </div>
           <div class="ms hk-xs">From: <b>team@campusconnectone.online</b> (Auto) or your Gmail · Replies to: <b>${esc(org.email || 'host email')}</b> · Auto-includes portal links &amp; team context.</div>
         </div>
       </div>
@@ -1919,6 +1980,11 @@ export async function manage(cx, id){
         const teamLabel = res.reg.teamMode === 'solo' ? res.reg.name : (res.reg.teamName || res.reg.name);
         if(resEl) resEl.innerHTML = `<div class="hk-msg ok"><i data-lucide="badge-check"></i><span>Verified ✓ <b>${esc(teamLabel)}</b> (${esc(names)}) at ${esc(C.fmtSec(res.verifiedAtMs))}</span></div>`;
         icons(resEl);
+        try {
+          if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+            navigator.vibrate([80, 40, 80]);
+          }
+        } catch {}
         toast(`Checked in ${teamLabel}`);
         paint();
       } catch(err){
@@ -2039,11 +2105,28 @@ export async function manage(cx, id){
     });
   }
 
+  let mtQrSeq = 0, lastMtQrPass = null;
   const updateMailerPreviewDom = () => {
-    const prev = getMailerPreviewData();
-    const sEl = $('#mtPrevSubj'), bEl = $('#mtPrevBody');
+    const { regObj, mail: prev } = getMailerPreviewContext();
+    const sEl = $('#mtPrevSubj'), bEl = $('#mtPrevBody'), qrBox = $('#mtPrevQrBox');
     if(sEl) sEl.textContent = prev.subject;
     if(bEl) bEl.textContent = mailer.previewMode === 'whatsapp' ? prev.whatsappText : prev.body;
+    if(qrBox){
+      const isVp = mailer.kind === 'venue_pass';
+      qrBox.classList.toggle('hk-hidden', !isVp);
+      qrBox.style.display = isVp ? 'flex' : 'none';
+      if(isVp){
+        const seq = ++mtQrSeq;
+        buildVenuePassAsset(regObj, { roundVal: mailer.roundName, meetLink: mailer.meetLink }).then(asset => {
+          if(seq !== mtQrSeq) return;
+          lastMtQrPass = asset;
+          const img = $('#mtPrevQrImg'), mEl = $('#mtPrevQrMeta'), cEl = $('#mtPrevQrCode');
+          if(img) img.src = asset.rawQr;
+          if(mEl) mEl.textContent = `${regObj?.name || 'Participant'}${regObj?.teamMode !== 'solo' && regObj?.teamName ? ` · Team ${regObj.teamName}` : ''}${asset.isReal ? '' : ' (Sample preview)'}`;
+          if(cEl) cEl.textContent = asset.token;
+        }).catch(() => {});
+      }
+    }
   };
 
   const renderActiveTab = () => {
@@ -2085,6 +2168,7 @@ export async function manage(cx, id){
       <div class="hk-tabs" role="tablist">${[['regs', 'users', `Registrations (${regs.length})`], ['subs', 'trophy', `Review Submissions (${subs.length})`], ['test', 'clipboard-check', 'Test'], ['next', 'rocket', 'Next Step & Winners'], ['mail', 'mail', `Mailer & Outreach`], ['qa', 'help-circle', `Q&A (${questionsList.length})`], ['judges', 'scale', `Judges${jgCnt ? ` (${jgCnt})` : ''}`], ['volunteers', 'user-check', `Volunteers${volCnt ? ` (${volCnt})` : ''}`], ['certs', 'award', `Certificates${issuedCount ? ` (${issuedCount})` : ''}`]].map(([k, ic, l]) => `<button type="button" class="${tab === k ? 'on' : ''}" data-tab="${k}" role="tab" aria-selected="${tab === k ? 'true' : 'false'}"><i data-lucide="${ic}"></i>${l}</button>`).join('')}</div>
       <div id="tabBody">${renderActiveTab()}</div></div>`;
     icons();
+    if(tab === 'mail') updateMailerPreviewDom();
     try { bindNextTabForms(); } catch(err){ console.error('[HK Manage] Form bind error:', err); }
     try { bindCertTabForms(); } catch(err){ console.error('[HK Manage] Cert bind error:', err); }
   };
@@ -2095,6 +2179,7 @@ export async function manage(cx, id){
       const k = document.activeElement?.id, pos = document.activeElement?.selectionStart;
       b.innerHTML = renderActiveTab();
       icons();
+      if(tab === 'mail') updateMailerPreviewDom();
       try { bindNextTabForms(); } catch(err){ console.error('[HK Manage] Form bind error:', err); }
       try { bindCertTabForms(); } catch(err){ console.error('[HK Manage] Cert bind error:', err); }
       if(k){ const el = $('#' + k); el?.focus(); try { el.setSelectionRange(pos, pos); } catch {} }
@@ -2174,6 +2259,19 @@ export async function manage(cx, id){
           </div>
         </div>
         <pre class="mb hk-mailpre" id="pBody"></pre>
+        <div id="pQrBox" class="hk-hidden" style="margin:0 14px 12px;padding:12px;border-radius:12px;background:#f4fbf7;border:1.5px dashed #178a54;display:none;align-items:center;gap:14px;flex-wrap:wrap">
+          <img id="pQrImg" alt="Venue QR Pass" style="width:104px;height:104px;border-radius:8px;background:#fff;padding:6px;border:1px solid #d1fae5;object-fit:contain">
+          <div style="flex:1;min-width:190px">
+            <div class="hk-xs" style="color:#0c5535;font-weight:700;text-transform:uppercase;letter-spacing:.08em">Attached Venue QR Pass Image</div>
+            <div id="pQrMeta" class="hk-sm" style="margin:2px 0 4px;font-weight:600;color:#0f172a">Preparing pass…</div>
+            <code id="pQrCode" class="hk-xs" style="display:inline-block;padding:2px 7px;border-radius:6px;background:#e6f6ee;color:#0c5535;word-break:break-all"></code>
+            <div class="hk-xs hk-muted" style="margin:4px 0 8px">Auto Email sends this QR inline &amp; as PNG attachment. Gmail/WhatsApp also downloads &amp; copies the pass image.</div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <button type="button" class="hk-btn sm primary" id="pQrDl"><i data-lucide="download"></i>Download QR Pass</button>
+              <button type="button" class="hk-btn sm" id="pQrCopy"><i data-lucide="copy"></i>Copy QR Image</button>
+            </div>
+          </div>
+        </div>
         <div class="ms hk-xs">From <b>team@campusconnectone.online</b> · Reply-to <b>${esc(org.email || 'host email')}</b> · Auto-logged to team dashboard.</div>
       </div>
 
@@ -2189,7 +2287,7 @@ export async function manage(cx, id){
     </form>`, { wide: true, onMount(b, close){
       const k = $('#mk', b), rd = $('#mRd', b), sc = $('#mSc', b), mt = $('#mMeet', b), sb = $('#mSubj', b), n = $('#mNote', b);
       const btn = $('#mSend', b), gmailBtn = $('#mGmail', b), waBtn = $('#mWa', b);
-      let waMode = false;
+      let waMode = false, pQrSeq = 0, lastModalQr = null;
 
       const err = (m, showGmailFallback = false) => {
         const e = $('#mErr', b);
@@ -2232,6 +2330,25 @@ export async function manage(cx, id){
         if(sb) sb.placeholder = pr.subject;
         $('#pSubj', b).textContent = pr.subject;
         $('#pBody', b).textContent = waMode ? pr.whatsappText : pr.body;
+
+        const qrBox = $('#pQrBox', b);
+        if(qrBox){
+          const isVp = kv === 'venue_pass';
+          qrBox.classList.toggle('hk-hidden', !isVp);
+          qrBox.style.display = isVp ? 'flex' : 'none';
+          if(isVp){
+            const targetReg = one || targets[0];
+            const seq = ++pQrSeq;
+            buildVenuePassAsset(targetReg, { roundVal: rd?.value || '', meetLink: mt?.value || '' }).then(asset => {
+              if(seq !== pQrSeq) return;
+              lastModalQr = asset;
+              const img = $('#pQrImg', b), mEl = $('#pQrMeta', b), cEl = $('#pQrCode', b);
+              if(img) img.src = asset.rawQr;
+              if(mEl) mEl.textContent = `${targetReg?.name || 'Participant'}${targetReg?.teamMode !== 'solo' && targetReg?.teamName ? ` · Team ${targetReg.teamName}` : ''}`;
+              if(cEl) cEl.textContent = asset.token;
+            }).catch(() => {});
+          }
+        }
       };
 
       $('#cmTpls', b).onclick = ev => {
@@ -2258,6 +2375,19 @@ export async function manage(cx, id){
         try { await navigator.clipboard.writeText(`Subject: ${pr.subject}\n\n${pr.body}`); toast('Email copied to clipboard'); }
         catch { toast('Could not copy', 'error'); }
       };
+      const pQrDl = $('#pQrDl', b), pQrCopy = $('#pQrCopy', b);
+      if(pQrDl) pQrDl.onclick = async () => {
+        const targetReg = one || targets[0];
+        const asset = lastModalQr || await buildVenuePassAsset(targetReg, { roundVal: rd?.value || '', meetLink: mt?.value || '' });
+        if(M.downloadDataUrlPng(asset.cardPng, asset.filename)) toast('Venue QR Pass image downloaded');
+        else toast('Could not download QR Pass image', 'error');
+      };
+      if(pQrCopy) pQrCopy.onclick = async () => {
+        const targetReg = one || targets[0];
+        const asset = lastModalQr || await buildVenuePassAsset(targetReg, { roundVal: rd?.value || '', meetLink: mt?.value || '' });
+        const copied = await M.copyPngDataUrlToClipboard(asset.cardPng);
+        toast(copied ? 'Venue QR Pass image copied — paste into Gmail or WhatsApp!' : 'Clipboard image copy unsupported here; use Download QR Pass instead.', copied ? 'success' : 'info');
+      };
       [rd, sc, mt, sb, n].forEach(el => { if(el) el.oninput = el.onchange = refresh; });
       refresh();
 
@@ -2266,11 +2396,11 @@ export async function manage(cx, id){
           err('');
           if(k.value === 'custom' && n.value.trim().length < 3) return err('Write your message for a custom email first.');
           try {
-            await sendOne(one, { kind: k.value, note: n.value.trim(), roundVal: rd?.value || '', scheduleText: sc?.value.trim() || '', meetLink: mt?.value.trim() || '', customSubject: sb?.value.trim() || '', channel: 'gmail' });
+            const res = await sendOne(one, { kind: k.value, note: n.value.trim(), roundVal: rd?.value || '', scheduleText: sc?.value.trim() || '', meetLink: mt?.value.trim() || '', customSubject: sb?.value.trim() || '', channel: 'gmail' });
             refresh();
             gmailBtn.classList.add('sent');
             gmailBtn.querySelector('span').textContent = 'Gmail Opened · Sent ✓';
-            toast(`Opened email & marked sent for ${one.name}`);
+            toast(res?.qrAttached ? `Opened Gmail for ${one.name} — QR Pass PNG downloaded${res.qrCopied ? ' & copied' : ''} to attach!` : `Opened email & marked sent for ${one.name}`);
             redrawRows(); paint();
           } catch(e){ err(e.message); }
         };
@@ -2280,11 +2410,11 @@ export async function manage(cx, id){
           err('');
           if(k.value === 'custom' && n.value.trim().length < 3) return err('Write your message for a custom email first.');
           try {
-            await sendOne(one, { kind: k.value, note: n.value.trim(), roundVal: rd?.value || '', scheduleText: sc?.value.trim() || '', meetLink: mt?.value.trim() || '', customSubject: sb?.value.trim() || '', channel: 'whatsapp' });
+            const res = await sendOne(one, { kind: k.value, note: n.value.trim(), roundVal: rd?.value || '', scheduleText: sc?.value.trim() || '', meetLink: mt?.value.trim() || '', customSubject: sb?.value.trim() || '', channel: 'whatsapp' });
             refresh();
             waBtn.classList.add('sent');
             waBtn.querySelector('span').textContent = 'WhatsApp Sent ✓';
-            toast(`Opened WhatsApp for ${one.name}`);
+            toast(res?.qrAttached ? `Opened WhatsApp for ${one.name} — QR Pass PNG downloaded${res.qrCopied ? ' & copied' : ''} to attach!` : `Opened WhatsApp for ${one.name}`);
             redrawRows(); paint();
           } catch(e){ err(e.message); }
         };
@@ -3512,9 +3642,11 @@ export async function manage(cx, id){
       if(mailer.kind === 'custom' && mailer.note.trim().length < 3) return toast('Write a custom note (3+ chars) first.', 'error');
       qsend.disabled = true;
       try {
-        await sendOne(item, { kind: mailer.kind, note: mailer.note.trim(), roundVal: mailer.roundName, scheduleText: mailer.scheduleText.trim(), meetLink: mailer.meetLink.trim(), customSubject: mailer.customSubject.trim(), channel: item.channel });
+        const res = await sendOne(item, { kind: mailer.kind, note: mailer.note.trim(), roundVal: mailer.roundName, scheduleText: mailer.scheduleText.trim(), meetLink: mailer.meetLink.trim(), customSubject: mailer.customSubject.trim(), channel: item.channel });
         item.sent = true; item.sentCount = (item.sentCount || 0) + 1;
-        toast(`Sent to ${item.name}`);
+        toast(res?.qrAttached && item.channel !== 'platform'
+          ? `Sent to ${item.name} — QR Pass PNG downloaded${res.qrCopied ? ' & copied' : ''} to attach!`
+          : `Sent to ${item.name}`);
         paint();
       } catch(err){ toast(err.message, 'error'); qsend.disabled = false; }
       return;
@@ -3524,9 +3656,11 @@ export async function manage(cx, id){
       if(!next) return toast('All queued recipients are already marked sent!', 'info');
       if(mailer.kind === 'custom' && mailer.note.trim().length < 3) return toast('Write a custom note (3+ chars) first.', 'error');
       try {
-        await sendOne(next, { kind: mailer.kind, note: mailer.note.trim(), roundVal: mailer.roundName, scheduleText: mailer.scheduleText.trim(), meetLink: mailer.meetLink.trim(), customSubject: mailer.customSubject.trim(), channel: next.channel });
+        const res = await sendOne(next, { kind: mailer.kind, note: mailer.note.trim(), roundVal: mailer.roundName, scheduleText: mailer.scheduleText.trim(), meetLink: mailer.meetLink.trim(), customSubject: mailer.customSubject.trim(), channel: next.channel });
         next.sent = true; next.sentCount = (next.sentCount || 0) + 1;
-        toast(`Sent to ${next.name}`);
+        toast(res?.qrAttached && next.channel !== 'platform'
+          ? `Sent to ${next.name} — QR Pass PNG downloaded${res.qrCopied ? ' & copied' : ''} to attach!`
+          : `Sent to ${next.name}`);
         paint();
       } catch(err){ toast(err.message, 'error'); }
       return;
@@ -3551,6 +3685,20 @@ export async function manage(cx, id){
     if(t.closest('[data-mcopy]')){
       const pr = getMailerPreviewData();
       try { await navigator.clipboard.writeText(`Subject: ${pr.subject}\n\n${pr.body}`); toast('Copied email preview'); } catch { toast('Copy failed', 'error'); }
+      return;
+    }
+    if(t.closest('[data-mqr-dl]')){
+      const { regObj } = getMailerPreviewContext();
+      const asset = lastMtQrPass || await buildVenuePassAsset(regObj, { roundVal: mailer.roundName, meetLink: mailer.meetLink });
+      if(M.downloadDataUrlPng(asset.cardPng, asset.filename)) toast('Venue QR Pass image downloaded');
+      else toast('Could not download QR Pass image', 'error');
+      return;
+    }
+    if(t.closest('[data-mqr-copy]')){
+      const { regObj } = getMailerPreviewContext();
+      const asset = lastMtQrPass || await buildVenuePassAsset(regObj, { roundVal: mailer.roundName, meetLink: mailer.meetLink });
+      const copied = await M.copyPngDataUrlToClipboard(asset.cardPng);
+      toast(copied ? 'Venue QR Pass image copied — paste into Gmail or WhatsApp!' : 'Clipboard image copy unsupported here; use Download QR Pass instead.', copied ? 'success' : 'info');
       return;
     }
     const rs = t.closest('[data-resend]');

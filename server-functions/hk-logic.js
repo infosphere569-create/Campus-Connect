@@ -16,9 +16,9 @@ async function isStaff(db, uid) { const u = await getDoc(db, "users", uid); retu
 // status -> email kind for automatic status emails
 const STATUS_KIND = { shortlisted: "shortlisted", selected: "selected", waitlisted: "waitlisted", rejected: "rejected" };
 
-async function deliver({ db, send, now, hk, reg, kind, note, roundName, scheduleText, meetLink, customSubject, by, auto }) {
-  const mail = renderEmail(kind, { hackathon: hk, hackathonId: hk.id, reg, round: roundName, note, scheduleText, meetLink, customSubject });
-  await send({ to: reg.email, subject: mail.subject, html: mail.html, text: mail.text, replyTo: (hk.organiser && hk.organiser.email) || hk.contactEmail || undefined });
+async function deliver({ db, send, now, hk, reg, kind, note, roundName, scheduleText, meetLink, customSubject, qrToken, qrDataUrl, by, auto }) {
+  const mail = renderEmail(kind, { hackathon: hk, hackathonId: hk.id, reg, round: roundName, note, scheduleText, meetLink, customSubject, qrToken, qrDataUrl });
+  await send({ to: reg.email, subject: mail.subject, html: mail.html, text: mail.text, replyTo: (hk.organiser && hk.organiser.email) || hk.contactEmail || undefined, ...(mail.attachments ? { attachments: mail.attachments } : {}) });
   await db.collection("hkMailLog").add({ hackathonId: hk.id, hostUid: hk.hostUid, registrationId: reg.id, to: reg.email, toName: reg.name || "", teamName: reg.teamName || "", kind, roundName: roundName || "", note: clean(note, 300), subject: mail.subject, channel: "platform", by: by || "system", auto: !!auto, createdAtMs: now });
   const prevSent = (reg.mailSent && typeof reg.mailSent === "object") ? reg.mailSent : {};
   await db.collection("hkRegistrations").doc(reg.id).update({
@@ -59,11 +59,15 @@ async function notifyTeamCore({ db, send, now = Date.now(), auth, data }) {
   const customSubject = clean(d.customSubject, 140);
   const scheduleText = clean(d.scheduleText, 140);
   const meetLink = clean(d.meetLink, 300);
+  const qrToken = clean(d.qrToken, 220);
+  const qrDataUrl = (typeof d.qrDataUrl === "string" && /^data:image\/png;base64,[A-Za-z0-9+/=]{20,240000}$/.test(d.qrDataUrl.trim()))
+    ? d.qrDataUrl.trim()
+    : "";
   if (kind === "custom" && note.length < 3) throw new HkError("invalid-argument", "Write your message for a custom email.");
   const names = (hk.rounds || []).map(r => r.name);
   const reqRound = clean(d.roundName, 80);
   const roundName = names.includes(reqRound) ? reqRound : (reqRound || (hk.rounds || [])[Math.min(reg.stage || 0, Math.max(0, names.length - 1))]?.name || "");
-  await deliver({ db, send, now, hk, reg, kind, note, roundName, scheduleText, meetLink, customSubject, by: auth.uid, auto: false });
+  await deliver({ db, send, now, hk, reg, kind, note, roundName, scheduleText, meetLink, customSubject, qrToken, qrDataUrl, by: auth.uid, auto: false });
   return { ok: true, to: mask(reg.email), kind };
 }
 
