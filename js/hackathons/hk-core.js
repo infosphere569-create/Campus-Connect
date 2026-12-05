@@ -370,7 +370,7 @@ export function locateGps(){
       const p = { lat: pos.coords.latitude, lng: pos.coords.longitude, accuracy: pos.coords.accuracy };
       const place = await reverseGeocode(p);
       res(saveLocation({ ...p, ...place, source: 'gps' }));
-    }, err => rej(new Error(err.code === 1 ? 'Location permission denied. Pick your city manually.' : 'Could not detect your location.')),
+    }, err => rej(new Error(err.code === 1 ? 'Location permission denied. Please allow location access in your browser settings (click the lock/site settings icon in your address bar), or pick your city manually below.' : 'Could not detect your location. Please pick your city manually.')),
     { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 });
   });
 }

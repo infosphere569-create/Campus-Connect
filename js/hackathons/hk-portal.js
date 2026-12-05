@@ -77,15 +77,36 @@ if(localStorage.getItem('hk-collapsed')) app.classList.add('collapsed');
 const locLabel = () => S.loc ? `${S.loc.city}${S.loc.state ? ', ' + S.loc.state : ''}` : 'Set your location';
 function locChip(){ return `<button class="hk-chip btn" data-act="loc" aria-label="Change location"><i data-lucide="map-pin"></i>${esc(locLabel())}<i data-lucide="chevron-down"></i></button>`; }
 function locModal(){
+  const popularCities = ['Delhi', 'Mumbai', 'Bengaluru', 'Hyderabad', 'Pune', 'Chennai', 'Kolkata', 'Ahmedabad'];
   modal('Your location', `<div class="hk-form">
-    <p class="hk-muted hk-sm">We use this only to rank hackathons by distance. It is never shown to other users.</p>
-    <button class="hk-btn primary block" id="gps"><i data-lucide="crosshair"></i>Use my current location</button>
-    <div class="hk-divider">or choose a city</div>
-    <div class="hk-field"><input class="hk-input" id="cityIn" list="hkCities" placeholder="Type your city" autocomplete="off"><datalist id="hkCities">${Object.keys(C.CITIES).map(c => `<option value="${c}">`).join('')}</datalist></div>
-    <button class="hk-btn block" id="setCity">Use this city</button></div>`, { onMount(b, close){
+    <p class="hk-muted hk-sm">We use your location only to rank nearby hackathons by distance. If location permission is blocked, you can easily pick your city below or enable location in your browser settings (click the lock/site settings icon next to the URL address bar).</p>
+    <button class="hk-btn primary block" id="gps"><i data-lucide="crosshair"></i>Allow / Use my current location</button>
+    <div class="hk-divider">or pick popular city</div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">
+      ${popularCities.map(c => `<button type="button" class="hk-chip btn" data-citypick="${esc(c)}">${esc(c)}</button>`).join('')}
+    </div>
+    <div class="hk-field"><input class="hk-input" id="cityIn" list="hkCities" placeholder="Type any other city" autocomplete="off"><datalist id="hkCities">${Object.keys(C.CITIES).map(c => `<option value="${c}">`).join('')}</datalist></div>
+    <button class="hk-btn block" id="setCity">Use selected city</button></div>`, { onMount(b, close){
     const done = l => { S.loc = l; close(); toast(`Location set to ${l.city}`); route(); };
-    $('#gps', b).onclick = async e => { const bt = e.currentTarget; bt.disabled = true; bt.innerHTML = '<span class="hk-spin"></span> Detecting…'; try { done(await C.locateGps()); } catch(err){ toast(err.message, 'error'); bt.disabled = false; bt.innerHTML = '<i data-lucide="crosshair"></i>Use my current location'; icons(); } };
-    $('#setCity', b).onclick = () => { const l = C.locateCity($('#cityIn', b).value); l ? done(l) : toast('City not found. Pick one from the list.', 'error'); };
+    $('#gps', b).onclick = async e => {
+      const bt = e.currentTarget; bt.disabled = true; bt.innerHTML = '<span class="hk-spin"></span> Requesting permission…';
+      try {
+        done(await C.locateGps());
+      } catch(err){
+        toast(err.message, 'error');
+        bt.disabled = false;
+        bt.innerHTML = '<i data-lucide="crosshair"></i>Allow / Use my current location';
+        icons();
+      }
+    };
+    $$('[data-citypick]', b).forEach(btn => btn.onclick = () => {
+      const l = C.locateCity(btn.dataset.citypick);
+      if(l) done(l);
+    });
+    $('#setCity', b).onclick = () => {
+      const l = C.locateCity($('#cityIn', b).value);
+      l ? done(l) : toast('City not found. Pick one from the list.', 'error');
+    };
   } });
 }
 
