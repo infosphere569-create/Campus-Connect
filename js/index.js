@@ -6,7 +6,7 @@ import { subscribeNewsletter } from './services.js';
 import { toast } from './utils.js';
 import { initChatbot } from './chatbot.js';
 import { auth, db, functions, isFirebaseConfigured } from './firebase.js';
-import { doc, getDoc, getDocFromCache, collection, query, where, getCountFromServer } from 'https://www.gstatic.com/firebasejs/12.2.1/firebase-firestore.js';
+import { doc, getDoc, getDocFromCache, getDocs, collection, query, where, limit, getCountFromServer } from 'https://www.gstatic.com/firebasejs/12.2.1/firebase-firestore.js';
 import { httpsCallable } from 'https://www.gstatic.com/firebasejs/12.2.1/firebase-functions.js';
 import { initQuickRsvp, hydrateQuickRsvpButtons } from './quick-rsvp.js';
 import './pwa.js';
@@ -25,15 +25,28 @@ if (root) {
 const liveStatsState = {
   data: {},
   inView: false,
-  animatedKeys: new Set(),
+  settled: false,
+  animatedKeys: {},
 };
 
-function animateCounter(el, target, duration = 1200) {
+function formatMilestonePlus(n) {
+  const num = Math.max(0, Math.round(Number(n) || 0));
+  if (num <= 0) return { target: 0, suffix: '' };
+  if (num < 7) return { target: num, suffix: '+' };
+  if (num < 15) return { target: 10, suffix: '+' };
+  if (num < 85) return { target: Math.round(num / 10) * 10, suffix: '+' };
+  if (num < 125) return { target: 100, suffix: '+' };
+  if (num < 950) return { target: Math.round(num / 50) * 50, suffix: '+' };
+  if (num < 10000) return { target: Math.round(num / 100) * 100, suffix: '+' };
+  return { target: Math.round(num / 1000) * 1000, suffix: '+' };
+}
+
+function animateCounter(el, target, duration = 1200, suffix = '') {
   if (!el || typeof target !== 'number' || !Number.isFinite(target)) return;
 
   // Respect user preference for reduced motion
   if (typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-    el.textContent = target.toLocaleString('en-IN');
+    el.textContent = target.toLocaleString('en-IN') + (target > 0 ? suffix : '');
     return;
   }
 
@@ -49,12 +62,12 @@ function animateCounter(el, target, duration = 1200) {
     const elapsed = now - start;
     const progress = Math.min(1, Math.max(0, elapsed / duration));
     const val = Math.round(easeOutQuart(progress) * target);
-    el.textContent = val.toLocaleString('en-IN');
+    el.textContent = val.toLocaleString('en-IN') + (progress >= 1 ? suffix : '');
 
     if (progress < 1) {
       requestAnimationFrame(tick);
     } else {
-      el.textContent = target.toLocaleString('en-IN');
+      el.textContent = target.toLocaleString('en-IN') + suffix;
     }
   };
 
@@ -66,27 +79,31 @@ function triggerStatsAnimation() {
   const els = [...document.querySelectorAll('[data-live-stat]')];
   els.forEach((el, index) => {
     const key = el.getAttribute('data-live-stat');
-    const val = liveStatsState.data[key];
-    if (typeof val === 'number' && Number.isFinite(val)) {
-      if (liveStatsState.animatedKeys.has(key)) return;
-      liveStatsState.animatedKeys.add(key);
-      // Staggered roll-in across the cards for visual polish
-      setTimeout(() => {
-        animateCounter(el, val, 1200);
-      }, index * 90);
+    const raw = liveStatsState.data[key];
+    if (typeof raw !== 'number' || !Number.isFinite(raw)) {
+      if (liveStatsState.settled) el.textContent = '0';
+      return;
     }
+    if (raw === 0 && !liveStatsState.settled) return;
+    let target = raw;
+    let suffix = '';
+    if (key === 'students' || (key === 'clubs' && raw >= 7) || (key === 'resolvedIssues' && raw >= 7)) {
+      const m = formatMilestonePlus(raw);
+      target = m.target;
+      suffix = m.suffix;
+    }
+    const sig = `${target}${suffix}`;
+    if (liveStatsState.animatedKeys[key] === sig) return;
+    liveStatsState.animatedKeys[key] = sig;
+    // Staggered roll-in across the cards for visual polish
+    setTimeout(() => {
+      animateCounter(el, target, 1200, suffix);
+    }, index * 90);
   });
 }
 
 function initLiveStatsScrollTrigger() {
   const statsSection = document.getElementById('live-stats') || document.querySelector('.live-stats-section') || document.querySelector('[data-live-stat]')?.closest('section');
-
-  // Prime any stat elements to 0
-  document.querySelectorAll('[data-live-stat]').forEach((el) => {
-    if (!el.textContent || el.textContent.trim() === '—' || el.textContent.trim() === '') {
-      el.textContent = '0';
-    }
-  });
 
   if (!statsSection) {
     liveStatsState.inView = true;
@@ -137,13 +154,29 @@ async function loadLandingStats() {
     } catch {}
     if (online) {
       try {
-        const hkCount = (await getCountFromServer(query(collection(db, 'hkHackathons'), where('status', '==', 'approved')))).data().count;
-        if (typeof hkCount === 'number') stats.hackathons = Math.max(stats.hackathons || 0, hkCount);
-      } catch {}
+        const hkSnap = await getDocs(query(collection(db, 'hkHackathons'), where('status', '==', 'approved'), limit(300)));
+        const hackCount = hkSnap.size;
+        let regTotal = 0;
+        const clubSet = new Set();
+        hkSnap.forEach((d) => {
+          const data = d.data() || {};
+          regTotal += Math.max(0, Number(data.regCount) || 0);
+          const clubName = String(data.organiser?.org || data.hostName || data.brandName || data.college || '').trim().toLowerCase();
+          if (clubName) clubSet.add(clubName);
+        });
+        stats.hackathons = Math.max(Number(stats.hackathons) || 0, hackCount);
+        stats.students = Math.max(Number(stats.students) || 0, regTotal);
+        stats.clubs = Math.max(Number(stats.clubs) || 0, clubSet.size);
+      } catch {
+        try {
+          const hkCount = (await getCountFromServer(query(collection(db, 'hkHackathons'), where('status', '==', 'approved')))).data().count;
+          if (typeof hkCount === 'number') stats.hackathons = Math.max(Number(stats.hackathons) || 0, hkCount);
+        } catch {}
+      }
     }
   }
 
-  if (online && functions && (stats.students == null || stats.clubs == null || stats.resolvedIssues == null)) {
+  if (online && functions && (!stats.students || !stats.clubs || stats.resolvedIssues == null)) {
     try {
       const res = (await httpsCallable(functions, 'hkPublicStats')())?.data;
       if (res && typeof res === 'object') {
@@ -154,6 +187,7 @@ async function loadLandingStats() {
     } catch {}
   }
 
+  liveStatsState.settled = true;
   Object.assign(liveStatsState.data, stats);
   triggerStatsAnimation();
 }
