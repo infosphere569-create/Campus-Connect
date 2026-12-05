@@ -73,6 +73,16 @@ export const MAIL_TPLS = [
     supportsSchedule: false
   },
   {
+    key: 'venue_pass',
+    label: 'Venue QR Pass & Next Round Invite',
+    short: 'Venue Pass',
+    icon: 'qr-code',
+    tone: 'ok',
+    desc: 'Pass with direct venue QR access link to check in and unlock Next Round',
+    supportsRound: true,
+    supportsSchedule: true
+  },
+  {
     key: 'custom',
     label: 'Custom Organiser Message',
     short: 'Custom',
@@ -244,6 +254,34 @@ export function buildHackathonEmail(kind, ctx = {}) {
       '  3. Update your project deck / GitHub links on the dashboard if any improvements are needed.',
       '',
       'Wishing you the very best for this round!',
+      '',
+      sign
+    );
+  } else if (kind === 'venue_pass') {
+    subject = customSubj || `Your Venue QR Pass & Next Round Access — ${title}`;
+    heading = 'Venue QR Pass & Next Round Access';
+    L.push(
+      greet,
+      '',
+      `Your team has been shortlisted for ${roundName} in ${title}! Your official Venue Check-In QR Pass is ready.`,
+      '',
+      'Pass & Reporting Summary',
+      '------------------------',
+      `Hackathon     : ${title}`,
+      `Next Round    : ${roundName}`,
+      `Participant   : ${participant}${isTeam ? ` · Team "${reg.teamName}"` : ''}`,
+      `Venue / Mode  : ${venue}`,
+      `Schedule      : ${scheduleText || (curRoundObj?.startMs ? fmtLongDT(curRoundObj.startMs) : 'As listed on dashboard')}`
+    );
+    if (note) L.push('', 'Venue Instructions from Organiser', '----------------------------------', note);
+    L.push(
+      '',
+      'How to Check In & Unlock Next Round:',
+      `  1. Click your direct Venue Pass Portal link to open your dashboard instantly: ${portalUrl}`,
+      '  2. Show your Venue QR Pass at the offline venue check-in desk to our volunteer.',
+      '  3. Once scanned by the volunteer, your Next Round prototype submission unlocks automatically.',
+      '',
+      'See you at the venue!',
       '',
       sign
     );
