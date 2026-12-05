@@ -30,7 +30,7 @@ async function ensureAll(force){
   return S.all;
 }
 const enriched = () => C.enrich(S.all || [], { loc: S.loc, college: myCollege() });
-const active = list => list.filter(h => h._phase.key !== 'ended' && h._phase.key !== 'closed');
+const active = list => list.filter(h => ((h._phase || C.phase(h))?.key) !== 'ended' && ((h._phase || C.phase(h))?.key) !== 'closed');
 async function ensureRegs(force){ if(force || !S.regs) S.regs = await C.myRegistrations(S.user.uid); return S.regs; }
 async function ensureMine(force){ if(force || !S.mine) S.mine = await C.fetchMine(S.user.uid, S.user.email || ''); return S.mine; }
 const refreshMine = async () => { S.mine = null; return ensureMine(true); };
@@ -149,7 +149,7 @@ async function home(t){
   const activeRegs = regList.filter(r => {
     const h = hMap.get(r.hackathonId);
     if(!h) return false;
-    const ended = h._phase.key === 'ended' || h._phase.key === 'closed' || (h.endMs && now > h.endMs);
+    const ended = (h._phase || C.phase(h))?.key === 'ended' || (h._phase || C.phase(h))?.key === 'closed' || (h.endMs && now > h.endMs);
     return !ended;
   }).sort((a, b) => {
     const ha = hMap.get(a.hackathonId), hb = hMap.get(b.hackathonId);
@@ -253,7 +253,7 @@ async function home(t){
       }
       filtered = filtered.filter(h => h._dist != null && h.mode !== 'online').sort((a, b) => a._dist - b._dist);
     } else if(homeFilter === 'closing'){
-      filtered = filtered.filter(h => h._phase.key === 'closing').sort((a, b) => (a.regDeadlineMs || a.startMs) - (b.regDeadlineMs || b.startMs));
+      filtered = filtered.filter(h => (h._phase || C.phase(h))?.key === 'closing').sort((a, b) => (a.regDeadlineMs || a.startMs) - (b.regDeadlineMs || b.startMs));
     } else {
       // Default order: my campus first, then registration closing soonest
       filtered.sort((a, b) => (b._campus ? 1 : 0) - (a._campus ? 1 : 0) || (a.regDeadlineMs || a.startMs || 9e15) - (b.regDeadlineMs || b.startMs || 9e15));
@@ -308,7 +308,7 @@ async function explore(t){
     const f = S.f, q = f.q.toLowerCase();
     let l = all.filter(h => {
       if(f.savedOnly && !S.bookmarks.has(h.id)) return false;
-      const k = h._phase.key;
+      const k = (h._phase || C.phase(h))?.key;
       if(f.when === 'ended' ? !(k === 'ended' || k === 'closed') : (k === 'ended' || k === 'closed')) return false;
       if(f.when === 'open' && !['open', 'closing'].includes(k)) return false;
       if(f.when === 'live' && k !== 'live') return false;
