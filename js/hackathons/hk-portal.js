@@ -79,25 +79,58 @@ function locChip(){ return `<button class="hk-chip btn" data-act="loc" aria-labe
 function locModal(){
   const popularCities = ['Delhi', 'Mumbai', 'Bengaluru', 'Hyderabad', 'Pune', 'Chennai', 'Kolkata', 'Ahmedabad'];
   modal('Your location', `<div class="hk-form">
-    <p class="hk-muted hk-sm">We use your location only to rank nearby hackathons by distance. If location permission is blocked, you can easily pick your city below or enable location in your browser settings (click the lock/site settings icon next to the URL address bar).</p>
-    <button class="hk-btn primary block" id="gps"><i data-lucide="crosshair"></i>Allow / Use my current location</button>
+    <p class="hk-muted hk-sm">We use your location only to rank nearby hackathons by distance. Your exact coordinates stay on your device.</p>
+    <div id="gpsPermBox" class="hk-msg" style="margin:0"><i data-lucide="shield-check"></i><span>Tap Allow Location below and accept the device permission prompt.</span></div>
+    <button type="button" class="hk-btn primary block" id="gps"><i data-lucide="crosshair"></i>Allow / Use my current location</button>
     <div class="hk-divider">or pick popular city</div>
     <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">
       ${popularCities.map(c => `<button type="button" class="hk-chip btn" data-citypick="${esc(c)}">${esc(c)}</button>`).join('')}
     </div>
     <div class="hk-field"><input class="hk-input" id="cityIn" list="hkCities" placeholder="Type any other city" autocomplete="off"><datalist id="hkCities">${Object.keys(C.CITIES).map(c => `<option value="${c}">`).join('')}</datalist></div>
-    <button class="hk-btn block" id="setCity">Use selected city</button></div>`, { onMount(b, close){
-    const done = l => { S.loc = l; close(); toast(`Location set to ${l.city}`); route(); };
-    $('#gps', b).onclick = async e => {
-      const bt = e.currentTarget; bt.disabled = true; bt.innerHTML = '<span class="hk-spin"></span> Requesting permission…';
-      try {
-        done(await C.locateGps());
-      } catch(err){
-        toast(err.message, 'error');
-        bt.disabled = false;
-        bt.innerHTML = '<i data-lucide="crosshair"></i>Allow / Use my current location';
-        icons();
+    <button type="button" class="hk-btn block" id="setCity">Use selected city</button></div>`, { onMount(b, close){
+    const permBox = $('#gpsPermBox', b);
+    const gpsBtn = $('#gps', b);
+    const setPermNote = (tone, icon, html) => {
+      if(!permBox) return;
+      permBox.className = `hk-msg ${tone || ''}`.trim();
+      permBox.innerHTML = `<i data-lucide="${icon}"></i><div>${html}</div>`;
+      icons(permBox);
+    };
+    const renderPermState = state => {
+      const openLink = C.isInEmbeddedFrame()
+        ? ` <a href="${esc(location.href)}" target="_blank" rel="noopener noreferrer" style="font-weight:700;text-decoration:underline">Open in phone browser</a>`
+        : '';
+      if(state === 'granted'){
+        setPermNote('ok', 'badge-check', 'Location permission is allowed — tap below to detect your city.');
+      } else if(state === 'policy-blocked'){
+        setPermNote('warn', 'alert-triangle', `Phone location popup is blocked inside this embedded preview.${openLink} or pick your city below.`);
+      } else if(state === 'denied'){
+        setPermNote('warn', 'shield-alert', `Location is blocked in your phone or browser settings. Enable Location in browser site settings (lock/tune icon next to the URL) or pick your city below.${openLink}`);
+      } else if(state === 'insecure'){
+        setPermNote('err', 'lock', 'Location access requires HTTPS. Please pick your city below.');
+      } else {
+        setPermNote('', 'navigation', 'Tap <b>Allow / Use my current location</b> and tap <b>Allow</b> on your phone popup.');
       }
+    };
+    const unwatchPerm = C.watchPermissionState('geolocation', renderPermState);
+    const modalWrap = b.closest('.hk-modal-b');
+    $$('[data-x]', modalWrap || document).forEach(btn => btn.addEventListener('click', unwatchPerm, { once: true }));
+    const done = l => { unwatchPerm(); S.loc = l; close(); toast(`Location set to ${l.city}`); route(); };
+    gpsBtn.onclick = () => {
+      // Initiate Navigator geolocation synchronously inside click handler so phone OS prompt opens immediately
+      const req = C.locateGps({ highAccuracy: false });
+      gpsBtn.disabled = true;
+      gpsBtn.innerHTML = '<span class="hk-spin"></span> Requesting device permission…';
+      req.then(done).catch(err => {
+        const openLink = err?.inIframe
+          ? ` <a href="${esc(location.href)}" target="_blank" rel="noopener noreferrer" style="font-weight:700;text-decoration:underline">Open in phone browser</a>`
+          : '';
+        setPermNote('err', 'shield-alert', `${esc(err?.message || 'Could not detect your location.')}${openLink}`);
+        toast(err?.message || 'Could not detect location.', 'error');
+        gpsBtn.disabled = false;
+        gpsBtn.innerHTML = '<i data-lucide="crosshair"></i>Allow / Retry current location';
+        icons(gpsBtn);
+      });
     };
     $$('[data-citypick]', b).forEach(btn => btn.onclick = () => {
       const l = C.locateCity(btn.dataset.citypick);

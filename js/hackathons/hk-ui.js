@@ -231,8 +231,8 @@ export function bindReveal(root = document){
   const io = new IntersectionObserver(es => es.forEach(x => { if(x.isIntersecting){ x.target.classList.add('in'); io.unobserve(x.target); } }), { threshold: .12 });
   els.forEach(e => io.observe(e));
 }
-export function countUp(el, to, ms = 1100){
-  const start = performance.now(), f = t => { const p = Math.min(1, (t - start) / ms), e = 1 - Math.pow(1 - p, 3); el.textContent = Math.round(to * e).toLocaleString('en-IN'); if(p < 1) requestAnimationFrame(f); };
+export function countUp(el, to, ms = 1100, suffix = ''){
+  const start = performance.now(), f = t => { const p = Math.min(1, (t - start) / ms), e = 1 - Math.pow(1 - p, 3); el.textContent = Math.round(to * e).toLocaleString('en-IN') + (p >= 1 ? suffix : ''); if(p < 1) requestAnimationFrame(f); };
   requestAnimationFrame(f);
 }
 export function computeApplicationStatus({

@@ -345,10 +345,12 @@ function nearestKnownCity(p){
   return bd < 90 ? { city: best, state: CITIES[best][2] } : null;
 }
 async function reverseGeocode(p){
+  const ac = typeof AbortController === 'function' ? new AbortController() : null;
+  const timer = ac ? setTimeout(() => ac.abort(), 4000) : 0;
   try {
-    const r = await fetch(`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${p.lat}&longitude=${p.lng}&localityLanguage=en`);
+    const r = await fetch(`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${p.lat}&longitude=${p.lng}&localityLanguage=en`, { signal: ac?.signal });
     if(r.ok){ const j = await r.json(); const city = j.city || j.locality || ''; if(city) return { city, state: j.principalSubdivision || '' }; }
-  } catch {}
+  } catch {} finally { if(timer) clearTimeout(timer); }
   return nearestKnownCity(p) || { city: 'Your area', state: '' };
 }
 export async function forwardGeocode(q){
@@ -363,25 +365,150 @@ export function cachedLocation(){
   try { const g = JSON.parse(localStorage.getItem(GEO_KEY) || 'null'); return g && g.lat != null ? g : null; } catch { return null; }
 }
 export function saveLocation(g){ try { localStorage.setItem(GEO_KEY, JSON.stringify({ ...g, ts: Date.now() })); } catch {} return g; }
-export function locateGps(){
+
+/* ---------------- Navigator API permission handlers (camera & geolocation) ---------------- */
+export function isInEmbeddedFrame(){
+  try { return window.self !== window.top; } catch { return true; }
+}
+export function isFeaturePolicyAllowed(feature){
+  try {
+    const pol = document.permissionsPolicy || document.featurePolicy;
+    if(pol && typeof pol.allowsFeature === 'function'){
+      return pol.allowsFeature(feature) !== false;
+    }
+  } catch {}
+  return true;
+}
+export async function queryPermissionState(name){
+  if(typeof window !== 'undefined' && window.isSecureContext === false) return 'insecure';
+  if(!isFeaturePolicyAllowed(name)) return 'policy-blocked';
+  if(typeof navigator === 'undefined' || !navigator.permissions?.query) return 'unsupported';
+  try {
+    const status = await navigator.permissions.query({ name });
+    return status?.state || 'unsupported';
+  } catch {
+    return 'unsupported';
+  }
+}
+export function watchPermissionState(name, onChange){
+  let active = true;
+  let permStatus = null;
+  if(typeof window !== 'undefined' && window.isSecureContext === false){
+    onChange?.('insecure');
+    return () => { active = false; };
+  }
+  if(!isFeaturePolicyAllowed(name)){
+    onChange?.('policy-blocked');
+    return () => { active = false; };
+  }
+  if(typeof navigator !== 'undefined' && navigator.permissions?.query){
+    navigator.permissions.query({ name }).then(status => {
+      if(!active) return;
+      permStatus = status;
+      onChange?.(status.state, status);
+      status.onchange = () => { if(active) onChange?.(status.state, status); };
+    }).catch(() => { if(active) onChange?.('unsupported'); });
+  } else {
+    onChange?.('unsupported');
+  }
+  return () => {
+    active = false;
+    if(permStatus) try { permStatus.onchange = null; } catch {}
+  };
+}
+function makePermError(message, extra = {}){
+  const err = new Error(message);
+  Object.assign(err, extra);
+  return err;
+}
+export function requestCameraPermission({ facingMode = 'environment' } = {}){
+  if(typeof window !== 'undefined' && window.isSecureContext === false){
+    return Promise.reject(makePermError('Camera requires HTTPS on this device.', { permissionDenied: true, insecure: true }));
+  }
+  if(!isFeaturePolicyAllowed('camera')){
+    return Promise.reject(makePermError('Camera is blocked by the embedded view policy. Open this page directly in your mobile browser (Chrome or Safari).', { permissionDenied: true, policyBlocked: true, inIframe: isInEmbeddedFrame() }));
+  }
+  if(typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia){
+    return Promise.reject(makePermError('Camera API is unavailable on this browser — enter pass token manually below.', { unsupported: true }));
+  }
+  // Synchronous getUserMedia call preserves user gesture activation on iOS Safari & Android Chrome
+  return navigator.mediaDevices.getUserMedia({
+    video: { facingMode: { ideal: facingMode }, width: { ideal: 1280 }, height: { ideal: 720 } },
+    audio: false
+  }).catch(firstErr => {
+    const name = String(firstErr?.name || '');
+    const isPerm = ['NotAllowedError', 'PermissionDeniedError', 'SecurityError'].includes(name) || /denied|permission|policy/i.test(firstErr?.message || '');
+    if(isPerm){
+      const inIframe = isInEmbeddedFrame();
+      const msg = inIframe
+        ? 'Camera access was blocked inside this embedded preview. Open the Volunteer/Host page directly in Chrome or Safari to allow Camera.'
+        : 'Camera permission denied. Tap the lock/settings icon in your browser address bar, set Camera to Allow, then tap Retry.';
+      throw makePermError(msg, { permissionDenied: true, inIframe, cause: firstErr });
+    }
+    return navigator.mediaDevices.getUserMedia({ video: true, audio: false }).catch(err2 => {
+      const name2 = String(err2?.name || '');
+      const isPerm2 = ['NotAllowedError', 'PermissionDeniedError', 'SecurityError'].includes(name2) || /denied|permission/i.test(err2?.message || '');
+      if(isPerm2){
+        throw makePermError('Camera permission denied. Allow Camera in browser site settings and tap Retry.', { permissionDenied: true, inIframe: isInEmbeddedFrame(), cause: err2 });
+      }
+      throw makePermError('No camera available on this device — enter pass token manually below.', { permissionDenied: false, cause: err2 });
+    });
+  });
+}
+export function requestLocationPermission({ highAccuracy = false, timeout = 12000, maximumAge = 60000 } = {}){
+  if(typeof window !== 'undefined' && window.isSecureContext === false){
+    return Promise.reject(makePermError('Location requires HTTPS on this device.', { permissionDenied: true, insecure: true }));
+  }
+  if(!isFeaturePolicyAllowed('geolocation')){
+    return Promise.reject(makePermError('Location is blocked by the embedded view policy. Open this page directly in Chrome or Safari on your phone, or pick your city below.', { permissionDenied: true, policyBlocked: true, inIframe: isInEmbeddedFrame() }));
+  }
+  if(typeof navigator === 'undefined' || !navigator.geolocation){
+    return Promise.reject(makePermError('Location is not supported on this device.', { unsupported: true }));
+  }
   return new Promise((res, rej) => {
-    if(!navigator.geolocation) return rej(new Error('Location is not supported on this device.'));
-    const onOk = async pos => {
-      const p = { lat: pos.coords.latitude, lng: pos.coords.longitude, accuracy: pos.coords.accuracy };
-      const place = await reverseGeocode(p);
-      res(saveLocation({ ...p, ...place, source: 'gps' }));
+    const rejectPerm = async cause => {
+      const state = await queryPermissionState('geolocation').catch(() => 'unsupported');
+      const inIframe = isInEmbeddedFrame();
+      const policyBlocked = state === 'policy-blocked' || (inIframe && state !== 'granted');
+      const msg = policyBlocked
+        ? 'Phone location popup cannot open inside an embedded preview. Open this page in your phone browser (Chrome/Safari) to allow location, or pick your city below.'
+        : 'Location permission is blocked. Turn on phone Location/GPS and allow Location in your browser site settings (lock/tune icon next to the URL), or pick your city below.';
+      rej(makePermError(msg, { permissionDenied: true, permissionState: state, policyBlocked, inIframe, cause }));
     };
     const onErr = err => {
       if(err?.code === 1){
-        return rej(new Error('Location permission denied. Tap Allow when prompted or enable Location in browser site settings.'));
+        rejectPerm(err);
+        return;
       }
-      navigator.geolocation.getCurrentPosition(
-        onOk,
-        err2 => rej(new Error(err2?.code === 1 ? 'Location permission denied. Tap Allow when prompted or enable Location in browser site settings.' : 'Could not detect your location. Please pick your city manually.')),
-        { enableHighAccuracy: false, timeout: 10000, maximumAge: 60000 }
-      );
+      if(highAccuracy){
+        navigator.geolocation.getCurrentPosition(
+          res,
+          err2 => {
+            if(err2?.code === 1){
+              rejectPerm(err2);
+            } else {
+              rej(makePermError('Could not detect GPS location. Make sure your phone Location/GPS is turned on and retry, or select your city below.', { permissionDenied: false, cause: err2 }));
+            }
+          },
+          { enableHighAccuracy: false, timeout: 15000, maximumAge: 300000 }
+        );
+        return;
+      }
+      rej(makePermError('Could not detect your location. Turn on phone Location/GPS and tap Retry, or select your city below.', { permissionDenied: false, cause: err }));
     };
-    navigator.geolocation.getCurrentPosition(onOk, onErr, { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 });
+    // Synchronous call preserves mobile browser user-gesture token so OS prompt appears immediately
+    navigator.geolocation.getCurrentPosition(res, onErr, {
+      enableHighAccuracy: !!highAccuracy,
+      timeout,
+      maximumAge: highAccuracy ? 15000 : maximumAge
+    });
+  });
+}
+export function locateGps(opts = {}){
+  return requestLocationPermission(opts).then(async pos => {
+    const p = { lat: pos.coords.latitude, lng: pos.coords.longitude, accuracy: pos.coords.accuracy };
+    const place = await reverseGeocode(p);
+    return saveLocation({ ...p, ...place, source: 'gps' });
   });
 }
 export const locateCity = name => { const c = findCity(name); return c ? saveLocation({ lat: c.lat, lng: c.lng, city: c.city, state: c.state, source: 'manual' }) : null; };

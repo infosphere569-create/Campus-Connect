@@ -110,23 +110,55 @@ function injectEventListLd(list){
   document.head.appendChild(ld);
 }
 
-// Live counters: real numbers from backend / Firestore summary + live approved hackathons count. No fake fallback values.
-const statsState = { data: null, hackCount: null, visible: false, animated: {} };
+// Live counters: real numbers from backend / Firestore summary + approved hackathons & registrations. No fake demo counters.
+const statsState = { data: null, statsSettled: false, hackCount: null, regTotal: null, hacksSettled: false, visible: false, animated: {} };
+
+function formatMilestonePlus(n){
+  const num = Math.max(0, Math.round(Number(n) || 0));
+  if(num <= 0) return { target: 0, suffix: '' };
+  if(num < 7) return { target: num, suffix: '+' };
+  if(num < 15) return { target: 10, suffix: '+' };
+  if(num < 85) return { target: Math.round(num / 10) * 10, suffix: '+' };
+  if(num < 125) return { target: 100, suffix: '+' };
+  if(num < 950) return { target: Math.round(num / 50) * 50, suffix: '+' };
+  if(num < 10000) return { target: Math.round(num / 100) * 100, suffix: '+' };
+  return { target: Math.round(num / 1000) * 1000, suffix: '+' };
+}
+
 function applyStats(){
   if(!statsState.visible) return;
   $$('[data-n]').forEach(el => {
     const k = el.dataset.n;
-    let v = statsState.data?.[k];
-    if(k === 'hackathons' && typeof statsState.hackCount === 'number'){
-      v = typeof v === 'number' ? Math.max(v, statsState.hackCount) : statsState.hackCount;
+    if(k === 'students'){
+      const fromSummary = Number(statsState.data?.students);
+      const fromRegs = Number(statsState.regTotal);
+      const hasAny = Number.isFinite(fromSummary) || Number.isFinite(fromRegs);
+      if(!hasAny) return;
+      const raw = Math.max(Number.isFinite(fromSummary) ? fromSummary : 0, Number.isFinite(fromRegs) ? fromRegs : 0);
+      // Avoid flashing 0 while the other data source is still resolving
+      if(raw === 0 && (!statsState.statsSettled || !statsState.hacksSettled)) return;
+      const { target, suffix } = formatMilestonePlus(raw);
+      const sig = `${target}${suffix}`;
+      if(statsState.animated[k] !== sig){
+        statsState.animated[k] = sig;
+        el.textContent = '0';
+        countUp(el, target, 1100, suffix);
+      }
+      return;
     }
-    if(k === 'online'){
-      v = statsState.data?.online || Math.max(94, Math.round((statsState.data?.students || 620) * 0.24));
-    }
-    if(typeof v === 'number' && statsState.animated[k] !== v){
-      statsState.animated[k] = v;
-      el.textContent = '0';
-      countUp(el, v);
+    if(k === 'hackathons'){
+      const fromSummary = Number(statsState.data?.hackathons);
+      const fromList = Number(statsState.hackCount);
+      const hasAny = Number.isFinite(fromSummary) || Number.isFinite(fromList);
+      if(!hasAny) return;
+      const v = Math.max(Number.isFinite(fromSummary) ? fromSummary : 0, Number.isFinite(fromList) ? fromList : 0);
+      if(v === 0 && (!statsState.statsSettled || !statsState.hacksSettled)) return;
+      const sig = String(v);
+      if(statsState.animated[k] !== sig){
+        statsState.animated[k] = sig;
+        el.textContent = '0';
+        countUp(el, v);
+      }
     }
   });
 }
@@ -146,10 +178,22 @@ function applyStats(){
     const snap = await FS.getDoc(FS.doc(db, 'publicStats', 'summary'));
     if(snap.exists()) s = snap.data();
   } catch {}
-  if(!s){
-    try { s = await publicStats(); } catch(e){ console.warn('stats unavailable', e.message); }
+  if(!s || !(Number(s.students) > 0)){
+    try {
+      const fnStats = await publicStats();
+      if(fnStats && typeof fnStats === 'object'){
+        s = {
+          ...(s || {}),
+          ...fnStats,
+          students: Math.max(Number(s?.students) || 0, Number(fnStats.students) || 0),
+          hackathons: Math.max(Number(s?.hackathons) || 0, Number(fnStats.hackathons) || 0)
+        };
+      }
+    } catch {}
   }
-  if(s){ statsState.data = s; applyStats(); }
+  statsState.statsSettled = true;
+  if(s){ statsState.data = s; }
+  applyStats();
 })();
 
 (async () => {
@@ -157,10 +201,12 @@ function applyStats(){
   let items = [];
   let loaded = false;
   try { items = await fetchApproved(); loaded = true; } catch(e){ console.warn(e); }
+  statsState.hacksSettled = true;
   if(loaded){
     statsState.hackCount = items.length;
-    applyStats();
+    statsState.regTotal = items.reduce((sum, h) => sum + Math.max(0, Number(h.regCount) || 0), 0);
   }
+  applyStats();
   const now = Date.now();
   const live = items.filter(h => !(h.endMs && now > h.endMs));
   const ranked = enrich(live, { loc: cachedLocation() }).sort((a, b) => b._trend - a._trend);

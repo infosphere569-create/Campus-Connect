@@ -13,6 +13,10 @@ const PORT = 3000;
 const HOST = '0.0.0.0';
 
 app.use(express.json({ limit: '10mb' }));
+app.use((req, res, next) => {
+  res.setHeader('Permissions-Policy', 'camera=(self), geolocation=(self)');
+  next();
+});
 
 // Allowlisted same-origin proxy for hackathon test Cloud Functions (avoids browser CORS failures)
 const HK_CF_BASE = 'https://us-central1-campus-connect-2985d.cloudfunctions.net';

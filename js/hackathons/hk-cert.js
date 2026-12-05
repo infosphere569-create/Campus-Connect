@@ -751,8 +751,8 @@ export async function makeQrDataUrl(text) {
 }
 
 /* ---------------- Dual-Engine Camera QR Scanner (BarcodeDetector + jsQR fallback) ---------------- */
-export async function createQrScanner(videoEl, { onScan, onStatus, onError, facingMode = 'environment' } = {}) {
-  let stream = null;
+export async function createQrScanner(videoEl, { onScan, onStatus, onError, facingMode = 'environment', stream: initialStream = null } = {}) {
+  let stream = initialStream || null;
   let rafId = 0;
   let active = true;
   let paused = false;
@@ -776,7 +776,7 @@ export async function createQrScanner(videoEl, { onScan, onStatus, onError, faci
     }
   };
 
-  if (!navigator.mediaDevices?.getUserMedia) {
+  if (!stream && !navigator.mediaDevices?.getUserMedia) {
     const err = new Error('Camera API is unavailable on this browser.');
     onStatus?.('Camera unavailable in this browser — enter or paste QR token below.');
     onError?.(err);
@@ -791,25 +791,13 @@ export async function createQrScanner(videoEl, { onScan, onStatus, onError, faci
   const canvas = document.createElement('canvas');
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
 
-  const startStream = async (facing) => {
-    if (stream) {
-      try { stream.getTracks().forEach(t => t.stop()); } catch {}
-      stream = null;
-    }
-    try {
-      stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: { ideal: facing }, width: { ideal: 1280 }, height: { ideal: 720 } },
-        audio: false
-      });
-    } catch (firstErr) {
-      const name = String(firstErr?.name || '');
-      if (name === 'NotAllowedError' || name === 'PermissionDeniedError' || name === 'SecurityError') {
-        throw firstErr;
-      }
-      stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+  const attachStream = async () => {
+    if (!stream) {
+      stream = await C.requestCameraPermission({ facingMode: curFacing });
     }
     if (!active || !videoEl?.isConnected) {
       if (stream) try { stream.getTracks().forEach(t => t.stop()); } catch {}
+      stream = null;
       return false;
     }
     videoEl.srcObject = stream;
@@ -817,15 +805,15 @@ export async function createQrScanner(videoEl, { onScan, onStatus, onError, faci
     return true;
   };
 
-  onStatus?.('Requesting camera permission — tap Allow when prompted…');
+  onStatus?.(stream ? 'Starting camera scanner…' : 'Requesting camera permission — tap Allow when prompted…');
   try {
-    const started = await startStream(curFacing);
+    const started = await attachStream();
     if (!started) return { stop, setPaused: () => {}, isRunning: () => false };
   } catch (err) {
-    const isPermDenied = ['NotAllowedError', 'PermissionDeniedError', 'SecurityError'].includes(err?.name || '') || /denied|permission/i.test(err?.message || '');
-    const statusMsg = isPermDenied
+    const isPermDenied = !!err?.permissionDenied || ['NotAllowedError', 'PermissionDeniedError', 'SecurityError'].includes(err?.name || '') || /denied|permission|policy/i.test(err?.message || '');
+    const statusMsg = err?.message || (isPermDenied
       ? 'Camera permission needed — tap "Allow Camera" to grant access.'
-      : 'No camera available — enter pass token manually below.';
+      : 'No camera available — enter pass token manually below.');
     onStatus?.(statusMsg, { permissionDenied: isPermDenied, error: err });
     if (err && typeof err === 'object') err.permissionDenied = isPermDenied;
     onError?.(statusMsg, err);

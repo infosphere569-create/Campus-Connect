@@ -554,7 +554,7 @@ export async function wizard(cx, id){
     const old = btn.innerHTML; btn.disabled = true; btn.innerHTML = '<span class="hk-spin"></span> Locating…';
     try {
       let p = null;
-      if(kind === 'gps'){ const g = await C.locateGps(); p = { lat: g.lat, lng: g.lng }; if(!D.city){ D.city = g.city; D.state = g.state; $('#f_city') && ($('#f_city').value = g.city); $('#f_state') && ($('#f_state').value = g.state); } }
+      if(kind === 'gps'){ const g = await C.locateGps({ highAccuracy: true }); p = { lat: g.lat, lng: g.lng }; if(!D.city){ D.city = g.city; D.state = g.state; $('#f_city') && ($('#f_city').value = g.city); $('#f_state') && ($('#f_state').value = g.state); } }
       else {
         const tries = [[D.venue, D.college, D.city, D.state], [D.college, D.city, D.state], [D.city, D.state]].map(a => a.filter(Boolean).join(', ')).filter(Boolean);
         for(const q of tries){ const r = await C.forwardGeocode(q + ', India'); if(r){ p = r; break; } }
@@ -562,7 +562,13 @@ export async function wizard(cx, id){
         if(!p) throw new Error('Could not locate that place. Check the city and try again.');
       }
       D.lat = +p.lat; D.lng = +p.lng; dirty = true; backup(); $('#locState').innerHTML = locText(); toast('Venue located');
-    } catch(e){ toast(e.message, 'error'); }
+    } catch(e){
+      toast(e.message, 'error');
+      const ls = $('#locState');
+      if(ls && e?.permissionDenied){
+        ls.innerHTML = `<span class="hk-msg err" style="margin:0"><i data-lucide="shield-alert"></i><span>${esc(e.message)}</span></span>`;
+      }
+    }
     btn.disabled = false; btn.innerHTML = old; icons();
   }
   root.onclick = async e => {

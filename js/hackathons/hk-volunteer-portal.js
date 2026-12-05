@@ -256,35 +256,46 @@ function stopScanner(){
   }
 }
 
-function renderCamPromptOverlay(show, msg = 'Allow camera access to scan QR passes'){
+function renderCamPromptOverlay(show, msg = 'Allow camera access to scan QR passes', opts = {}){
   const frame = $('#volScanFrame', root);
   if(!frame) return;
   frame.querySelector('.hk-cam-prompt')?.remove();
   if(!show) return;
+  const isDenied = !!opts.denied;
+  const sub = opts.sub || (isDenied
+    ? 'Enable Camera in browser site settings (lock icon → Camera → Allow) and tap Retry.'
+    : 'Your device will ask for camera permission to scan participant QR passes.');
+  const btnLabel = isDenied ? 'Retry Camera' : 'Allow Camera';
   const ov = document.createElement('div');
   ov.className = 'hk-cam-prompt';
-  ov.style.cssText = 'position:absolute;inset:0;display:grid;place-items:center;padding:16px;text-align:center;background:rgba(10,12,18,0.82);backdrop-filter:blur(4px);z-index:4';
-  ov.innerHTML = `<div style="display:grid;gap:10px;justify-items:center;max-width:280px">
-    <i data-lucide="camera" style="width:32px;height:32px;color:var(--hk-p)"></i>
-    <b style="color:#fff;font-size:.95rem">${esc(msg)}</b>
-    <button type="button" class="hk-btn sm primary" id="volCamAllowBtn"><i data-lucide="shield-check"></i>Allow Camera</button>
+  ov.style.cssText = 'position:absolute;inset:0;display:grid;place-items:center;padding:16px;text-align:center;background:rgba(10,12,18,0.84);backdrop-filter:blur(4px);z-index:4';
+  ov.innerHTML = `<div style="display:grid;gap:8px;justify-items:center;max-width:300px">
+    <i data-lucide="${isDenied ? 'shield-alert' : 'camera'}" style="width:32px;height:32px;color:${isDenied ? 'var(--hk-gold)' : 'var(--hk-p)'}"></i>
+    <b style="color:#fff;font-size:.96rem">${esc(msg)}</b>
+    <span style="color:rgba(255,255,255,.78);font-size:.78rem;line-height:1.35">${esc(sub)}</span>
+    <button type="button" class="hk-btn sm primary" id="volCamAllowBtn"><i data-lucide="shield-check"></i>${btnLabel}</button>
   </div>`;
   frame.appendChild(ov);
   icons(ov);
 }
 
-async function startScanner(){
+async function startScanner(preacquiredStream = null){
   if(!S.isHost && C.isVolunteerPortalClosed(S.h)){
+    if(preacquiredStream) try { preacquiredStream.getTracks().forEach(t => t.stop()); } catch {}
     return toast('Volunteer Portal Closed', 'error');
   }
   const videoEl = $('#volQrVideo', root);
-  if(!videoEl) return;
+  if(!videoEl){
+    if(preacquiredStream) try { preacquiredStream.getTracks().forEach(t => t.stop()); } catch {}
+    return;
+  }
   stopScanner();
   renderCamPromptOverlay(false);
   S.camStatus = 'Requesting camera permission…';
   updateCamUi();
   S.scanner = await HC.createQrScanner(videoEl, {
     facingMode: S.facingMode,
+    stream: preacquiredStream,
     onStatus: txt => {
       S.camStatus = txt;
       const el = $('#volCamStat', root);
@@ -295,7 +306,10 @@ async function startScanner(){
       S.camStatus = msg;
       const el = $('#volCamStat', root);
       if(el) el.textContent = msg;
-      renderCamPromptOverlay(true, err?.permissionDenied ? 'Tap Allow Camera to scan QR passes' : 'Camera unavailable — tap to retry');
+      renderCamPromptOverlay(true, err?.permissionDenied ? 'Camera permission required' : 'Camera unavailable', {
+        denied: !!err?.permissionDenied,
+        sub: msg
+      });
     },
     onScan: async rawValue => {
       await handleCheckInToken(rawValue);
@@ -305,6 +319,24 @@ async function startScanner(){
     renderCamPromptOverlay(false);
   }
   updateCamUi();
+}
+
+function requestAndStartScanner(){
+  // Request camera permission synchronously inside click handler to preserve mobile user-gesture activation
+  S.camStatus = 'Requesting camera permission — tap Allow when prompted…';
+  updateCamUi();
+  C.requestCameraPermission({ facingMode: S.facingMode })
+    .then(stream => startScanner(stream))
+    .catch(err => {
+      const msg = err?.message || 'Camera permission needed — tap Allow Camera.';
+      S.camStatus = msg;
+      updateCamUi();
+      renderCamPromptOverlay(true, err?.permissionDenied ? 'Camera permission blocked' : 'Camera unavailable', {
+        denied: !!err?.permissionDenied,
+        sub: msg
+      });
+      toast(msg, 'error');
+    });
 }
 
 function updateCamUi(){
@@ -635,14 +667,24 @@ function renderWorkspace(){
   icons(view);
   bindWorkspaceEvents();
   if(!closed && !S.scanner?.isRunning?.()){
-    renderCamPromptOverlay(true, 'Tap Allow Camera to scan QR passes');
-    if(navigator.permissions?.query){
-      navigator.permissions.query({ name: 'camera' }).then(perm => {
-        if(perm.state === 'granted' && !S.scanner?.isRunning?.()){
-          startScanner();
-        }
-      }).catch(() => {});
-    }
+    renderCamPromptOverlay(true, 'Allow camera access to scan QR passes');
+    C.queryPermissionState('camera').then(state => {
+      if(!$('#volScanFrame', root) || S.scanner?.isRunning?.()) return;
+      if(state === 'granted'){
+        startScanner();
+      } else if(state === 'denied' || state === 'policy-blocked'){
+        const msg = state === 'policy-blocked'
+          ? 'Camera is blocked in this embedded view. Open in Chrome or Safari to scan.'
+          : 'Camera permission is blocked. Allow Camera in browser site settings, then tap Retry.';
+        S.camStatus = msg;
+        updateCamUi();
+        renderCamPromptOverlay(true, 'Camera permission blocked', { denied: true, sub: msg });
+      } else if(state === 'insecure'){
+        S.camStatus = 'Camera requires HTTPS on this device.';
+        updateCamUi();
+        renderCamPromptOverlay(true, 'HTTPS required for camera', { denied: true, sub: S.camStatus });
+      }
+    }).catch(() => {});
   } else {
     updateCamUi();
   }
@@ -694,7 +736,7 @@ function bindWorkspaceEvents(){
       return;
     }
     if(e.target.closest('#volCamAllowBtn')){
-      await startScanner();
+      requestAndStartScanner();
       return;
     }
     if(e.target.closest('#volCamToggleBtn')){
@@ -703,13 +745,13 @@ function bindWorkspaceEvents(){
         S.camStatus = 'Camera paused — tap Allow / Start Camera to resume.';
         updateCamUi();
       } else {
-        await startScanner();
+        requestAndStartScanner();
       }
       return;
     }
     if(e.target.closest('#volCamFlipBtn')){
       S.facingMode = S.facingMode === 'environment' ? 'user' : 'environment';
-      await startScanner();
+      requestAndStartScanner();
       return;
     }
     if(e.target.closest('#volClearTargetBtn')){

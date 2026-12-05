@@ -231,9 +231,13 @@ async function publicStatsCore({ db, now = Date.now() }) {
   const c = async q => (await q.count().get()).data().count;
   let students = await c(db.collection("users").where("isActive", "==", true));
   if (!students) students = await c(db.collection("users"));
+  const hkUsers = await c(db.collection("hkProfiles")).catch(() => 0);
+  const hkSnap = await db.collection("hkHackathons").where("status", "==", "approved").get();
+  const hkRegs = hkSnap.docs.reduce((sum, d) => sum + Math.max(0, Number(d.data()?.regCount) || 0), 0);
+  students = Math.max(students, hkUsers, hkRegs);
   const clubs = await c(db.collection("groups").where("status", "==", "approved"));
   const resolvedIssues = await c(db.collection("issues").where("status", "==", "Resolved"));
-  const hackathons = await c(db.collection("hkHackathons").where("status", "==", "approved"));
+  const hackathons = hkSnap.size;
   const out = { students, clubs, resolvedIssues, hackathons, updatedAtMs: now };
   await db.collection("publicStats").doc("summary").set(out);
   return pick(out);

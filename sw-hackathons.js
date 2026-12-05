@@ -1,5 +1,5 @@
-// Campus Connect One Hackathons Service Worker v17
-const CACHE_VERSION = 'hk-pwa-v17';
+// Campus Connect One Hackathons Service Worker v18
+const CACHE_VERSION = 'hk-pwa-v18';
 const SHELL_CACHE = `${CACHE_VERSION}-shell`;
 const RUNTIME_CACHE = `${CACHE_VERSION}-runtime`;
 

@@ -1928,13 +1928,13 @@ export async function manage(cx, id){
     };
 
     modal('QR Venue Check-In', `<div class="hk-stack">
-      <div class="hk-scan-frame">
+      <div class="hk-scan-frame" id="qrScanFrame">
         <video id="qrVideo" autoplay playsinline muted></video>
         <div class="hk-scan-reticle" aria-hidden="true"></div>
       </div>
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
-        <div id="qrCamStat" class="hk-xs hk-muted">Requesting camera permission…</div>
-        <button type="button" class="hk-btn sm primary" id="qrCamAllowBtn"><i data-lucide="camera"></i>Allow / Retry Camera</button>
+        <div id="qrCamStat" class="hk-xs hk-muted">Camera permission required to scan QR passes.</div>
+        <button type="button" class="hk-btn sm primary" id="qrCamAllowBtn"><i data-lucide="camera"></i>Allow Camera</button>
       </div>
       <form id="qrManualForm" style="display:flex;gap:8px;flex-wrap:wrap">
         <input class="hk-input" id="qrManualIn" placeholder="Paste pass token (CCO-ATT:...), team code, or email…" style="flex:1;min-width:200px">
@@ -1943,7 +1943,7 @@ export async function manage(cx, id){
       <div id="qrLastRes"></div>
     </div>`, {
       onMount(b){
-        const vid = $('#qrVideo', b), stat = $('#qrCamStat', b), resEl = $('#qrLastRes', b), allowBtn = $('#qrCamAllowBtn', b);
+        const frame = $('#qrScanFrame', b), vid = $('#qrVideo', b), stat = $('#qrCamStat', b), resEl = $('#qrLastRes', b), allowBtn = $('#qrCamAllowBtn', b);
         const modalWrap = b.closest('.hk-modal-b');
         $$('[data-x]', modalWrap || document).forEach(btn => btn.addEventListener('click', stopCam));
         modalWrap?.addEventListener('mousedown', ev => { if(ev.target === modalWrap) stopCam(); });
@@ -1954,25 +1954,87 @@ export async function manage(cx, id){
           await processToken(val, resEl);
           $('#qrManualIn', b).value = '';
         };
-        const launchCam = () => {
+        const renderPrompt = (show, title = 'Allow camera access for QR check-in', opts = {}) => {
+          if(!frame) return;
+          frame.querySelector('.hk-cam-prompt')?.remove();
+          if(!show) return;
+          const isDenied = !!opts.denied;
+          const sub = opts.sub || (isDenied
+            ? 'Enable Camera in browser site settings (lock icon → Camera → Allow) and tap Retry.'
+            : 'Tap Allow Camera below to grant permission and scan attendee QR passes.');
+          const ov = document.createElement('div');
+          ov.className = 'hk-cam-prompt';
+          ov.style.cssText = 'position:absolute;inset:0;display:grid;place-items:center;padding:16px;text-align:center;background:rgba(10,12,18,0.84);backdrop-filter:blur(4px);z-index:4';
+          ov.innerHTML = `<div style="display:grid;gap:8px;justify-items:center;max-width:300px">
+            <i data-lucide="${isDenied ? 'shield-alert' : 'camera'}" style="width:32px;height:32px;color:${isDenied ? 'var(--hk-gold)' : 'var(--hk-p)'}"></i>
+            <b style="color:#fff;font-size:.95rem">${esc(title)}</b>
+            <span style="color:rgba(255,255,255,.78);font-size:.78rem;line-height:1.35">${esc(sub)}</span>
+            <button type="button" class="hk-btn sm primary" id="qrCamPromptBtn"><i data-lucide="shield-check"></i>${isDenied ? 'Retry Camera' : 'Allow Camera'}</button>
+          </div>`;
+          frame.appendChild(ov);
+          icons(ov);
+          $('#qrCamPromptBtn', ov).onclick = requestAndLaunch;
+        };
+        const launchCam = (preStream = null) => {
           stopCam();
+          renderPrompt(false);
           HC.createQrScanner(vid, {
+            stream: preStream,
             onStatus: txt => {
               if(stat) stat.textContent = txt;
               if(allowBtn && /Camera ready/i.test(txt)) allowBtn.style.display = 'none';
             },
-            onError: txt => {
-              if(stat) stat.textContent = typeof txt === 'string' ? txt : (txt?.message || 'Camera permission needed.');
+            onError: (txt, err) => {
+              const msg = typeof txt === 'string' ? txt : (txt?.message || 'Camera permission needed.');
+              if(stat) stat.textContent = msg;
               if(allowBtn) allowBtn.style.display = '';
+              renderPrompt(true, err?.permissionDenied ? 'Camera permission blocked' : 'Camera unavailable', {
+                denied: !!err?.permissionDenied,
+                sub: msg
+              });
             },
             onScan: val => processToken(val, resEl)
           }).then(sc => {
             scanner = sc;
-            if(allowBtn && sc?.isRunning?.()) allowBtn.style.display = 'none';
+            if(allowBtn && sc?.isRunning?.()){
+              allowBtn.style.display = 'none';
+              renderPrompt(false);
+            }
           });
         };
-        if(allowBtn) allowBtn.onclick = launchCam;
-        launchCam();
+        function requestAndLaunch(){
+          if(stat) stat.textContent = 'Requesting camera permission — tap Allow when prompted…';
+          C.requestCameraPermission({ facingMode: 'environment' })
+            .then(stream => launchCam(stream))
+            .catch(err => {
+              const msg = err?.message || 'Camera permission needed — tap Allow Camera.';
+              if(stat) stat.textContent = msg;
+              if(allowBtn) allowBtn.style.display = '';
+              renderPrompt(true, err?.permissionDenied ? 'Camera permission blocked' : 'Camera unavailable', {
+                denied: !!err?.permissionDenied,
+                sub: msg
+              });
+              toast(msg, 'error');
+            });
+        }
+        if(allowBtn) allowBtn.onclick = requestAndLaunch;
+        renderPrompt(true);
+        C.queryPermissionState('camera').then(state => {
+          if(!vid?.isConnected) return;
+          if(state === 'granted'){
+            launchCam();
+          } else if(state === 'denied' || state === 'policy-blocked'){
+            const msg = state === 'policy-blocked'
+              ? 'Camera is blocked in this embedded view. Open in Chrome or Safari to scan.'
+              : 'Camera permission is blocked. Enable Camera in browser site settings and tap Retry.';
+            if(stat) stat.textContent = msg;
+            renderPrompt(true, 'Camera permission blocked', { denied: true, sub: msg });
+          } else if(state === 'insecure'){
+            const msg = 'Camera requires HTTPS on this device.';
+            if(stat) stat.textContent = msg;
+            renderPrompt(true, 'HTTPS required for camera', { denied: true, sub: msg });
+          }
+        }).catch(() => {});
       }
     });
   }
