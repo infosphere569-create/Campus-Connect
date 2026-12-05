@@ -1210,6 +1210,12 @@ export async function dash(cx, hid, opts = {}){
     }
     const dlQrBtn = e.target.closest('[data-download-qr]');
     if(dlQrBtn){
+      const membersAll = C.regMembersList(reg);
+      const passOptions = membersAll.length > 1
+        ? [{ key: 'team', label: 'Whole Team' }, ...membersAll.map(m => ({ key: m.key, label: m.name }))]
+        : [{ key: 'leader', label: membersAll[0]?.name || 'Solo Pass' }];
+      const activePassKey = passOptions.some(o => o.key === selectedPassKey) ? selectedPassKey : passOptions[0].key;
+      const chkPayload = C.qrPassToken(h, reg, activePassKey);
       if(!chkPayload){ toast('No QR pass token available.', 'error'); return; }
       dlQrBtn.disabled = true;
       const oldHtml = dlQrBtn.innerHTML;
@@ -1235,6 +1241,12 @@ export async function dash(cx, hid, opts = {}){
     }
     const gwBtn = e.target.closest('[data-google-wallet]');
     if(gwBtn){
+      const membersAll = C.regMembersList(reg);
+      const passOptions = membersAll.length > 1
+        ? [{ key: 'team', label: 'Whole Team' }, ...membersAll.map(m => ({ key: m.key, label: m.name }))]
+        : [{ key: 'leader', label: membersAll[0]?.name || 'Solo Pass' }];
+      const activePassKey = passOptions.some(o => o.key === selectedPassKey) ? selectedPassKey : passOptions[0].key;
+      const chkPayload = C.qrPassToken(h, reg, activePassKey);
       if(!chkPayload){ toast('No QR pass token available.', 'error'); return; }
       try {
         const url = await HC.makeQrDataUrl(chkPayload);
