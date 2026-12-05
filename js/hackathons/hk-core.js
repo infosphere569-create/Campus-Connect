@@ -169,7 +169,12 @@ export function confirmModal(title, message, { confirmText = 'Confirm', cancelTe
 }
 
 export function csv(filename, rows){
-  const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const q = v => {
+    if(typeof v === 'number') return `"${Number.isFinite(v) ? v : ''}"`;
+    let s = String(v ?? '');
+    if(/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+    return `"${s.replace(/"/g, '""')}"`;
+  };
   const blob = new Blob(['\uFEFF' + rows.map(r => r.map(q).join(',')).join('\n')], { type: 'text/csv;charset=utf-8' });
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = filename; document.body.appendChild(a); a.click();
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
@@ -179,7 +184,10 @@ export function csv(filename, rows){
 export function initTheme(){
   const apply = () => {
     const v = localStorage.getItem('cc-theme') || 'system';
-    document.documentElement.dataset.theme = v === 'system' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : v;
+    const t = v === 'system' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : v;
+    document.documentElement.dataset.theme = t;
+    const mc = document.querySelector('meta[name="theme-color"]');
+    if(mc) mc.setAttribute('content', t === 'dark' ? '#070a09' : '#f6f8f5');
   };
   apply(); matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', apply);
   return () => {
@@ -319,7 +327,8 @@ export const CITIES = {
 };
 export function findCity(name = ''){
   const n = String(name).trim().toLowerCase(); if(!n) return null;
-  const k = Object.keys(CITIES).find(c => c.toLowerCase() === n) || Object.keys(CITIES).find(c => n.includes(c.toLowerCase()) || c.toLowerCase().includes(n));
+  const k = Object.keys(CITIES).find(c => c.toLowerCase() === n)
+    || (n.length >= 4 ? Object.keys(CITIES).find(c => n.includes(c.toLowerCase()) || c.toLowerCase().includes(n)) : undefined);
   return k ? { city: k, lat: CITIES[k][0], lng: CITIES[k][1], state: CITIES[k][2] } : null;
 }
 export function haversine(a, b){

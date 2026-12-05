@@ -7,8 +7,8 @@ if ('serviceWorker' in navigator) {
     navigator.serviceWorker.addEventListener('controllerchange', () => {
       if (!hadController) return;
       try {
-        if (sessionStorage.getItem('hk-sw-reloaded') === 'v14') return;
-        sessionStorage.setItem('hk-sw-reloaded', 'v14');
+        if (sessionStorage.getItem('hk-sw-reloaded') === 'v15') return;
+        sessionStorage.setItem('hk-sw-reloaded', 'v15');
       } catch {}
       location.reload();
     });

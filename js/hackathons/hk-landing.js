@@ -16,6 +16,8 @@ watchUser((user, { hk }) => {
   currentHk = hk || null;
   const navLogin = $('#navLoginBtn');
   const navStart = $('#navStartBtn');
+  const mobLogin = $('#mobLoginBtn');
+  const mobStart = $('#mobStartBtn');
   const bottomStart = $('#bottomStartBtn');
   const allBtn = $('#allHackathonsBtn');
   if(user && hk){
@@ -23,19 +25,50 @@ watchUser((user, { hk }) => {
     try { savedRole = sessionStorage.getItem('hk-role') || ''; } catch {}
     const role = ['participant', 'host'].includes(savedRole) ? savedRole : (hk.activeRole === 'host' ? 'host' : 'participant');
     const targetHash = role === 'host' ? '#/host' : '#/home';
-    if(navLogin){ navLogin.textContent = 'Portal'; navLogin.href = `hackthons-portal.html${targetHash}`; }
-    if(navStart){ navStart.innerHTML = 'Open dashboard <i data-lucide="arrow-right"></i>'; navStart.href = `hackthons-portal.html${targetHash}`; }
-    if(bottomStart){ bottomStart.textContent = 'Open portal'; bottomStart.href = `hackthons-portal.html${targetHash}`; }
+    const portalHref = `hackthons-portal.html${targetHash}`;
+    if(navLogin){ navLogin.textContent = 'Portal'; navLogin.href = portalHref; }
+    if(navStart){ navStart.innerHTML = 'Open dashboard <i data-lucide="arrow-right"></i>'; navStart.href = portalHref; }
+    if(mobLogin){ mobLogin.textContent = 'Portal'; mobLogin.href = portalHref; }
+    if(mobStart){ mobStart.innerHTML = 'Open dashboard <i data-lucide="arrow-right"></i>'; mobStart.href = portalHref; }
+    if(bottomStart){ bottomStart.textContent = 'Open portal'; bottomStart.href = portalHref; }
     if(allBtn){ allBtn.href = 'hackthons-portal.html#/explore'; }
     icons();
   } else {
     if(navLogin){ navLogin.textContent = 'Log in'; navLogin.href = 'login-hackthons.html'; }
     if(navStart){ navStart.innerHTML = 'Get started <i data-lucide="arrow-right"></i>'; navStart.href = 'login-hackthons.html'; }
+    if(mobLogin){ mobLogin.textContent = 'Log in'; mobLogin.href = 'login-hackthons.html'; }
+    if(mobStart){ mobStart.innerHTML = 'Get started <i data-lucide="arrow-right"></i>'; mobStart.href = 'login-hackthons.html'; }
     if(bottomStart){ bottomStart.textContent = 'Get started'; bottomStart.href = 'login-hackthons.html'; }
     if(allBtn){ allBtn.href = 'hackathon.html'; }
     icons();
   }
 });
+
+(() => {
+  const btn = $('#navMenuBtn');
+  const menu = $('#mobileNav');
+  if(!btn || !menu) return;
+  const setOpen = open => {
+    menu.classList.toggle('hk-hidden', !open);
+    btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    btn.setAttribute('aria-label', open ? 'Close menu' : 'Open menu');
+    btn.innerHTML = `<i data-lucide="${open ? 'x' : 'menu'}"></i>`;
+    icons();
+  };
+  btn.onclick = () => setOpen(menu.classList.contains('hk-hidden'));
+  menu.addEventListener('click', e => { if(e.target.closest('a')) setOpen(false); });
+  document.addEventListener('keydown', e => {
+    if(e.key === 'Escape' && !menu.classList.contains('hk-hidden')){
+      setOpen(false);
+      btn.focus();
+    }
+  });
+  document.addEventListener('click', e => {
+    if(!menu.classList.contains('hk-hidden') && !e.target.closest('#nav')){
+      setOpen(false);
+    }
+  });
+})();
 
 function shareRoleFor(h){
   try {
@@ -119,9 +152,12 @@ function applyStats(){
 (async () => {
   const list = $('#featuredList');
   let items = [];
-  try { items = await fetchApproved(); } catch(e){ console.warn(e); }
-  statsState.hackCount = items.length;
-  applyStats();
+  let loaded = false;
+  try { items = await fetchApproved(); loaded = true; } catch(e){ console.warn(e); }
+  if(loaded){
+    statsState.hackCount = items.length;
+    applyStats();
+  }
   const now = Date.now();
   const live = items.filter(h => !(h.endMs && now > h.endMs));
   const ranked = enrich(live, { loc: cachedLocation() }).sort((a, b) => b._trend - a._trend);
@@ -143,5 +179,9 @@ function applyStats(){
     const c = e.target.closest('[data-open]');
     if(c) location.href = `hackathon.html?id=${encodeURIComponent(c.dataset.open)}`;
   };
-  list.onkeydown = e => { if(e.key === 'Enter') e.target.click?.(); };
+  list.onkeydown = e => {
+    if(e.key === 'Enter' && !e.target.closest('button, a, input, select, textarea')){
+      e.target.click?.();
+    }
+  };
 })();

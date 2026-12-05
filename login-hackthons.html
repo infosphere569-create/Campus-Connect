@@ -2,8 +2,9 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="theme-color" content="#f6f8f5">
 <script>(function(){
-  try{var v=localStorage.getItem("cc-theme")||"system";document.documentElement.dataset.theme=v==="system"?(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light"):v;}catch(e){}
+  try{var v=localStorage.getItem("cc-theme")||"system";var t=v==="system"?(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light"):v;document.documentElement.dataset.theme=t;var m=document.querySelector('meta[name="theme-color"]');if(m)m.setAttribute("content",t==="dark"?"#070a09":"#f6f8f5");}catch(e){}
   try{
     var isPWA=window.matchMedia('(display-mode: standalone)').matches||window.navigator.standalone||Boolean(navigator.userAgent.match(/wv|PWA/i))||new URLSearchParams(location.search).get('pwa')==='1';
     var isMobileOrTablet=/Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent)||(window.innerWidth<=1024&&('ontouchstart'in window||navigator.maxTouchPoints>0));
@@ -33,7 +34,6 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Sign in — Hackathons · Campus Connect One</title>
 <meta name="robots" content="noindex,nofollow">
-<meta name="theme-color" content="#178a54">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -41,7 +41,8 @@
 <link rel="icon" type="image/png" href="icon/icon-hackathons.png"><link rel="apple-touch-icon" href="icon/icon-hackathons-192.png"><link rel="manifest" href="manifest-hackathons.json">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/hackathons.css?v=14">
+<link rel="stylesheet" href="css/hackathons.css?v=15">
+<link rel="stylesheet" href="css/hackathons-theme.css?v=15">
 </head>
 <body class="hk-body" data-page="hk-login">
 <div id="hkSplash">
@@ -144,7 +145,8 @@ if ('serviceWorker' in navigator) {
   });
 }
 </script>
-<script src="js/hackathons/hk-icons.js?v=14"></script>
-<script type="module" src="js/hackathons/hk-login.js?v=14"></script>
+<script src="js/hackathons/hk-icons.js?v=15"></script>
+<script type="module" src="js/hackathons/hk-login.js?v=15"></script>
+<script src="js/hackathons/hk-fx.js?v=15" defer></script>
 </body>
 </html>

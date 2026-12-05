@@ -1,8 +1,8 @@
 // Light, calm background for the Hackathons module: three very soft green glows drifting slowly + a few faint dots.
 // (The dotted grid itself is pure CSS.) Pauses when the tab is hidden, honours reduced-motion, ~20fps to stay cheap on phones.
 const PALETTES = {
-  light: { blobs: [[47, 174, 118, .16], [130, 214, 170, .20], [240, 191, 76, .08]], dot: [23, 138, 84] },
-  dark: { blobs: [[47, 174, 118, .12], [20, 110, 72, .18], [232, 176, 58, .05]], dot: [120, 220, 170] }
+  light: { blobs: [[18, 147, 90, .12], [132, 204, 22, .10], [245, 192, 74, .08]], dot: [11, 122, 72] },
+  dark:  { blobs: [[61, 220, 145, .10], [45, 212, 191, .09], [163, 230, 53, .04]], dot: [110, 231, 176] }
 };
 export function initBg(canvas){
   if(!canvas) return () => {};

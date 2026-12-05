@@ -2,14 +2,14 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<script>(function(){try{var v=localStorage.getItem("cc-theme")||"system";document.documentElement.dataset.theme=v==="system"?(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light"):v;}catch(e){}})();</script>
+<meta name="theme-color" content="#f6f8f5">
+<script>(function(){try{var v=localStorage.getItem("cc-theme")||"system";var t=v==="system"?(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light"):v;document.documentElement.dataset.theme=t;var m=document.querySelector('meta[name="theme-color"]');if(m)m.setAttribute("content",t==="dark"?"#070a09":"#f6f8f5");}catch(e){}})();</script>
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Campus Connect One Hackathons — Discover, Join &amp; Host College Hackathons</title>
 <meta name="description" content="Explore college hackathons near you on Campus Connect One. Register solo or in teams, take screening tests, submit projects, track rounds, and host hackathons end to end.">
 <meta name="keywords" content="Campus Connect One, hackathons, college hackathons, student hackathons India, coding competitions, tech fest, hackathon portal, team hackathon registration, host a hackathon, campus coding events">
 <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1">
 <link rel="canonical" href="https://campusconnectone.online/hackathons.html">
-<meta name="theme-color" content="#178a54">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Campus Connect One">
 <meta property="og:url" content="https://campusconnectone.online/hackathons.html">
@@ -23,7 +23,8 @@
 <link rel="icon" type="image/png" href="icon/icon-hackathons.png"><link rel="apple-touch-icon" href="icon/icon-hackathons-192.png"><link rel="manifest" href="manifest-hackathons.json">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/hackathons.css?v=14">
+<link rel="stylesheet" href="css/hackathons.css?v=15">
+<link rel="stylesheet" href="css/hackathons-theme.css?v=15">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -50,6 +51,20 @@
       <button class="hk-btn icon ghost" id="themeBtn" aria-label="Toggle theme"><i data-lucide="sun-moon"></i></button>
       <a class="hk-btn ghost" id="navLoginBtn" href="login-hackthons.html">Log in</a>
       <a class="hk-btn primary" id="navStartBtn" href="login-hackthons.html">Get started <i data-lucide="arrow-right"></i></a>
+      <button class="hk-btn icon ghost hk-mob-toggle" id="navMenuBtn" type="button" aria-label="Open menu" aria-expanded="false" aria-controls="mobileNav"><i data-lucide="menu"></i></button>
+    </div>
+    <div class="hk-wrap hk-mob-menu hk-hidden" id="mobileNav" role="region" aria-label="Mobile navigation">
+      <nav class="hk-mob-links">
+        <a href="#featured">Hackathons</a>
+        <a href="#how">How it works</a>
+        <a href="#features">Features</a>
+        <a href="#faq">FAQ</a>
+        <a href="hackathon.html">Directory</a>
+      </nav>
+      <div class="hk-mob-acts">
+        <a class="hk-btn" id="mobLoginBtn" href="login-hackthons.html">Log in</a>
+        <a class="hk-btn primary" id="mobStartBtn" href="login-hackthons.html">Get started <i data-lucide="arrow-right"></i></a>
+      </div>
     </div>
   </header>
 
@@ -77,9 +92,9 @@
 
       <!-- live counters (real numbers from the platform; no placeholders) -->
       <div class="hk-stats3 hk-reveal" id="stats" aria-label="Campus Connect One Hackathons in numbers">
-        <div class="s"><strong data-n="students" style="font-variant-numeric: tabular-nums">0</strong><span class="live">Active students</span></div>
-        <div class="s"><strong data-n="clubs" style="font-variant-numeric: tabular-nums">0</strong><span class="live">Clubs &amp; groups</span></div>
-        <div class="s"><strong data-n="hackathons" style="font-variant-numeric: tabular-nums">0</strong><span class="live">Live &amp; hosted hackathons</span></div>
+        <div class="s"><strong data-n="students" style="font-variant-numeric: tabular-nums">—</strong><span class="live">Active students</span></div>
+        <div class="s"><strong data-n="clubs" style="font-variant-numeric: tabular-nums">—</strong><span class="live">Clubs &amp; groups</span></div>
+        <div class="s"><strong data-n="hackathons" style="font-variant-numeric: tabular-nums">—</strong><span class="live">Live &amp; hosted hackathons</span></div>
       </div>
     </div></section>
 
@@ -136,8 +151,9 @@
   <footer class="hk-foot"><div class="hk-wrap hk-foot-in"><span>© <span id="yr"></span> Campus Connect One × Hackathons</span><nav><a href="index.html">Campus Connect One</a><a href="hackathon.html">All Hackathons</a><a href="hackathon-certificate.html">Verify Certificate</a><a href="about.html">About</a><a href="privacy.html">Privacy</a><a href="terms.html">Terms</a><a href="contact.html">Contact</a></nav></div></footer>
 </div>
 
-<script src="js/hackathons/hk-icons.js?v=14"></script>
-<script src="js/hackathons/hk-pwa.js?v=14"></script>
-<script type="module" src="js/hackathons/hk-landing.js?v=14"></script>
+<script src="js/hackathons/hk-icons.js?v=15"></script>
+<script src="js/hackathons/hk-pwa.js?v=15"></script>
+<script type="module" src="js/hackathons/hk-landing.js?v=15"></script>
+<script src="js/hackathons/hk-fx.js?v=15" defer></script>
 </body>
 </html>

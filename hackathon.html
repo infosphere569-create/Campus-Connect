@@ -2,13 +2,13 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<script>(function(){try{var v=localStorage.getItem("cc-theme")||"system";document.documentElement.dataset.theme=v==="system"?(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light"):v;}catch(e){}})();</script>
+<meta name="theme-color" content="#f6f8f5">
+<script>(function(){try{var v=localStorage.getItem("cc-theme")||"system";var t=v==="system"?(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light"):v;document.documentElement.dataset.theme=t;var m=document.querySelector('meta[name="theme-color"]');if(m)m.setAttribute("content",t==="dark"?"#070a09":"#f6f8f5");}catch(e){}})();</script>
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Hackathon Details — Campus Connect One Hackathons</title>
 <meta name="description" content="Explore hackathon schedule, tracks, prizes, rules, and register your team on Campus Connect One Hackathons.">
 <meta name="keywords" content="hackathon, campus hackathon, student coding event, team registration, prizes, Campus Connect One">
 <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
-<meta name="theme-color" content="#178a54">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Campus Connect One Hackathons">
 <meta property="og:title" content="Hackathon Details — Campus Connect One Hackathons">
@@ -21,7 +21,8 @@
 <link rel="icon" type="image/png" href="icon.png"><link rel="apple-touch-icon" href="icon.png"><link rel="manifest" href="manifest.json">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/hackathons.css?v=14">
+<link rel="stylesheet" href="css/hackathons.css?v=15">
+<link rel="stylesheet" href="css/hackathons-theme.css?v=15">
 </head>
 <body class="hk-body" data-page="hk-public">
 <canvas class="hk-bg" id="hkBg" aria-hidden="true"></canvas>
@@ -48,7 +49,8 @@
   <div class="hk-sticky-cta auto-hide" id="pubSticky" aria-label="Quick actions"></div>
   <nav class="hk-bottom" id="pubBottom" aria-label="Primary"></nav>
 </div>
-<script src="js/hackathons/hk-icons.js?v=14"></script>
-<script type="module" src="js/hackathons/hk-public.js?v=14"></script>
+<script src="js/hackathons/hk-icons.js?v=15"></script>
+<script type="module" src="js/hackathons/hk-public.js?v=15"></script>
+<script src="js/hackathons/hk-fx.js?v=15" defer></script>
 </body>
 </html>

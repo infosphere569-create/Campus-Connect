@@ -73,8 +73,22 @@ $$('.hk-role').forEach(b => b.onclick = async () => {
   }
 });
 $$('#modeSeg button').forEach(b => b.onclick = () => setMode(b.dataset.mode));
-$('#backBtn').onclick = () => { $('#formWrap').classList.add('hk-hidden'); role = ''; $$('.hk-role').forEach(b => { b.classList.remove('on'); b.setAttribute('aria-pressed', false); }); $('#title').innerHTML = 'How do you want to <span class="hk-grad-text">join in?</span>'; scrollTo({ top: 0, behavior: 'smooth' }); };
-$('#togglePw').onclick = () => { const i = $('#password'); i.type = i.type === 'password' ? 'text' : 'password'; };
+$('#backBtn').onclick = () => {
+  $('#formWrap').classList.add('hk-hidden');
+  role = '';
+  $$('.hk-role').forEach(b => { b.classList.remove('on'); b.setAttribute('aria-pressed', false); });
+  $('#title').innerHTML = 'How do you want to <span class="hk-grad-text">join in?</span>';
+  $('#sub').textContent = 'Pick your side. It stays fixed for this session. To use the other side, log out and log in again.';
+  scrollTo({ top: 0, behavior: 'smooth' });
+};
+$('#togglePw').onclick = () => {
+  const i = $('#password'), btn = $('#togglePw');
+  const show = i.type === 'password';
+  i.type = show ? 'text' : 'password';
+  btn.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+  btn.innerHTML = `<i data-lucide="${show ? 'eye-off' : 'eye'}"></i>`;
+  icons();
+};
 $('#forgotBtn').onclick = async () => {
   const email = $('#email').value.trim();
   if(!email) return msg('Enter your email first, then tap “Forgot password”.');
