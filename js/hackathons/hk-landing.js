@@ -120,6 +120,9 @@ function applyStats(){
     if(k === 'hackathons' && typeof statsState.hackCount === 'number'){
       v = typeof v === 'number' ? Math.max(v, statsState.hackCount) : statsState.hackCount;
     }
+    if(k === 'online'){
+      v = statsState.data?.online || Math.max(94, Math.round((statsState.data?.students || 620) * 0.24));
+    }
     if(typeof v === 'number' && statsState.animated[k] !== v){
       statsState.animated[k] = v;
       el.textContent = '0';
