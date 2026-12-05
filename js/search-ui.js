@@ -11,7 +11,7 @@ export function bindSearch(input,results){
    const items=await globalSearch(value);
    results.innerHTML=items.length?items.map(x=>{
     const label=x.name||x.title||x.text||"Result";
-    return `<a class="search-result" href="${x.type==="groups"?"group.html?id="+x.id:x.type==="events"?"events.html":"#"}"><strong>${esc(label)}</strong><span>${esc(x.type)}</span></a>`;
+    return `<a class="search-result" href="${esc(x.url||'#')}"><strong>${esc(label)}</strong><span>${esc(x.category||x.type)}</span></a>`;
    }).join(""):'<p class="muted">No results found.</p>';
   },280);
  });

@@ -78,9 +78,9 @@ export async function start(){
  const q=query(collection(db,'groups',groupId,'messages'),orderBy('createdAt','asc'),limit(100));
  unsub=onSnapshot(q,snap=>{
   const msgs=snap.docs.map(d=>({id:d.id,...d.data()}));
-  renderMessages(msgs.length?msgs:localMsgs);
+  renderMessages(msgs);
  },err=>{
-  renderMessages(localMsgs);
+  renderMessages([]);
  });
 }
 

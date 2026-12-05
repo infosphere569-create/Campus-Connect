@@ -2,7 +2,7 @@ import './theme.js';
 import {db} from './firebase.js';
 import {subscribeAuth,requireAuth,currentProfile,currentUser} from './auth.js';
 import {collection,getDocs,query,where,limit,addDoc,setDoc,updateDoc,increment,serverTimestamp,doc,getDoc} from 'https://www.gstatic.com/firebasejs/12.2.1/firebase-firestore.js';
-import { $, $$, escapeHtml, initials, toast, showModal } from './utils.js';
+import { $, $$, escapeHtml, initials, toast, showModal, isDemo } from './utils.js';
 import {requestMembership} from './services.js';
 
 let all=[];
@@ -43,7 +43,9 @@ function card(g){
  </article>`;
 }
 
-async function load(){
+export async function load(){
+  if(document.body.dataset.page && document.body.dataset.page!=='groups')return;
+  if(!$('[data-groups]'))return;
   all=[];
   if(db){
     try{
@@ -54,11 +56,11 @@ async function load(){
       all=groupsSnap.docs.map(d=>({id:d.id,...d.data()}));
       myGroupIds=new Set(myMemberSnap.docs.map(d=>d.data().groupId));
     }catch(e){
-      console.warn('Groups fetch fallback:', e);
-      all=DEMO_GROUPS;
+      console.warn('Groups fetch error:', e);
+      if(isDemo())all=DEMO_GROUPS;
     }
   }
-  if(!all.length) all=DEMO_GROUPS;
+  if(!all.length && isDemo()) all=DEMO_GROUPS;
   render(all);
 }
 
@@ -106,8 +108,9 @@ function createGroup(){
 
 document.addEventListener('input',e=>{if(e.target.id==='groupSearch')filter()});
 document.addEventListener('click',async e=>{
-  const chip=e.target.closest('[data-category]');
-  if(chip){
+  if(document.body.dataset.page && document.body.dataset.page!=='groups')return;
+  const chip=e.target.closest('[data-groups]') ? null : e.target.closest('[data-category]');
+  if(chip && $('[data-groups]')){
     $$('[data-category]').forEach(x=>x.classList.remove('active'));
     chip.classList.add('active');
     filter();
@@ -146,4 +149,4 @@ document.addEventListener('click',async e=>{
   }
 });
 
-subscribeAuth((u,p)=>{if(!requireAuth())return;load()});
+subscribeAuth((u,p)=>{if(document.body.dataset.page && document.body.dataset.page!=='groups')return;if(!requireAuth())return;load()});

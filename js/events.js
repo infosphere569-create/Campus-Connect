@@ -70,7 +70,8 @@ function card(e){
   </article>`;
 }
 
-async function load(){
+export async function load(){
+  if(document.body.dataset.page && document.body.dataset.page !== 'events') return;
   const box = $('#eventList');
   if(!box) return;
 
@@ -253,7 +254,7 @@ document.addEventListener('click',async e=>{
   }
 });
 
-subscribeAuth((u,p)=>{if(!requireAuth())return;load()});
+subscribeAuth((u,p)=>{if(document.body.dataset.page && document.body.dataset.page !== 'events') return;if(!requireAuth())return;load()});
 
 export async function refreshEventInterestButton(eventId,button){
   if(!button) return;

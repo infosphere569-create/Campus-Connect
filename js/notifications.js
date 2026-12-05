@@ -17,7 +17,8 @@ function icon(type){
   return {like:'heart',comment:'message-circle',group:'users-round',event:'calendar-days',issue:'circle-alert',system:'bell'}[type]||'bell';
 }
 
-async function load(){
+export async function load(){
+  if(document.body.dataset.page && document.body.dataset.page !== 'notifications') return;
   const box = $('#notificationList');
   if(!box) return;
 
@@ -71,7 +72,7 @@ document.addEventListener('click', async e => {
   }
 });
 
-subscribeAuth((u,p)=>{if(!requireAuth())return;load()});
+subscribeAuth((u,p)=>{if(document.body.dataset.page && document.body.dataset.page !== 'notifications') return;if(!requireAuth())return;load()});
 
 export function startLiveNotifications(render){
   return watchMyNotifications(items=>render(items));

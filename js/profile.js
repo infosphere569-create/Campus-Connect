@@ -224,10 +224,18 @@ document.addEventListener('click', async e => {
   if (tabBtn) activateTab(tabBtn.dataset.ptab);
 });
 
-subscribeAuth((u, p) => {
-  if (!requireAuth()) return;
+export async function load(p = currentProfile) {
+  if (document.body.dataset.page && document.body.dataset.page !== 'profile') return;
+  if (!$('[data-profile-name]') || !p) return;
+  loadedTabs.clear();
   render(p);
   activateTab('posts');
   loadGroups();
   loadSaved();
+}
+
+subscribeAuth((u, p) => {
+  if (document.body.dataset.page && document.body.dataset.page !== 'profile') return;
+  if (!requireAuth()) return;
+  load(p);
 });

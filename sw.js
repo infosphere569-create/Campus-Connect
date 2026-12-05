@@ -1,5 +1,5 @@
-// Campus Connect One Service Worker v51
-const CACHE_VERSION = 'cc-v51';
+// Campus Connect One Service Worker v53
+const CACHE_VERSION = 'cc-v53';
 const SHELL_CACHE = `${CACHE_VERSION}-shell`;
 const RUNTIME_CACHE = `${CACHE_VERSION}-runtime`;
 

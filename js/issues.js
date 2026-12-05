@@ -28,7 +28,8 @@ function issueCard(i){
   </article>`;
 }
 
-async function load(){
+export async function load(){
+  if(document.body.dataset.page && document.body.dataset.page!=='issues')return;
   all=[];
   if(db){
     try{
@@ -200,4 +201,4 @@ document.addEventListener('click',async e=>{
   }
 });
 
-subscribeAuth((u,p)=>{if(!requireAuth())return;load()});
+subscribeAuth((u,p)=>{if(document.body.dataset.page && document.body.dataset.page!=='issues')return;if(!requireAuth())return;load()});

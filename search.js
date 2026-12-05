@@ -1,64 +1,50 @@
 // Campus Connect One - Client-Side Search Indexing Engine
 // Fast, real-time searchable content mapping for Clubs, Events, and Campus Issues.
 
-import { db } from './js/firebase.js';
-import { collection, getDocs } from 'https://www.gstatic.com/firebasejs/12.2.1/firebase-firestore.js';
+import { db, auth } from './js/firebase.js';
+import { collection, getDocs, query, where, limit } from 'https://www.gstatic.com/firebasejs/12.2.1/firebase-firestore.js';
 
-// Pre-indexed JSON dataset mapping campus content to their respective URLs
+// Live-only search index (no hardcoded/demo placeholder entries)
 export const SEARCH_INDEX = {
-  clubs: [
-    { title: "Campus Coders", category: "Club", url: "grouplist.html?q=coders", desc: "Coding club, competitive programming, and hackathon teams." },
-    { title: "Placement & Career Cell", category: "Club", url: "grouplist.html?q=placement", desc: "Mock interviews, resume clinics, and campus recruitment guides." },
-    { title: "Music & Acoustic Society", category: "Club", url: "grouplist.html?q=music", desc: "Jamming sessions, inter-college music competitions, and audio production." },
-    { title: "Robotics & IoT Lab", category: "Club", url: "grouplist.html?q=robotics", desc: "Hardware development, drones, microcontrollers, and automation." },
-    { title: "Design & UX Collective", category: "Club", url: "grouplist.html?q=design", desc: "Figma workshops, graphic design, and UI/UX product sprints." },
-    { title: "Sports & Athletics Council", category: "Club", url: "grouplist.html?q=sports", desc: "Cricket, football, badminton, and annual campus athletics meet." },
-    { title: "Debate & Literary Society", category: "Club", url: "grouplist.html?q=debate", desc: "Model UN, parliamentary debate, and creative writing circles." }
-  ],
-  events: [
-    { title: "Campus Hacknight 2026", category: "Event", url: "events.html", desc: "48-hour prototype sprint across Web, AI, and Hardware tracks." },
-    { title: "Placement Talk: Tech Career Roadmap", category: "Event", url: "events.html", desc: "Auditorium A session with visiting alumni engineers and tech leads." },
-    { title: "Annual Cultural Fest Auditions", category: "Event", url: "events.html", desc: "Stage auditions for music, choreography, and campus theatre." },
-    { title: "AI Workshop & Generative Models", category: "Event", url: "events.html", desc: "Hands-on modern AI tool integration workshop for students." },
-    { title: "Inter-Branch Cricket Championship", category: "Event", url: "events.html", desc: "Weekend tournament at the campus main sports ground." }
-  ],
-  issues: [
-    { title: "Wi-Fi in Block A & Hostels", category: "Issue", url: "issues.html", desc: "Signal strength and intermittent connectivity in study blocks." },
-    { title: "Library Extended Study Hours", category: "Issue", url: "issues.html", desc: "Request to extend silent reading room access until midnight during exams." },
-    { title: "Science Wing Water Dispenser Maintenance", category: "Issue", url: "issues.html", desc: "Filter overhaul request for 2nd floor laboratory corridor." },
-    { title: "Evening Shuttle Timing Realignment", category: "Issue", url: "issues.html", desc: "Shuttle departure synchronization with 5:30 PM lab completion." },
-    { title: "Canteen Food Quality & Variety", category: "Issue", url: "issues.html", desc: "Student feedback on lunch hour menu diversity and hygiene standards." }
-  ]
+  clubs: [],
+  events: [],
+  issues: []
 };
 
-// Flattened in-memory cache and live database sync
+// Flattened in-memory cache scoped to auth state
 let dynamicIndex = null;
 let lastCacheUpdate = 0;
-const CACHE_DURATION = 3 * 60 * 1000; // 3 minutes
+let lastCacheUid = null;
+const CACHE_DURATION = 60 * 1000; // 1 minute
+
+export function clearSearchCache() {
+  dynamicIndex = null;
+  lastCacheUpdate = 0;
+  lastCacheUid = null;
+}
 
 export async function getSearchIndex() {
   const now = Date.now();
-  if (dynamicIndex && (now - lastCacheUpdate < CACHE_DURATION)) {
+  const uid = auth?.currentUser?.uid || 'anon';
+  if (dynamicIndex && lastCacheUid === uid && (now - lastCacheUpdate < CACHE_DURATION)) {
     return dynamicIndex;
   }
 
-  // Start with default verified campus index
-  const items = [
-    ...SEARCH_INDEX.clubs,
-    ...SEARCH_INDEX.events,
-    ...SEARCH_INDEX.issues
-  ];
+  const items = [];
 
-  // If Firebase is available, dynamically merge live community data
   if (db) {
     try {
-      const [groupsSnap, eventsSnap, issuesSnap] = await Promise.all([
-        getDocs(collection(db, "groups")).catch(() => ({ docs: [] })),
-        getDocs(collection(db, "events")).catch(() => ({ docs: [] })),
-        getDocs(collection(db, "issues")).catch(() => ({ docs: [] }))
+      const [groupsSnap, eventsSnap, issuesSnap, hackathonsSnap, postsSnap] = await Promise.all([
+        getDocs(query(collection(db, "groups"), where("status", "==", "approved"), limit(100))).catch(() => ({ docs: [] })),
+        getDocs(query(collection(db, "events"), where("status", "==", "approved"), limit(100))).catch(() => ({ docs: [] })),
+        getDocs(query(collection(db, "issues"), limit(100))).catch(() => ({ docs: [] })),
+        getDocs(query(collection(db, "hkHackathons"), where("status", "==", "approved"), limit(100))).catch(() => ({ docs: [] })),
+        auth?.currentUser
+          ? getDocs(query(collection(db, "posts"), limit(60))).catch(() => ({ docs: [] }))
+          : Promise.resolve({ docs: [] })
       ]);
 
-      const seenUrls = new Set(items.map(i => i.url));
+      const seenUrls = new Set();
 
       groupsSnap.docs?.forEach(d => {
         const data = d.data();
@@ -69,7 +55,7 @@ export async function getSearchIndex() {
             title: data.name || data.title || "Campus Community",
             category: "Club",
             url,
-            desc: data.description || "Active student campus community."
+            desc: data.description || data.category || "Student community"
           });
         }
       });
@@ -83,7 +69,21 @@ export async function getSearchIndex() {
             title: data.title || "Campus Event",
             category: "Event",
             url,
-            desc: data.venue ? `At ${data.venue} · ${data.description || 'Campus activity'}` : (data.description || "Campus event")
+            desc: data.venue ? `At ${data.venue}${data.description ? ` · ${data.description}` : ''}` : (data.description || "Campus event")
+          });
+        }
+      });
+
+      hackathonsSnap.docs?.forEach(d => {
+        const data = d.data();
+        const url = `hackathon.html?id=${encodeURIComponent(d.id)}`;
+        if (!seenUrls.has(url)) {
+          seenUrls.add(url);
+          items.push({
+            title: data.title || "Hackathon",
+            category: "Hackathon",
+            url,
+            desc: data.tagline || data.org || data.description || "Student hackathon"
           });
         }
       });
@@ -97,17 +97,34 @@ export async function getSearchIndex() {
             title: data.title || "Campus Issue",
             category: "Issue",
             url,
-            desc: data.description || "Community-reported campus concern."
+            desc: data.description || data.category || "Campus issue"
+          });
+        }
+      });
+
+      postsSnap.docs?.forEach(d => {
+        const data = d.data();
+        const text = String(data.title || data.text || "").trim();
+        if (!text) return;
+        const url = `feed.html?post=${encodeURIComponent(d.id)}`;
+        if (!seenUrls.has(url)) {
+          seenUrls.add(url);
+          items.push({
+            title: text.length > 72 ? `${text.slice(0, 72)}…` : text,
+            category: "Post",
+            url,
+            desc: data.authorName ? `By ${data.authorName}${data.branch ? ` · ${data.branch}` : ''}` : "Campus feed post"
           });
         }
       });
     } catch (err) {
-      console.warn("[Search] Firestore live sync notice (using pre-indexed dataset):", err);
+      console.warn("[Search] Firestore live sync error:", err);
     }
   }
 
   dynamicIndex = items;
   lastCacheUpdate = now;
+  lastCacheUid = uid;
   return dynamicIndex;
 }
 
@@ -159,6 +176,8 @@ function getCategoryIcon(cat) {
       return `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>`;
     case 'Event':
       return `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>`;
+    case 'Hackathon':
+      return `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>`;
     case 'Issue':
       return `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>`;
     default:
@@ -171,6 +190,7 @@ function getCategoryBadgeClass(cat) {
   switch (cat) {
     case 'Club': return 'cat-badge-club';
     case 'Event': return 'cat-badge-event';
+    case 'Hackathon': return 'cat-badge-event';
     case 'Issue': return 'cat-badge-issue';
     default: return 'cat-badge-default';
   }
