@@ -681,23 +681,18 @@ export function initChatbot() {
         })
       });
 
-      const data = await response.json();
+      const data = await response.json().catch(() => ({}));
       removeTypingIndicator(typingId);
 
-      if (data.error) {
-        const isApiKeyError = data.error.includes('Secrets') || data.error.includes('API key');
-        if (isApiKeyError) {
-          appendMessage('ai', `**Configuration Required:** ${data.error}\n\n1. Go to the **Settings** (gear icon) in the AI Studio sidebar.\n2. Open the **Secrets** panel.\n3. Select a valid **Gemini API Key**.\n4. Refresh this page to start chatting!`);
-        } else {
-          appendMessage('ai', data.error);
-        }
+      if (!response.ok || data.error) {
+        appendMessage('ai', data.error || "I'm having trouble connecting right now. Please try again in a moment.");
       } else {
         appendMessage('ai', data.content);
-        chatHistory = data.history;
+        chatHistory = Array.isArray(data.history) ? data.history : chatHistory;
       }
     } catch (err) {
       removeTypingIndicator(typingId);
-      appendMessage('ai', "I'm having trouble connecting to the campus network right now. Please ensure your Gemini API key is selected in the **Settings > Secrets** panel and try refreshing the page.");
+      appendMessage('ai', "I'm having trouble connecting to the campus network right now. Please try again in a moment.");
     }
   });
 

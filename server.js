@@ -98,24 +98,92 @@ app.post('/api/:fnName(hkStartTest|hkSubmitTest)', async (req, res) => {
 });
 
 // Gemini Chat API Proxy
+const CHAT_SYSTEM_INSTRUCTION =
+  "You are the Campus Connect One Assistant. Your role is to help university students discover clubs, events, and campus life on our platform. Be helpful, enthusiastic, and concise. If asked about technical issues, suggest contacting support@campusconnectone.online. You can also provide small suggestions for student activities, study tips, or how to get involved in the campus community.";
+
+function isInvalidApiKeyError(err) {
+  const msg = String(err?.message || err || '').toLowerCase();
+  return (
+    msg.includes('api_key_invalid') ||
+    msg.includes('api key not valid') ||
+    msg.includes('invalid api key')
+  );
+}
+
+function isRetryableGeminiError(err) {
+  const status = Number(err?.status || err?.code || 0);
+  const msg = String(err?.message || err || '').toLowerCase();
+  return (
+    status === 503 ||
+    status === 500 ||
+    msg.includes('unavailable') ||
+    msg.includes('high demand') ||
+    msg.includes('temporarily') ||
+    msg.includes('econnreset') ||
+    msg.includes('etimedout')
+  );
+}
+
+async function sendChatWithRetry(ai, lastMessage, history) {
+  const models = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'];
+  let lastErr;
+  for (const model of models) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const chat = ai.chats.create({
+          model,
+          config: { systemInstruction: CHAT_SYSTEM_INSTRUCTION },
+          history
+        });
+        const result = await chat.sendMessage({ message: lastMessage });
+        return {
+          content: result.text || "I couldn't generate a response right now. Please try again.",
+          history: await chat.getHistory()
+        };
+      } catch (err) {
+        lastErr = err;
+        if (!isRetryableGeminiError(err)) {
+          throw err;
+        }
+        if (attempt === 0) {
+          await new Promise((r) => setTimeout(r, 400));
+        }
+      }
+    }
+  }
+  throw lastErr;
+}
+
 app.post('/api/chat', async (req, res) => {
-  const { messages, history } = req.body;
-  
-  if (!messages || !messages.length) {
-    return res.status(400).json({ error: "No messages provided" });
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const messages = Array.isArray(body.messages) ? body.messages : [];
+  const history = Array.isArray(body.history) ? body.history.slice(-20) : [];
+
+  if (!messages.length) {
+    return res.status(400).json({ error: "Please enter a message before sending." });
   }
 
-  const lastMessage = messages[messages.length - 1].content;
-  const apiKey = process.env.GEMINI_API_KEY;
+  const rawLast = messages[messages.length - 1]?.content;
+  const lastMessage = typeof rawLast === 'string' ? rawLast.trim() : '';
+  if (!lastMessage) {
+    return res.status(400).json({ error: "Message cannot be empty." });
+  }
 
-  if (!apiKey || apiKey === 'YOUR_API_KEY') {
-    console.error('[Gemini API Error]: GEMINI_API_KEY is missing or using placeholder.');
-    return res.status(500).json({ error: "AI assistant is not configured. Please select your Gemini API key in the **Settings > Secrets** panel to enable the Campus Assistant." });
+  const apiKey = String(process.env.GEMINI_API_KEY || '')
+    .trim()
+    .replace(/^['"]|['"]$/g, '');
+
+  if (!apiKey || /^(your_api_key|undefined|null)$/i.test(apiKey)) {
+    console.error('[Gemini API Error]: GEMINI_API_KEY is missing or unset.');
+    return res.status(503).json({
+      code: 'API_KEY_MISSING',
+      error: "The Campus Assistant is currently unavailable. Please try again shortly."
+    });
   }
 
   try {
     const ai = new GoogleGenAI({
-      apiKey: apiKey,
+      apiKey,
       httpOptions: {
         headers: {
           'User-Agent': 'aistudio-build',
@@ -123,36 +191,42 @@ app.post('/api/chat', async (req, res) => {
       }
     });
 
-    const chat = ai.chats.create({
-      model: "gemini-3.8-flash",
-      config: {
-        systemInstruction: "You are the Campus Connect One Assistant. Your role is to help university students discover clubs, events, and campus life on our platform. Be helpful, enthusiastic, and concise. If asked about technical issues, suggest contacting support@campusconnectone.online. You can also provide small suggestions for student activities, study tips, or how to get involved in the campus community.",
-      },
-      history: history || []
-    });
-
-    const result = await chat.sendMessage({
-      message: lastMessage
-    });
-
-    res.json({ 
-      content: result.text,
-      history: await chat.getHistory()
-    });
+    const data = await sendChatWithRetry(ai, lastMessage, history);
+    return res.json(data);
   } catch (err) {
-    console.error('[Gemini API Error Detail]:', err);
-    let errorMessage = "Failed to connect to AI assistant. Please try again later.";
-    
-    const errStr = String(err).toLowerCase();
-    if (errStr.includes('api_key_invalid') || errStr.includes('400') || errStr.includes('invalid api key')) {
-      errorMessage = "The AI Assistant's API key is invalid or not set. Please go to the **Settings > Secrets** panel in AI Studio and select a valid Gemini API key to enable this feature.";
-    } else if (errStr.includes('403') || errStr.includes('permission_denied')) {
-      errorMessage = "AI assistant permission denied. Please verify your API key selection in the **Settings > Secrets** panel.";
-    } else if (errStr.includes('429') || errStr.includes('resource_exhausted')) {
-      errorMessage = "AI assistant is busy (rate limit reached). Please wait a moment and try again.";
+    console.error('[Gemini API Error Detail]:', err?.message || err);
+
+    const status = Number(err?.status || 0);
+    const errStr = String(err?.message || err || '').toLowerCase();
+
+    if (isInvalidApiKeyError(err)) {
+      return res.status(503).json({
+        code: 'API_KEY_INVALID',
+        error: "The Campus Assistant is temporarily unavailable due to a configuration issue. Please try again later."
+      });
     }
-    
-    res.status(500).json({ error: errorMessage });
+    if (status === 403 || errStr.includes('permission_denied')) {
+      return res.status(503).json({
+        code: 'PERMISSION_DENIED',
+        error: "The Campus Assistant is temporarily unavailable. Please try again later."
+      });
+    }
+    if (status === 429 || errStr.includes('resource_exhausted')) {
+      return res.status(429).json({
+        code: 'RATE_LIMITED',
+        error: "The Campus Assistant is receiving a lot of requests right now. Please wait a moment and try again."
+      });
+    }
+    if (status === 503 || errStr.includes('unavailable') || errStr.includes('high demand')) {
+      return res.status(503).json({
+        code: 'UNAVAILABLE',
+        error: "The Campus Assistant is experiencing high demand right now. Please try again in a few seconds."
+      });
+    }
+
+    return res.status(500).json({
+      error: "Unable to reach the Campus Assistant right now. Please try again in a moment."
+    });
   }
 });
 
