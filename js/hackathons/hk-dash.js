@@ -1606,8 +1606,6 @@ export async function dash(cx, hid, opts = {}){
       }
       return;
     }
-      return;
-    }
     const jp = e.target.closest('[data-jump]');
     if(jp){
       const el = $(jp.dataset.jump);
