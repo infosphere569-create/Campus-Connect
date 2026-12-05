@@ -105,7 +105,16 @@ function toMsVal(v) {
 
 async function loadTestFor({ db, auth, hid, now, skipStartCheck = false, endGraceMs = 0 }) {
   if (!auth) throw new HkError("unauthenticated", "Sign in required.");
-  const reg = await getDoc(db, "hkRegistrations", `${hid}_${auth.uid}`);
+  let reg = await getDoc(db, "hkRegistrations", `${hid}_${auth.uid}`);
+  if (!reg) {
+    const tm = await getDoc(db, "hkTeamMembers", `${hid}_${auth.uid}`);
+    if (tm && tm.regId) {
+      const teamReg = await getDoc(db, "hkRegistrations", tm.regId);
+      if (teamReg && Array.isArray(teamReg.memberUids) && teamReg.memberUids.includes(auth.uid)) {
+        reg = teamReg;
+      }
+    }
+  }
   if (!reg || reg.status === "rejected") throw new HkError("permission-denied", "Only registered participants can take this test.");
   const meta = await getDoc(db, "hkTests", hid);
   const keys = await getDoc(db, "hkTestKeys", hid);

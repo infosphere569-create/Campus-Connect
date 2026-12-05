@@ -2,20 +2,21 @@
 // Host views (dashboard, create wizard, manage) live in hk-host.js.
 import { initBg } from './hk-bg.js';
 import * as C from './hk-core.js';
-import { card, spot, empty, skeletonCards, detailHeader, detailBody, factsCard, bindTabs, statusBadge, countdownHtml, startCountdowns, mediaStyle, applicationStepperHtml, computeApplicationStatus } from './hk-ui.js';
+import { card, spot, empty, skeletonCards, detailHeader, detailBody, factsCard, bindTabs, statusBadge, countdownHtml, startCountdowns, mediaStyle, applicationStepperHtml, computeApplicationStatus, calendarButtonsHtml, isWinnerRevealOpen } from './hk-ui.js';
 import { hostDash, wizard } from './hk-host.js';
 import { manage } from './hk-manage.js';
 import { dash } from './hk-dash.js';
 import * as HC from './hk-cert.js';
 import { participantForm, organiserForm } from './hk-forms.js';
+import { mountQaPanel, mountGalleryPanel, mountTeammatesPanel, judgeWorkspace } from './hk-community.js';
 import { signOut } from 'https://www.gstatic.com/firebasejs/12.2.1/firebase-auth.js';
 
 const { $, $$, esc, icons, toast, modal, FS } = C;
 const toggleTheme = C.initTheme();
 initBg($('#hkBg'));
 
-const S = { user: null, site: null, hk: null, role: 'participant', all: null, allAt: 0, mine: null, regs: null, loc: C.cachedLocation(), notifs: [], rt: 0, booted: false,
-  f: { q: '', mode: '', fee: '', when: '', sort: 'trending', tag: '' }, cleanup: null };
+const S = { user: null, site: null, hk: null, role: 'participant', all: null, allAt: 0, mine: null, regs: null, loc: C.cachedLocation(), notifs: [], bookmarks: new Set(), unsubBookmarks: null, rt: 0, booted: false,
+  f: { q: '', mode: '', fee: '', when: '', sort: 'trending', tag: '', savedOnly: false }, cleanup: null };
 const view = $('#view'), app = $('#app');
 const myCollege = () => S.hk?.college || S.site?.college || '';
 const firstName = () => (S.hk?.displayName || S.site?.displayName || S.user?.displayName || 'there').split(' ')[0];
@@ -94,6 +95,7 @@ const ROUTES = [
   [/^\/my\/([\w-]+)(?:\/(cert|result)(?:\/([\w-]+))?)?$/, (t, id, focusSection, focusCertId) => guardPart(t, () => dash(ctx(t), id, { focusSection: focusSection || '', focusCertId: focusCertId || '' }))],
   [/^\/host$/, (t) => guardHost(t, () => hostDash(ctx(t)))], [/^\/host\/new$/, (t) => guardHost(t, () => wizard(ctx(t), null))],
   [/^\/host\/edit\/([\w-]+)$/, (t, id) => guardHost(t, () => wizard(ctx(t), id))], [/^\/host\/manage\/([\w-]+)(?:\/([\w-]+))?$/, (t, id, initTab) => guardHost(t, () => manage({ ...ctx(t), initialTab: initTab || 'regs' }, id))],
+  [/^\/judge\/([\w-]+)$/, (t, id) => judgeWorkspace(ctx(t), id)],
   [/^\/alerts$/, alerts], [/^\/profile$/, profile]
 ];
 const ctx = t => ({ S, view, stale: () => stale(t), nav, refreshMine, ensureAll, fail, myCollege });
@@ -141,7 +143,7 @@ async function home(t){
   }
   const all = active(enriched()), college = myCollege();
   const regIds = new Set((S.regs || []).map(r => r.hackathonId));
-  const cardOpts = h => ({ registered: regIds.has(h.id), role: S.role });
+  const cardOpts = h => ({ registered: regIds.has(h.id), role: S.role, showBookmark: true, bookmarked: S.bookmarks.has(h.id) });
   const mine = all.filter(h => h._campus).sort((a, b) => (a.startMs || 9e15) - (b.startMs || 9e15));
   const trending = [...all].sort((a, b) => b._trend - a._trend).slice(0, 8);
   const near = all.filter(h => h._dist != null && h.mode !== 'online').sort((a, b) => a._dist - b._dist).slice(0, 8);
@@ -175,12 +177,14 @@ async function explore(t){
     <div class="hk-page-h"><div><span class="hk-eyebrow">Explore</span><h1>All hackathons</h1><p>Filter by mode, fee, timing and more.</p></div><div class="hk-loc">${locChip()}</div></div>
     <div class="hk-toolbar"><div class="hk-search"><i data-lucide="search"></i><input class="hk-input" id="fq" value="${esc(S.f.q)}" placeholder="Search…" aria-label="Search"></div>
       ${sel('fmode', [['', 'Any mode'], ['offline', 'In-person'], ['online', 'Online'], ['hybrid', 'Hybrid']], S.f.mode)}${sel('ffee', [['', 'Any fee'], ['free', 'Free'], ['paid', 'Paid']], S.f.fee)}
-      ${sel('fwhen', [['', 'Upcoming & live'], ['open', 'Registration open'], ['live', 'Live now'], ['ended', 'Ended']], S.f.when)}${sel('fsort', [['trending', 'Trending'], ['nearest', 'Nearest'], ['soonest', 'Starting soon'], ['prize', 'Prize pool'], ['newest', 'Newest']], S.f.sort)}</div>
+      ${sel('fwhen', [['', 'Upcoming & live'], ['open', 'Registration open'], ['live', 'Live now'], ['ended', 'Ended']], S.f.when)}${sel('fsort', [['trending', 'Trending'], ['nearest', 'Nearest'], ['soonest', 'Starting soon'], ['prize', 'Prize pool'], ['newest', 'Newest']], S.f.sort)}
+      <button type="button" class="hk-chip btn ${S.f.savedOnly ? 'on' : ''}" id="fSavedBtn"><i data-lucide="${S.f.savedOnly ? 'bookmark-check' : 'bookmark'}"></i>Saved (${S.bookmarks.size})</button></div>
     ${tags.length ? `<div class="hk-rail" style="display:flex;gap:8px;margin-bottom:10px">${tags.map(x => `<button class="hk-chip btn ${S.f.tag === x ? 'on' : ''}" style="flex:0 0 auto" data-tag="${esc(x)}">#${esc(x)}</button>`).join('')}</div>` : ''}
     <div id="exGrid"></div></div>`;
   const draw = () => {
     const f = S.f, q = f.q.toLowerCase();
     let l = all.filter(h => {
+      if(f.savedOnly && !S.bookmarks.has(h.id)) return false;
       const k = h._phase.key;
       if(f.when === 'ended' ? !(k === 'ended' || k === 'closed') : (k === 'ended' || k === 'closed')) return false;
       if(f.when === 'open' && !['open', 'closing'].includes(k)) return false;
@@ -193,11 +197,20 @@ async function explore(t){
     });
     const by = { trending: (a, b) => b._trend - a._trend, nearest: (a, b) => (a._dist ?? 1e9) - (b._dist ?? 1e9), soonest: (a, b) => (a.startMs || 9e15) - (b.startMs || 9e15), prize: (a, b) => (b.prizePool || 0) - (a.prizePool || 0), newest: (a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0) };
     l.sort(by[f.sort] || by.trending);
-    $('#exGrid').innerHTML = l.length ? `<div class="hk-cards">${l.map((h, i) => card(h, i, { registered: regIds.has(h.id), role: S.role })).join('')}</div>` : empty('search-x', 'No hackathons match', 'Try clearing a filter or searching something broader.', '<button class="hk-btn" data-act="clear-filters">Clear filters</button>');
+    $('#exGrid').innerHTML = l.length ? `<div class="hk-cards">${l.map((h, i) => card(h, i, { registered: regIds.has(h.id), role: S.role, showBookmark: true, bookmarked: S.bookmarks.has(h.id) })).join('')}</div>` : empty('search-x', f.savedOnly ? 'No saved hackathons match' : 'No hackathons match', f.savedOnly ? 'Tap the bookmark icon on any hackathon card to save it here.' : 'Try clearing a filter or searching something broader.', '<button class="hk-btn" data-act="clear-filters">Clear filters</button>');
     icons();
   };
   const bind = (id, k) => $(id).addEventListener('input', e => { S.f[k] = e.target.value; draw(); });
   bind('#fq', 'q'); bind('#fmode', 'mode'); bind('#ffee', 'fee'); bind('#fwhen', 'when'); bind('#fsort', 'sort');
+  $('#fSavedBtn')?.addEventListener('click', () => {
+    S.f.savedOnly = !S.f.savedOnly;
+    const sb = $('#fSavedBtn');
+    if(sb){
+      sb.classList.toggle('on', S.f.savedOnly);
+      sb.innerHTML = `<i data-lucide="${S.f.savedOnly ? 'bookmark-check' : 'bookmark'}"></i>Saved (${S.bookmarks.size})`;
+    }
+    draw();
+  });
   $$('[data-tag]').forEach(b => b.onclick = () => { S.f.tag = S.f.tag === b.dataset.tag ? '' : b.dataset.tag; $$('[data-tag]').forEach(x => x.classList.toggle('on', x.dataset.tag === S.f.tag)); draw(); });
   draw();
 }
@@ -216,7 +229,7 @@ async function getH(id, { fresh = false } = {}){
   return h ? C.enrich([h], { loc: S.loc, college: myCollege() })[0] : null;
 }
 async function getReg(id){
-  try { const s = await FS.getDoc(FS.doc(C.db, 'hkRegistrations', `${id}_${S.user.uid}`)); return s.exists() ? { id: s.id, ...s.data() } : null; } catch { return null; }
+  return C.getRegistration(id, S.user.uid, { fresh: true }).catch(() => null);
 }
 async function detail(t, id){
   if(!S.all) await ensureAll();
@@ -225,24 +238,31 @@ async function detail(t, id){
   const reg = await getReg(id); if(stale(t)) return;
   const own = C.isHackHost(h, S.user), ph = h._phase;
   const partBanned = !!(S.hk?.participantBlocked || S.hk?.banned);
+  const isLeaderReg = !!(reg && reg.uid === S.user.uid);
+  const isSaved = S.bookmarks.has(h.id);
   let cta;
   if(own) cta = `<a class="hk-btn gold" href="#/host/manage/${h.id}"><i data-lucide="users"></i>Manage</a><a class="hk-btn" href="#/host/edit/${h.id}"><i data-lucide="pencil"></i>Edit</a>`;
   else if(S.role === 'host') cta = `<button class="hk-btn" disabled>Log in as participant to register</button>`;
   else if(partBanned) cta = `<button class="hk-btn danger" type="button" data-act="part-banned"><i data-lucide="ban"></i>Participation paused · Resolve</button>`;
-  else if(reg) cta = `<a class="hk-btn primary" href="#/my/${h.id}"><i data-lucide="layout-dashboard"></i>Open my dashboard</a><button class="hk-btn danger" data-act="cancel-reg" data-id="${h.id}">Cancel</button>`;
+  else if(reg) cta = `<a class="hk-btn primary" href="#/my/${h.id}"><i data-lucide="layout-dashboard"></i>Open my dashboard</a>${isLeaderReg ? `<button class="hk-btn danger" data-act="cancel-reg" data-id="${h.id}">Cancel</button>` : ''}`;
   else if(h.status !== 'approved') cta = `<button class="hk-btn" disabled>Not open for registration</button>`;
   else if(C.canRegister(h)) cta = `<button class="hk-btn primary lg" data-act="register" data-id="${h.id}"><i data-lucide="ticket-check"></i>Register now</button>`;
   else cta = `<button class="hk-btn" disabled>${ph.label}</button>`;
+  const bmSidebarBtn = `<button type="button" class="hk-btn sm ${isSaved ? 'gold' : ''}" data-act="bookmark" data-id="${esc(h.id)}"><i data-lucide="${isSaved ? 'bookmark-check' : 'bookmark'}"></i>${isSaved ? 'Saved' : 'Save hackathon'}</button>`;
+  const judgeCtaBtn = (C.isHackJudge(h, S.user) || own) ? `<a class="hk-btn sm gold" href="#/judge/${esc(h.id)}"><i data-lucide="scale"></i>Judge Scoring</a>` : '';
   const notice = h.status !== 'approved' ? `<div class="hk-banner" style="margin:14px 0 0"><i data-lucide="eye"></i><div class="grow"><b>Preview</b><div class="hk-sm hk-muted">Status: ${statusBadge(h.status)} ${h.adminNote ? '· ' + esc(h.adminNote) : ''}</div></div></div>` : '';
   const banNote = partBanned ? `<div class="hk-msg err" style="margin:14px 0 0"><i data-lucide="ban"></i><span>Your participant access has been paused by an admin.${S.hk?.banReason ? ' Reason: ' + esc(S.hk.banReason) : ''} You cannot register for new hackathons. <a href="mailto:support@campusconnectone.online" style="text-decoration:underline;font-weight:700">Contact support</a></span></div>` : '';
-  const regNote = reg ? `<div class="hk-banner" style="margin:14px 0 0"><i data-lucide="party-popper" style="color:var(--hk-p)"></i><div class="grow"><b>You're registered</b><div class="hk-sm hk-muted">${reg.teamMode === 'solo' ? 'Solo' : 'Team ' + esc(reg.teamName || '')} · status: ${esc(reg.status)}</div></div></div>` : '';
+  const regNote = reg ? `<div class="hk-banner" style="margin:14px 0 0"><i data-lucide="party-popper" style="color:var(--hk-p)"></i><div class="grow"><b>You're registered${!isLeaderReg ? ' (Joined as teammate)' : ''}</b><div class="hk-sm hk-muted">${reg.teamMode === 'solo' ? 'Solo' : 'Team ' + esc(reg.teamName || '')} · status: ${esc(reg.status)}</div></div></div>` : '';
   const cd = countdownHtml(h, reg, reg?.status === 'selected');
   view.innerHTML = `<div class="hk-view"><button class="hk-btn ghost sm" data-act="back" style="margin-bottom:12px"><i data-lucide="arrow-left"></i>Back</button>
     ${detailHeader(h)}${notice}${banNote}${regNote}${cd ? `<div style="margin:14px 0 0">${cd}</div>` : ''}
-    <div class="hk-detail"><div>${detailBody(h)}</div>${factsCard(h, `<div class="hk-cta-inline" style="display:grid;gap:10px">${cta}</div>`)}</div>
+    <div class="hk-detail"><div>${detailBody(h, { showTeammates: true, showQa: true, showGallery: isWinnerRevealOpen(h) })}</div>${factsCard(h, `<div class="hk-cta-inline" style="display:grid;gap:10px">${cta}${bmSidebarBtn}${judgeCtaBtn}</div>${calendarButtonsHtml(h)}`)}</div>
     <div class="hk-sticky-cta">${cta}</div>
     <div style="margin-top:18px"><button class="hk-btn sm" data-act="share" data-id="${h.id}" data-title="${esc(h.title)}"><i data-lucide="share-2"></i>Share</button></div></div>`;
   bindTabs(view);
+  mountTeammatesPanel($('#hkTeammatesPanel', view), { h, user: S.user, hk: S.hk, reg, onJoined: code => registerModal(h, code) });
+  mountQaPanel($('#hkQaPanel', view), { h, user: S.user, hk: S.hk, isHost: own });
+  if(isWinnerRevealOpen(h)) mountGalleryPanel($('#hkGalleryPanel', view), { h });
   const stopTimer = startCountdowns(view);
   S.cleanup = () => { stopTimersSafe(stopTimer); };
   S.cur = h;
@@ -272,9 +292,11 @@ function showBannedParticipantModal(){
   });
 }
 
-function registerModal(h){
+function registerModal(h, initJoinCode = ''){
   if(S.hk?.participantBlocked || S.hk?.banned){ showBannedParticipantModal(); return; }
   const hk = S.hk, max = Math.max(1, +h.teamMax || 1), min = Math.max(1, +h.teamMin || 1), soloOnly = max <= 1, teamOnly = min > 1;
+  const cleanInitCode = String(initJoinCode || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const initMode = (!soloOnly && cleanInitCode) ? 'join' : (teamOnly ? 'team' : 'solo');
   const rf = h.regFields || {};
   const courseOpts = C.COURSES.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
   const yearOpts = C.YEARS.map(y => `<option value="${esc(y)}">${esc(y)}</option>`).join('');
@@ -309,16 +331,29 @@ function registerModal(h){
 
   modal(`Register · ${h.title}`, `<form class="hk-form" id="regForm" novalidate>
     <div class="hk-msg ok"><i data-lucide="mail-check"></i><span>A confirmation email goes to <b>${esc(S.user.email || '')}</b> from team@campusconnectone.online. The team leader receives all updates.</span></div>
-    ${soloOnly ? '<input type="hidden" name="teamMode" value="solo"><div class="hk-chip">Solo hackathon</div>' : `<div class="hk-field"><label>How are you joining?</label><div class="hk-seg" id="tm">${teamOnly ? '' : '<button type="button" class="on" data-m="solo">Solo</button>'}<button type="button" class="${teamOnly ? 'on' : ''}" data-m="team">Team</button></div><input type="hidden" name="teamMode" value="${teamOnly ? 'team' : 'solo'}"></div>
-    <div id="teamBox" class="${teamOnly ? '' : 'hk-hidden'} hk-form"><div class="hk-field"><label>Team name</label><input class="hk-input" name="teamName" maxlength="60" placeholder="e.g. Null Pointers"></div>
-      <div class="hk-field"><label>Team members <small>you are the team leader · ${min > 1 ? `${min - 1} to ` : 'up to '}${max - 1} more · Name, Gmail, College, Course &amp; Year required</small></label><div id="mems" class="hk-stack"></div><button type="button" class="hk-btn sm" id="addMem"><i data-lucide="user-plus"></i>Add member</button></div></div>`}
-    <fieldset class="hk-fs"><legend>Team leader (you)</legend><div class="hk-grid2"><div class="hk-field"><label>Full name</label><input class="hk-input" name="name" required value="${esc(hk.displayName || '')}"></div><div class="hk-field"><label>Phone</label><input class="hk-input" name="phone" inputmode="tel" required value="${esc(hk.phone || '')}"></div></div>
-    <div class="hk-grid2"><div class="hk-field"><label>College</label><input class="hk-input" name="college" required value="${esc(myCollege())}"></div><div class="hk-field"><label>Course &amp; Year</label><input class="hk-input" name="year" value="${esc([hk.course, hk.year].filter(Boolean).join(' · '))}"></div></div></fieldset>
-    ${(extraProfileFields || customRegFields) ? `<fieldset class="hk-fs"><legend>Additional organiser questions</legend>${extraProfileFields}${customRegFields}</fieldset>` : ''}
-    ${+h.fee > 0 ? `<div class="hk-msg ok"><i data-lucide="ticket"></i><span>Entry fee ${C.money(h.fee)} per team. The organiser will contact you to collect it.</span></div>` : ''}
-    <label class="hk-check"><input type="checkbox" name="agree"><span>I have read the rules and agree to share these details with the organisers.</span></label>
+    ${soloOnly ? '<input type="hidden" name="teamMode" value="solo"><div class="hk-chip">Solo hackathon</div>' : `<div class="hk-field"><label>How are you joining?</label><div class="hk-seg" id="tm">${teamOnly ? '' : `<button type="button" class="${initMode === 'solo' ? 'on' : ''}" data-m="solo">Solo</button>`}<button type="button" class="${initMode === 'team' ? 'on' : ''}" data-m="team">Create Team</button><button type="button" class="${initMode === 'join' ? 'on' : ''}" data-m="join">Join with Code</button></div><input type="hidden" name="teamMode" value="${initMode}"></div>
+    <div id="joinBox" class="${initMode === 'join' ? '' : 'hk-hidden'} hk-form">
+      <div class="hk-card-s hk-stack" style="gap:10px">
+        <div class="hk-field" style="margin:0"><label for="joinCodeIn">Team invite code</label>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <input class="hk-input" id="joinCodeIn" name="joinCode" maxlength="12" value="${esc(cleanInitCode)}" placeholder="e.g. X7K9P2" style="flex:1;min-width:160px;text-transform:uppercase;font-weight:700;letter-spacing:.08em">
+            <button type="button" class="hk-btn sm" id="joinLookupBtn"><i data-lucide="search"></i>Check Team</button>
+          </div>
+        </div>
+        <div id="joinPreview" class="hk-sm hk-muted">Ask your team leader for their 6-character invite code from their dashboard, then join using your own account.</div>
+      </div>
+    </div>
+    <div id="teamBox" class="${initMode === 'team' ? '' : 'hk-hidden'} hk-form"><div class="hk-field"><label>Team name</label><input class="hk-input" name="teamName" maxlength="60" placeholder="e.g. Null Pointers"></div>
+      <div class="hk-field"><label>Team members <small>you are the team leader · ${min > 1 ? `${min - 1} to ` : 'up to '}${max - 1} more (optional if members join via invite code later)</small></label><div id="mems" class="hk-stack"></div><button type="button" class="hk-btn sm" id="addMem"><i data-lucide="user-plus"></i>Add member manually</button></div></div>`}
+    <div id="leaderFs" class="${initMode === 'join' ? 'hk-hidden' : ''} hk-stack">
+      <fieldset class="hk-fs"><legend>Team leader (you)</legend><div class="hk-grid2"><div class="hk-field"><label>Full name</label><input class="hk-input" name="name" required value="${esc(hk.displayName || '')}"></div><div class="hk-field"><label>Phone</label><input class="hk-input" name="phone" inputmode="tel" required value="${esc(hk.phone || '')}"></div></div>
+      <div class="hk-grid2"><div class="hk-field"><label>College</label><input class="hk-input" name="college" required value="${esc(myCollege())}"></div><div class="hk-field"><label>Course &amp; Year</label><input class="hk-input" name="year" value="${esc([hk.course, hk.year].filter(Boolean).join(' · '))}"></div></div></fieldset>
+      ${(extraProfileFields || customRegFields) ? `<fieldset class="hk-fs"><legend>Additional organiser questions</legend>${extraProfileFields}${customRegFields}</fieldset>` : ''}
+      ${+h.fee > 0 ? `<div class="hk-msg ok"><i data-lucide="ticket"></i><span>Entry fee ${C.money(h.fee)} per team. The organiser will contact you to collect it.</span></div>` : ''}
+      <label class="hk-check"><input type="checkbox" name="agree"><span>I have read the rules and agree to share these details with the organisers.</span></label>
+    </div>
     <div id="regErr" class="hk-msg err hk-hidden"></div>
-    <button class="hk-btn primary lg block" type="submit">Confirm registration</button></form>`, { wide: !soloOnly, onMount(b, close){
+    <button class="hk-btn primary lg block" id="regSubmitBtn" type="submit">${initMode === 'join' ? 'Join Team Now' : 'Confirm registration'}</button></form>`, { wide: !soloOnly, onMount(b, close){
     const f = $('#regForm', b), err = m => { const e = $('#regErr', b); e.classList.toggle('hk-hidden', !m); e.innerHTML = m ? `<i data-lucide="circle-alert"></i><span>${esc(m)}</span>` : ''; icons(); };
     const mems = $('#mems', b), count = () => mems ? mems.children.length : 0;
     const bannedCache = new Map();
@@ -359,11 +394,62 @@ function registerModal(h){
         }
       });
     }
-    $('#tm', b)?.addEventListener('click', e => { const bt = e.target.closest('[data-m]'); if(!bt) return; $$('#tm button', b).forEach(x => x.classList.toggle('on', x === bt)); f.teamMode.value = bt.dataset.m; $('#teamBox', b).classList.toggle('hk-hidden', bt.dataset.m !== 'team'); });
+    const syncModeUi = mode => {
+      $('#teamBox', b)?.classList.toggle('hk-hidden', mode !== 'team');
+      $('#joinBox', b)?.classList.toggle('hk-hidden', mode !== 'join');
+      $('#leaderFs', b)?.classList.toggle('hk-hidden', mode === 'join');
+      const sb = $('#regSubmitBtn', b);
+      if(sb) sb.textContent = mode === 'join' ? 'Join Team Now' : 'Confirm registration';
+    };
+    const runJoinLookup = async () => {
+      const code = ($('#joinCodeIn', b)?.value || '').trim().toUpperCase();
+      const prev = $('#joinPreview', b);
+      if(!prev) return;
+      if(code.length < 4){ prev.innerHTML = '<span style="color:var(--hk-bad)">Enter at least 4 characters.</span>'; return; }
+      prev.innerHTML = '<span class="hk-spin"></span> Checking team code…';
+      try {
+        const res = await C.lookupTeamCode(code);
+        if(res.reg.hackathonId !== h.id){
+          prev.innerHTML = `<span style="color:var(--hk-bad)">Code <b>${esc(res.code)}</b> belongs to "${esc(res.h?.title || 'another hackathon')}".</span>`;
+          return;
+        }
+        const slotsLeft = Math.max(0, (+h.teamMax || 1) - (+res.reg.teamSize || 1));
+        prev.innerHTML = `<div class="hk-msg ok" style="padding:8px 10px"><i data-lucide="users"></i><span>Team <b>${esc(res.reg.teamName || res.reg.name)}</b> · Leader: ${esc(res.reg.name)} · ${slotsLeft > 0 ? `${slotsLeft} open spot${slotsLeft === 1 ? '' : 's'}` : 'Team is currently full'}</span></div>`;
+        icons(prev);
+      } catch(e){
+        prev.innerHTML = `<span style="color:var(--hk-bad)">${esc(e?.message || 'Team code not found.')}</span>`;
+      }
+    };
+    $('#joinLookupBtn', b)?.addEventListener('click', runJoinLookup);
+    if(initMode === 'join' && cleanInitCode) runJoinLookup();
+    $('#tm', b)?.addEventListener('click', e => {
+      const bt = e.target.closest('[data-m]');
+      if(!bt) return;
+      $$('#tm button', b).forEach(x => x.classList.toggle('on', x === bt));
+      f.teamMode.value = bt.dataset.m;
+      syncModeUi(bt.dataset.m);
+      err('');
+    });
     icons();
     f.onsubmit = async ev => {
       ev.preventDefault(); err('');
       const d = Object.fromEntries(new FormData(f).entries());
+      if(d.teamMode === 'join'){
+        const code = ($('#joinCodeIn', b)?.value || '').trim().toUpperCase();
+        if(!code) return err('Enter a team invite code.');
+        const btn = $('#regSubmitBtn', b);
+        btn.disabled = true; btn.innerHTML = '<span class="hk-spin"></span> Joining team…';
+        try {
+          await C.joinTeamByCode(h, S.user, S.hk, S.site, code);
+          S.regs = null; S.all = null; close();
+          toast('Joined team! Opening your dashboard.');
+          nav('#/my/' + h.id);
+        } catch(e){
+          err(e?.message || 'Could not join team.');
+          btn.disabled = false; btn.textContent = 'Join Team Now';
+        }
+        return;
+      }
       if(d.name.trim().length < 2) return err('Enter your full name.');
       if(!/^[6-9]\d{9}$/.test(d.phone.replace(/\D/g, '').slice(-10))) return err('Enter a valid 10-digit mobile number.');
       if(!d.college.trim()) return err('Enter your college.');
@@ -448,8 +534,14 @@ function registerModal(h){
 async function myHacks(t){
   await ensureAll(); if(stale(t)) return;
   const hMap = new Map((S.all || []).map(h => [h.id, h]));
+  let judgedHacks = [];
+  C.fetchJudgedHackathons(S.user.uid, S.user.email || '').then(list => {
+    if(stale(t) || curPath() !== '/my') return;
+    judgedHacks = list || [];
+    if(judgedHacks.length) paintRegs();
+  }).catch(() => {});
   let stopTimers = null, unsubRegs = null, unsubSubs = null, unsubCerts = null, certById = new Map();
-  const hackUnsubs = new Map();
+  const hackUnsubs = new Map(), teamSubUnsubs = new Map();
   let curRegs = [], subMap = new Map(), certMap = new Map();
   const ST_MAP = {
     selected: { cls: 'selected', ic: 'award', label: 'Finalist · Selected' },
@@ -476,7 +568,8 @@ async function myHacks(t){
       const winRev = h.submission?.winnerReveal || {};
       const winArr = Array.isArray(winRev.winners) ? winRev.winners : [];
       const isRevealed = !!(winRev.announced && (!winRev.revealAtMs || now >= winRev.revealAtMs));
-      const myWin = isRevealed ? winArr.find(w => w.uid === S.user.uid) : null;
+      const leaderUid = r.uid || S.user.uid;
+      const myWin = isRevealed ? winArr.find(w => w.uid === leaderUid || w.uid === S.user.uid) : null;
       const isWinnerCard = !!(myWin || (isRevealed && !winArr.length && r.status === 'selected'));
       const mySub = subMap.get(r.hackathonId) || null;
       const protoSub = typeof C.getPrototypeSubmission === 'function' ? C.getPrototypeSubmission(mySub) : null;
@@ -547,7 +640,7 @@ async function myHacks(t){
           <div class="hk-my-top">
             <div class="th" style="${mediaStyle(h)}"></div>
             <div class="info">
-              <h3>${esc(h.title || r.hackathonTitle || 'Hackathon')}</h3>
+              <h3>${esc(h.title || r.hackathonTitle || 'Hackathon')}${r.uid !== S.user.uid ? ' <span class="hk-chip sky">Teammate</span>' : ''}</h3>
               <div class="hk-sm hk-muted">${esc(h.brandName || h.hostName || 'Organiser')}${h.city ? ' · ' + esc(h.city) : ''} · ${r.teamMode === 'solo' ? 'Solo' : 'Team ' + esc(r.teamName || '')} · ${C.ago(r.createdAtMs)}</div>
               ${roundLine}
             </div>
@@ -567,8 +660,17 @@ async function myHacks(t){
       </article>`;
     }).join('');
 
+    const judgeSection = judgedHacks.length ? `<section class="hk-stack" style="margin-top:22px">
+      <div class="hk-sec"><h2><i data-lucide="scale"></i>Judge Assignments</h2></div>
+      <div class="hk-stack">${judgedHacks.map(jh => `<div class="hk-card-s hk-lrow">
+        <div class="info"><b>${esc(jh.title)}</b><div class="hk-xs hk-muted">${esc(jh.brandName || jh.hostName || 'Organiser')}${jh.city ? ' · ' + esc(jh.city) : ''} · ${(jh.rubric || C.defaultRubric()).length} rubric criteria</div></div>
+        <a class="hk-btn sm gold" href="#/judge/${esc(jh.id)}"><i data-lucide="scale"></i>Open Judge Scoring</a>
+      </div>`).join('')}</div>
+    </section>` : '';
+
     view.innerHTML = `<div class="hk-view"><div class="hk-page-h"><div><span class="hk-eyebrow">Your activity</span><h1>My hackathons</h1><p>Track selection updates, round progress, live countdowns, certificates, and submissions.</p></div><a class="hk-btn primary" href="#/explore"><i data-lucide="compass"></i>Find more</a></div>
-      ${regs.length ? `<div class="hk-stack">${cardsHtml}</div>` : empty('ticket', 'No registrations yet', 'Register for a hackathon and it will show up here.', '<a class="hk-btn primary" href="#/explore">Explore hackathons</a>')}</div>`;
+      ${regs.length ? `<div class="hk-stack">${cardsHtml}</div>` : empty('ticket', 'No registrations yet', 'Register for a hackathon and it will show up here.', '<a class="hk-btn primary" href="#/explore">Explore hackathons</a>')}
+      ${judgeSection}</div>`;
     stopTimers?.();
     stopTimers = startCountdowns(view);
     icons();
@@ -593,6 +695,22 @@ async function myHacks(t){
       }, () => {});
       hackUnsubs.set(hid, u);
     }
+
+    const teamSubKeys = new Map();
+    regs.filter(r => r.hackathonId && r.uid && r.uid !== S.user.uid).forEach(r => teamSubKeys.set(`${r.hackathonId}_${r.uid}`, r.hackathonId));
+    for(const [k, unsub] of teamSubUnsubs.entries()){
+      if(!teamSubKeys.has(k)){ unsub?.(); teamSubUnsubs.delete(k); }
+    }
+    for(const [subDocId, hid] of teamSubKeys.entries()){
+      if(teamSubUnsubs.has(subDocId)) continue;
+      const u = FS.onSnapshot(FS.doc(C.db, 'hkSubmissions', subDocId), snap => {
+        if(stale(t) || curPath() !== '/my') return;
+        if(snap.exists()) subMap.set(hid, { id: snap.id, ...snap.data() });
+        else subMap.delete(hid);
+        if(curRegs.length) paintRegs();
+      }, () => {});
+      teamSubUnsubs.set(subDocId, u);
+    }
   };
 
   const renderRegs = async regs => {
@@ -607,7 +725,7 @@ async function myHacks(t){
     }
 
     if(!subMap.size && regs.length){
-      const subDocs = await Promise.all(regs.map(r => r.hackathonId ? C.getSubmission(r.hackathonId, S.user.uid).catch(() => null) : null));
+      const subDocs = await Promise.all(regs.map(r => r.hackathonId ? C.getSubmission(r.hackathonId, r.uid || S.user.uid).catch(() => null) : null));
       if(stale(t) || curPath() !== '/my') return;
       regs.forEach((r, idx) => { if(r.hackathonId && subDocs[idx]) subMap.set(r.hackathonId, subDocs[idx]); });
     }
@@ -668,12 +786,10 @@ async function myHacks(t){
   unsubRegs = C.watchMyRegistrations(S.user.uid, regs => { renderRegs(regs); });
   unsubSubs = FS.onSnapshot(FS.query(FS.collection(C.db, 'hkSubmissions'), FS.where('uid', '==', S.user.uid)), snap => {
     if(stale(t) || curPath() !== '/my') return;
-    const nextSubMap = new Map();
     snap.docs.forEach(d => {
       const data = { id: d.id, ...d.data() };
-      if(data.hackathonId) nextSubMap.set(data.hackathonId, data);
+      if(data.hackathonId) subMap.set(data.hackathonId, data);
     });
-    subMap = nextSubMap;
     if(curRegs.length) paintRegs();
   }, () => {});
   unsubCerts = FS.onSnapshot(FS.query(FS.collection(C.db, 'hkCertificates'), FS.where('uid', '==', S.user.uid)), snap => {
@@ -695,6 +811,8 @@ async function myHacks(t){
     unsubCerts?.();
     hackUnsubs.forEach(u => u?.());
     hackUnsubs.clear();
+    teamSubUnsubs.forEach(u => u?.());
+    teamSubUnsubs.clear();
     view.removeEventListener('click', onCertQuickAction);
   };
 }
@@ -915,9 +1033,21 @@ document.addEventListener('click', async e => {
   const a = e.target.closest('[data-act]'); if(!a) return; const act = a.dataset.act;
   if(act === 'loc') locModal();
   else if(act === 'theme') toggleTheme();
-  else if(act === 'logout'){ await signOut(C.auth); sessionStorage.removeItem('hk-role'); const target = location.pathname.endsWith('.html') ? 'login-hackthons.html' : 'login-hackthons'; location.replace(target); }
+  else if(act === 'logout'){ S.unsubBookmarks?.(); S.unsubBookmarks = null; await signOut(C.auth); sessionStorage.removeItem('hk-role'); const target = location.pathname.endsWith('.html') ? 'login-hackthons.html' : 'login-hackthons'; location.replace(target); }
   else if(act === 'back') history.length > 1 ? history.back() : nav('#/home');
-  else if(act === 'clear-filters'){ S.f = { q: '', mode: '', fee: '', when: '', sort: 'trending', tag: '' }; route(); }
+  else if(act === 'clear-filters'){ S.f = { q: '', mode: '', fee: '', when: '', sort: 'trending', tag: '', savedOnly: false }; route(); }
+  else if(act === 'bookmark'){
+    try {
+      const res = await C.toggleBookmark(S.user.uid, a.dataset.id, S.bookmarks);
+      S.bookmarks = res.ids;
+      const cp = curPath();
+      if(['/home', '/explore'].includes(cp) || cp.startsWith('/h/')) route();
+    } catch(err){ toast(err?.message || 'Could not update saved state.', 'error'); }
+  }
+  else if(act === 'dl-ics'){
+    const h = S.cur?.id === a.dataset.id ? S.cur : await getH(a.dataset.id);
+    if(h) C.downloadHackathonIcs(h);
+  }
   else if(act === 'part-banned'){ showBannedParticipantModal(); }
   else if(act === 'register'){
     if(S.hk?.participantBlocked || S.hk?.banned){ showBannedParticipantModal(); return; }
@@ -940,13 +1070,20 @@ C.watchUser(async (user, { site, hk }) => {
   const qs = new URLSearchParams(location.search);
   const isPwa = qs.get('pwa') === '1' || window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone;
   const inviteId = (qs.get('invite') || '').trim();
+  const teamCode = (qs.get('team') || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const nextHash = (qs.get('next') || '').trim();
   const params = [];
   if(inviteId){
     params.push('role=host');
     params.push('invite=' + encodeURIComponent(inviteId));
   }
+  if(teamCode){
+    params.push('team=' + encodeURIComponent(teamCode));
+  }
   if(location.hash.length > 2){
     params.push('next=' + encodeURIComponent(location.hash));
+  } else if(nextHash){
+    params.push('next=' + encodeURIComponent(nextHash));
   }
   if(isPwa){
     params.push('pwa=1');
@@ -975,7 +1112,14 @@ C.watchUser(async (user, { site, hk }) => {
       }
     } catch(e){ console.warn('claimCoHost', e); }
   }
+  if(teamCode){
+    try { history.replaceState(null, '', location.pathname + (location.hash || '#/home')); } catch {}
+  }
+  if(nextHash && location.hash.length <= 2){
+    try { history.replaceState(null, '', nextHash.startsWith('#') ? nextHash : '#' + nextHash); } catch {}
+  }
   paintHeader(); paintNav();
+  S.unsubBookmarks = C.watchBookmarks(user.uid, ids => { S.bookmarks = ids; });
   C.watchNotifications(user.uid, list => { S.notifs = list; paintNav(); S.redrawAlerts?.(); });
   const gate = role === 'host' ? !C.hostComplete(hk) : !C.participantComplete(hk);
   if(gate){
@@ -985,5 +1129,22 @@ C.watchUser(async (user, { site, hk }) => {
     icons(); return;
   }
   if(inviteId && location.hash !== '#/host') nav('#/host');
-  else route();
+  else {
+    await route();
+    if(teamCode && role !== 'host'){
+      try {
+        const res = await C.lookupTeamCode(teamCode);
+        if(res?.h){
+          const existing = await getReg(res.h.id);
+          if(existing){
+            toast('You are already registered for this hackathon!', 'info');
+            nav('#/my/' + res.h.id);
+          } else {
+            nav('#/h/' + res.h.id);
+            setTimeout(() => registerModal(res.h, res.code), 220);
+          }
+        }
+      } catch(err){ toast(err?.message || 'Team invite link expired or invalid.', 'error'); }
+    }
+  }
 });

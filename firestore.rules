@@ -47,8 +47,13 @@ service cloud.firestore {
 
     match /users/{uid} {
       allow read: if self(uid) || staff() || isHkSubAdmin();
-      allow create: if self(uid);
-      allow update: if self(uid) || admin();
+      allow create: if self(uid)
+        && (!('role' in request.resource.data)
+            || !(request.resource.data.role in ['moderator', 'platformAdmin']));
+      allow update: if (self(uid)
+          && request.resource.data.get('role', resource.data.get('role', 'student'))
+             == resource.data.get('role', 'student'))
+        || admin();
       allow delete: if admin();
     }
 
@@ -463,6 +468,14 @@ service cloud.firestore {
       return s.get('open', true) != false
         && (!((dl is int || dl is float) && dl > 0) || request.time.toMillis() <= dl);
     }
+    function isHkParticipant(hid, uid) {
+      return (exists(/databases/$(database)/documents/hkRegistrations/$(hid + '_' + uid))
+              && get(/databases/$(database)/documents/hkRegistrations/$(hid + '_' + uid)).data.status != 'rejected')
+          || (exists(/databases/$(database)/documents/hkTeamMembers/$(hid + '_' + uid))
+              && exists(/databases/$(database)/documents/hkRegistrations/$(get(/databases/$(database)/documents/hkTeamMembers/$(hid + '_' + uid)).data.regId))
+              && uid in get(/databases/$(database)/documents/hkRegistrations/$(get(/databases/$(database)/documents/hkTeamMembers/$(hid + '_' + uid)).data.regId)).data.get('memberUids', [])
+              && get(/databases/$(database)/documents/hkRegistrations/$(get(/databases/$(database)/documents/hkTeamMembers/$(hid + '_' + uid)).data.regId)).data.status != 'rejected');
+    }
     function isHkHost(h) {
       return signedIn() && (
         h.hostUid == request.auth.uid
@@ -473,6 +486,23 @@ service cloud.firestore {
             && h.get('coHostUids', []) is list
             && request.auth.uid in h.get('coHostUids', []))
       );
+    }
+    function isHkJudge(h) {
+      return signedIn() && (
+        (request.auth.token.email != null
+            && h.get('judgeEmails', []) is list
+            && request.auth.token.email.lower() in h.get('judgeEmails', []))
+        || (h.get('judgeUids', []) is list
+            && request.auth.uid in h.get('judgeUids', []))
+      );
+    }
+    function hkPublicGalleryOpen(hid) {
+      let h = hkHack(hid);
+      let s = ('submission' in h && h.submission is map) ? h.submission : {};
+      let wr = ('winnerReveal' in s && s.winnerReveal is map) ? s.winnerReveal : {};
+      let rev = wr.get('revealAtMs', 0);
+      return wr.get('announced', false) == true
+        && (!((rev is int || rev is float) && rev > 0) || request.time.toMillis() >= rev);
     }
     function isHkSubAdmin() {
       return signedIn() && exists(/databases/$(database)/documents/hkSubAdmins/$(request.auth.uid));
@@ -533,14 +563,16 @@ service cloud.firestore {
     }
 
     match /hkHackathons/{hid} {
-      // Public once approved. Primary host & shared co-hosts see their own, staff & sub-admins see all.
+      // Public once approved. Primary host, shared co-hosts & invited judges see their own, staff & sub-admins see all.
       allow get: if resource == null
         || resource.data.status == 'approved'
         || isHkHost(resource.data)
+        || isHkJudge(resource.data)
         || staff()
         || isHkSubAdmin();
       allow list: if resource.data.status == 'approved'
         || isHkHost(resource.data)
+        || isHkJudge(resource.data)
         || staff()
         || isHkSubAdmin();
 
@@ -592,16 +624,31 @@ service cloud.firestore {
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['coHostUids', 'updatedAtMs', 'updatedAt'])
             && request.resource.data.get('coHostUids', []) is list
             && request.auth.uid in request.resource.data.get('coHostUids', []))
-        // Participants only bump the registration counter by exactly one, together with their registration doc.
+        // Host/co-host managing judge invite list & scoring rubric.
+        || (isHkHost(resource.data)
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['judgeEmails', 'judgeUids', 'rubric', 'updatedAtMs', 'updatedAt'])
+            && request.resource.data.get('judgeEmails', []) is list
+            && request.resource.data.get('judgeEmails', []).size() <= 20)
+        // Invited judge claiming their UID onto judgeUids upon login/invite open.
+        || (isHkJudge(resource.data)
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['judgeUids', 'updatedAtMs', 'updatedAt'])
+            && request.resource.data.get('judgeUids', []) is list
+            && request.auth.uid in request.resource.data.get('judgeUids', []))
+        // Participants only bump the registration counter by exactly one, bounded by reg existence & maxParticipants.
         || (signedIn()
             && resource.data.status == 'approved'
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['regCount'])
             && (
-              (request.resource.data.regCount == resource.data.get('regCount', 0) + 1
-                 && existsAfter(/databases/$(database)/documents/hkRegistrations/$(hid + '_' + request.auth.uid)))
+              (!exists(/databases/$(database)/documents/hkRegistrations/$(hid + '_' + request.auth.uid))
+                 && existsAfter(/databases/$(database)/documents/hkRegistrations/$(hid + '_' + request.auth.uid))
+                 && request.resource.data.regCount == resource.data.get('regCount', 0) + 1
+                 && (resource.data.get('maxParticipants', 0) == 0
+                     || resource.data.get('regCount', 0) < resource.data.get('maxParticipants', 0)))
               ||
-              (request.resource.data.regCount == resource.data.get('regCount', 0) - 1
-                 && !existsAfter(/databases/$(database)/documents/hkRegistrations/$(hid + '_' + request.auth.uid)))
+              (exists(/databases/$(database)/documents/hkRegistrations/$(hid + '_' + request.auth.uid))
+                 && !existsAfter(/databases/$(database)/documents/hkRegistrations/$(hid + '_' + request.auth.uid))
+                 && resource.data.get('regCount', 0) > 0
+                 && request.resource.data.regCount == resource.data.get('regCount', 0) - 1)
             ));
 
       allow delete: if admin()
@@ -615,14 +662,18 @@ service cloud.firestore {
       allow get: if signedIn()
         && (resource == null
             || resource.data.uid == request.auth.uid
+            || (resource.data.get('memberUids', []) is list && request.auth.uid in resource.data.get('memberUids', []))
             || resource.data.hostUid == request.auth.uid
             || isHkHost(hkHack(resource.data.hackathonId))
+            || isHkJudge(hkHack(resource.data.hackathonId))
             || staff()
             || isHkSubAdmin());
       allow list: if signedIn()
         && (resource.data.uid == request.auth.uid
+            || (resource.data.get('memberUids', []) is list && request.auth.uid in resource.data.get('memberUids', []))
             || resource.data.hostUid == request.auth.uid
             || isHkHost(hkHack(resource.data.hackathonId))
+            || isHkJudge(hkHack(resource.data.hackathonId))
             || staff()
             || isHkSubAdmin());
 
@@ -633,36 +684,72 @@ service cloud.firestore {
         && request.resource.data.stage == 0
         && hkHack(request.resource.data.hackathonId).status == 'approved'
         && request.resource.data.hostUid == hkHack(request.resource.data.hackathonId).hostUid
+        && (request.auth.token.email == null
+            || !exists(/databases/$(database)/documents/hkBannedEmails/$(request.auth.token.email.lower())))
         && (!exists(/databases/$(database)/documents/hkProfiles/$(request.auth.uid))
             || (hkProfile(request.auth.uid).get('participantBlocked', false) == false
                 && hkProfile(request.auth.uid).get('banned', false) == false));
 
-      // Primary host, co-host, or staff may change review & mail-tracking fields.
+      // Primary host, co-host, or staff may update review, mail-tracking, and QR check-in fields;
+      // Team leader may set/rotate their invite code; invited teammates join with their own account via valid teamCode.
       allow update: if signedIn()
-        && (resource.data.hostUid == request.auth.uid
-            || isHkHost(hkHack(resource.data.hackathonId))
-            || staff())
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'stage', 'hostNote', 'score', 'updatedAtMs', 'mailSent', 'lastMailAtMs', 'lastMailKind']);
+        && (
+          ((resource.data.hostUid == request.auth.uid
+              || isHkHost(hkHack(resource.data.hackathonId))
+              || staff())
+            && request.resource.data.diff(resource.data).affectedKeys()
+                 .hasOnly(['status', 'stage', 'hostNote', 'score', 'updatedAtMs', 'mailSent', 'lastMailAtMs', 'lastMailKind', 'checkedInAtMs', 'checkedInByUid', 'checkedInByName', 'attendanceStatus']))
+          ||
+          (resource.data.uid == request.auth.uid
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['teamCode', 'updatedAtMs']))
+          ||
+          (resource.data.get('teamMode', 'solo') == 'team'
+            && resource.data.get('teamCode', '') != ''
+            && exists(/databases/$(database)/documents/hkTeamCodes/$(resource.data.teamCode))
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members', 'memberUids', 'teamSize', 'updatedAtMs'])
+            && !(request.auth.uid in resource.data.get('memberUids', []))
+            && request.auth.uid != resource.data.uid
+            && request.auth.uid in request.resource.data.get('memberUids', [])
+            && request.resource.data.get('memberUids', []).size() == resource.data.get('memberUids', []).size() + 1
+            && request.resource.data.get('teamSize', 1) == resource.data.get('teamSize', 1) + 1
+            && request.resource.data.get('teamSize', 1) <= hkHack(resource.data.hackathonId).get('teamMax', 1)
+            && (request.auth.token.email == null
+                || !exists(/databases/$(database)/documents/hkBannedEmails/$(request.auth.token.email.lower())))
+            && (!exists(/databases/$(database)/documents/hkProfiles/$(request.auth.uid))
+                || (hkProfile(request.auth.uid).get('participantBlocked', false) == false
+                    && hkProfile(request.auth.uid).get('banned', false) == false)))
+        );
 
       // Participant cancels their own registration.
       allow delete: if signedIn() && (resource.data.uid == request.auth.uid || staff());
     }
 
-    // Project submissions: one per registration (team leader). Participant writes content, host/co-host writes review.
+    // Project submissions: one per registration (team leader). Participant writes content + gallery consent, host/judge writes review.
     match /hkSubmissions/{sid} {
-      allow get: if signedIn()
-        && (resource == null
-            || resource.data.uid == request.auth.uid
-            || resource.data.hostUid == request.auth.uid
-            || isHkHost(hkHack(resource.data.hackathonId))
-            || staff()
-            || isHkSubAdmin());
-      allow list: if signedIn()
-        && (resource.data.uid == request.auth.uid
-            || resource.data.hostUid == request.auth.uid
-            || isHkHost(hkHack(resource.data.hackathonId))
-            || staff()
-            || isHkSubAdmin());
+      allow get: if (resource != null
+            && resource.data.get('galleryConsent', false) == true
+            && hkPublicGalleryOpen(resource.data.hackathonId))
+        || (signedIn()
+            && (resource == null
+                || resource.data.uid == request.auth.uid
+                || (exists(/databases/$(database)/documents/hkRegistrations/$(sid))
+                    && request.auth.uid in get(/databases/$(database)/documents/hkRegistrations/$(sid)).data.get('memberUids', []))
+                || resource.data.hostUid == request.auth.uid
+                || isHkHost(hkHack(resource.data.hackathonId))
+                || isHkJudge(hkHack(resource.data.hackathonId))
+                || staff()
+                || isHkSubAdmin()));
+      allow list: if (resource.data.get('galleryConsent', false) == true
+            && hkPublicGalleryOpen(resource.data.hackathonId))
+        || (signedIn()
+            && (resource.data.uid == request.auth.uid
+                || (exists(/databases/$(database)/documents/hkRegistrations/$(sid))
+                    && request.auth.uid in get(/databases/$(database)/documents/hkRegistrations/$(sid)).data.get('memberUids', []))
+                || resource.data.hostUid == request.auth.uid
+                || isHkHost(hkHack(resource.data.hackathonId))
+                || isHkJudge(hkHack(resource.data.hackathonId))
+                || staff()
+                || isHkSubAdmin()));
 
       allow create: if signedIn()
         && request.resource.data.uid == request.auth.uid
@@ -681,7 +768,7 @@ service cloud.firestore {
         && (
           (resource.data.uid == request.auth.uid
             && request.resource.data.diff(resource.data).affectedKeys()
-                 .hasOnly(['title', 'idea', 'repoUrl', 'demoUrl', 'pptUrl', 'videoUrl', 'introVideoUrl', 'extraUrl', 'customAnswers', 'updatedAtMs'])
+                 .hasOnly(['title', 'idea', 'repoUrl', 'demoUrl', 'pptUrl', 'videoUrl', 'introVideoUrl', 'extraUrl', 'customAnswers', 'galleryConsent', 'updatedAtMs'])
             && hkSubOpen(resource.data.hackathonId)
             && (!exists(/databases/$(database)/documents/hkRegistrations/$(sid))
                 || get(/databases/$(database)/documents/hkRegistrations/$(sid)).data.status != 'rejected')
@@ -689,6 +776,10 @@ service cloud.firestore {
             && request.resource.data.title.size() <= 140
             && request.resource.data.idea is string
             && request.resource.data.idea.size() <= 4000)
+          ||
+          (resource.data.uid == request.auth.uid
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['galleryConsent', 'updatedAtMs'])
+            && request.resource.data.galleryConsent is bool)
           ||
           ((resource.data.hostUid == request.auth.uid
               || isHkHost(hkHack(resource.data.hackathonId))
@@ -700,18 +791,33 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // Screening test: meta is visible to registrants, questions and answer key live in hkTestKeys (host/co-host only).
-    // Starting / submitting / grading happens in Cloud Functions (hkStartTest / hkSubmitTest).
+    // Screening test: metadata only in hkTests/{hid}; question paper in hkTests/{hid}/paper/{pid} readable only during test window.
     match /hkTests/{hid} {
       allow read: if signedIn()
         && (isHkHost(hkHack(hid))
             || staff()
             || isHkSubAdmin()
-            || exists(/databases/$(database)/documents/hkRegistrations/$(hid + '_' + request.auth.uid)));
+            || exists(/databases/$(database)/documents/hkRegistrations/$(hid + '_' + request.auth.uid))
+            || isHkParticipant(hid, request.auth.uid));
       allow create, update: if signedIn()
         && (isHkHost(hkHack(hid)) || staff())
-        && request.resource.data.hostUid == hkHack(hid).hostUid;
+        && request.resource.data.hostUid == hkHack(hid).hostUid
+        && !('questions' in request.resource.data);
       allow delete: if signedIn() && (isHkHost(hkHack(hid)) || staff());
+
+      match /paper/{pid} {
+        allow read: if signedIn()
+          && (isHkHost(hkHack(hid))
+              || staff()
+              || isHkSubAdmin()
+              || (isHkParticipant(hid, request.auth.uid)
+                  && exists(/databases/$(database)/documents/hkTests/$(hid))
+                  && (get(/databases/$(database)/documents/hkTests/$(hid)).data.get('startMs', 0) == 0
+                      || request.time.toMillis() >= get(/databases/$(database)/documents/hkTests/$(hid)).data.get('startMs', 0))
+                  && (get(/databases/$(database)/documents/hkTests/$(hid)).data.get('endMs', 0) == 0
+                      || request.time.toMillis() <= get(/databases/$(database)/documents/hkTests/$(hid)).data.get('endMs', 0))));
+        allow write: if signedIn() && (isHkHost(hkHack(hid)) || staff());
+      }
     }
     match /hkTestKeys/{hid} {
       allow read: if signedIn() && (isHkHost(hkHack(hid)) || staff() || isHkSubAdmin());
@@ -731,14 +837,19 @@ service cloud.firestore {
             || isHkHost(hkHack(resource.data.hackathonId))
             || staff()
             || isHkSubAdmin());
-      // Primary path is Cloud Functions (hkStartTest / hkSubmitTest); fallback allows participants to start/submit
-      // safely without ever setting a score or overwriting a submitted attempt, while hosts/staff finalize pending grades.
       allow create: if signedIn()
         && request.resource.data.hackathonId is string
         && aid == request.resource.data.hackathonId + '_' + request.auth.uid
         && request.resource.data.uid == request.auth.uid
-        && exists(/databases/$(database)/documents/hkRegistrations/$(aid))
-        && get(/databases/$(database)/documents/hkRegistrations/$(aid)).data.status != 'rejected'
+        && isHkParticipant(request.resource.data.hackathonId, request.auth.uid)
+        && exists(/databases/$(database)/documents/hkTests/$(request.resource.data.hackathonId))
+        && (get(/databases/$(database)/documents/hkTests/$(request.resource.data.hackathonId)).data.get('startMs', 0) == 0
+            || request.time.toMillis() >= get(/databases/$(database)/documents/hkTests/$(request.resource.data.hackathonId)).data.get('startMs', 0))
+        && (get(/databases/$(database)/documents/hkTests/$(request.resource.data.hackathonId)).data.get('endMs', 0) == 0
+            || request.time.toMillis() <= get(/databases/$(database)/documents/hkTests/$(request.resource.data.hackathonId)).data.get('endMs', 0))
+        && request.resource.data.startedAtMs is int
+        && request.resource.data.startedAtMs >= request.time.toMillis() - 120000
+        && request.resource.data.startedAtMs <= request.time.toMillis() + 120000
         && request.resource.data.hostUid == hkHack(request.resource.data.hackathonId).hostUid
         && request.resource.data.submittedAtMs == 0
         && request.resource.data.score == null;
@@ -746,12 +857,16 @@ service cloud.firestore {
         && (
           (resource.data.uid == request.auth.uid
             && resource.data.submittedAtMs == 0
-            && request.resource.data.uid == resource.data.uid
-            && request.resource.data.hackathonId == resource.data.hackathonId
-            && request.resource.data.hostUid == resource.data.hostUid
-            && request.resource.data.startedAtMs == resource.data.startedAtMs
+            && request.resource.data.diff(resource.data).affectedKeys()
+                 .hasOnly(['answers', 'pendingGrade', 'tabSwitches', 'submitReason', 'submittedAtMs'])
             && request.resource.data.score == null
-            && request.resource.data.submittedAtMs > 0)
+            && request.resource.data.total == resource.data.total
+            && request.resource.data.submittedAtMs > 0
+            && request.resource.data.submittedAtMs <= request.time.toMillis() + 120000
+            && exists(/databases/$(database)/documents/hkTests/$(resource.data.hackathonId))
+            && request.time.toMillis() <= resource.data.startedAtMs + (get(/databases/$(database)/documents/hkTests/$(resource.data.hackathonId)).data.get('durationMin', 30) * 60000) + 180000
+            && (get(/databases/$(database)/documents/hkTests/$(resource.data.hackathonId)).data.get('endMs', 0) == 0
+                || request.time.toMillis() <= get(/databases/$(database)/documents/hkTests/$(resource.data.hackathonId)).data.get('endMs', 0) + 180000))
           ||
           ((resource.data.hostUid == request.auth.uid
               || isHkHost(hkHack(resource.data.hackathonId))
@@ -790,15 +905,27 @@ service cloud.firestore {
     match /hkNotifications/{nid} {
       allow read: if signedIn() && resource.data.toUid == request.auth.uid;
 
-      // Sender must be the host/co-host of the hackathon, the host's registrant, or staff.
+      // Sender must be staff, or host/registrant of an APPROVED hackathon with bounded notification length.
       allow create: if signedIn()
         && request.resource.data.fromUid == request.auth.uid
         && request.resource.data.read == false
+        && request.resource.data.title is string
+        && request.resource.data.title.size() <= 140
+        && request.resource.data.body is string
+        && request.resource.data.body.size() <= 600
         && (staff()
             || (request.resource.data.hackathonId != ''
-                && (isHkHost(hkHack(request.resource.data.hackathonId))
-                    || hkHack(request.resource.data.hackathonId).hostUid == request.resource.data.toUid
-                    || request.resource.data.toUid in hkHack(request.resource.data.hackathonId).get('coHostUids', []))));
+                && hkHack(request.resource.data.hackathonId).status == 'approved'
+                && (
+                  (isHkHost(hkHack(request.resource.data.hackathonId))
+                      && (exists(/databases/$(database)/documents/hkRegistrations/$(request.resource.data.hackathonId + '_' + request.resource.data.toUid))
+                          || isHkParticipant(request.resource.data.hackathonId, request.resource.data.toUid)))
+                  ||
+                  ((hkHack(request.resource.data.hackathonId).hostUid == request.resource.data.toUid
+                        || request.resource.data.toUid in hkHack(request.resource.data.hackathonId).get('coHostUids', []))
+                      && (exists(/databases/$(database)/documents/hkRegistrations/$(request.resource.data.hackathonId + '_' + request.auth.uid))
+                          || isHkParticipant(request.resource.data.hackathonId, request.auth.uid)))
+                )));
 
       allow update: if signedIn()
         && resource.data.toUid == request.auth.uid
@@ -807,8 +934,7 @@ service cloud.firestore {
       allow delete: if signedIn() && resource.data.toUid == request.auth.uid;
     }
 
-    // Official hackathon certificates: public single-doc get for QR verification; privacy-safe fields only.
-    // Hosts/co-hosts/staff create, update, or revoke; recipients update download/share/LinkedIn activity timestamps.
+    // Official hackathon certificates: public single-doc get for QR verification; strictly issued by hackathon host/co-host/staff.
     match /hkCertificates/{cid} {
       allow get: if true;
       allow list: if signedIn()
@@ -821,15 +947,12 @@ service cloud.firestore {
       allow create: if signedIn()
         && request.resource.data.hackathonId is string
         && request.resource.data.uid is string
-        && (request.resource.data.hostUid == request.auth.uid
-            || isHkHost(hkHack(request.resource.data.hackathonId))
-            || staff());
+        && request.resource.data.hostUid == hkHack(request.resource.data.hackathonId).hostUid
+        && (isHkHost(hkHack(request.resource.data.hackathonId)) || staff());
 
       allow update: if signedIn()
         && (
-          (resource.data.hostUid == request.auth.uid
-              || isHkHost(hkHack(resource.data.hackathonId))
-              || staff())
+          (isHkHost(hkHack(resource.data.hackathonId)) || staff())
           ||
           (resource.data.uid == request.auth.uid
               && request.resource.data.diff(resource.data).affectedKeys()
@@ -837,9 +960,123 @@ service cloud.firestore {
         );
 
       allow delete: if signedIn()
-        && (resource.data.hostUid == request.auth.uid
+        && (isHkHost(hkHack(resource.data.hackathonId)) || staff());
+    }
+
+    // Saved / bookmarked hackathons per user
+    match /hkBookmarks/{uid} {
+      allow read, write: if self(uid);
+    }
+
+    // Team invite codes mapped to a leader registration
+    match /hkTeamCodes/{code} {
+      allow get: if signedIn();
+      allow list: if false;
+      allow create: if signedIn()
+        && request.resource.data.leaderUid == request.auth.uid
+        && request.resource.data.regId == request.resource.data.hackathonId + '_' + request.auth.uid
+        && exists(/databases/$(database)/documents/hkRegistrations/$(request.resource.data.regId));
+      allow update, delete: if signedIn()
+        && (resource.data.leaderUid == request.auth.uid || staff());
+    }
+
+    // Joined teammate lookup docs mapped to team leader registration
+    match /hkTeamMembers/{mid} {
+      allow get: if signedIn()
+        && (resource == null
+            || mid == resource.data.hackathonId + '_' + request.auth.uid
+            || resource.data.uid == request.auth.uid
             || isHkHost(hkHack(resource.data.hackathonId))
             || staff());
+      allow list: if signedIn()
+        && (resource.data.uid == request.auth.uid
+            || isHkHost(hkHack(resource.data.hackathonId))
+            || staff());
+      allow create: if signedIn()
+        && mid == request.resource.data.hackathonId + '_' + request.auth.uid
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.regId is string
+        && exists(/databases/$(database)/documents/hkRegistrations/$(request.resource.data.regId))
+        && request.resource.data.teamCode is string
+        && exists(/databases/$(database)/documents/hkTeamCodes/$(request.resource.data.teamCode))
+        && request.auth.uid in getAfter(/databases/$(database)/documents/hkRegistrations/$(request.resource.data.regId)).data.get('memberUids', []);
+      allow update: if false;
+      allow delete: if signedIn()
+        && (resource.data.uid == request.auth.uid
+            || isHkHost(hkHack(resource.data.hackathonId))
+            || staff());
+    }
+
+    // Opt-in Find Teammates board (strictly no phone or email allowed on public board docs)
+    match /hkTeammatePosts/{pid} {
+      allow read: if signedIn();
+      allow create, update: if signedIn()
+        && pid == request.resource.data.hackathonId + '_' + request.auth.uid
+        && request.resource.data.uid == request.auth.uid
+        && !('phone' in request.resource.data)
+        && !('email' in request.resource.data)
+        && request.resource.data.name is string
+        && request.resource.data.name.size() <= 80;
+      allow delete: if signedIn()
+        && (resource.data.uid == request.auth.uid
+            || isHkHost(hkHack(resource.data.hackathonId))
+            || staff());
+    }
+
+    // Private teammate connection requests (scoped per user)
+    match /hkTeammatePings/{pingId} {
+      allow read: if signedIn()
+        && (resource.data.toUid == request.auth.uid || resource.data.fromUid == request.auth.uid);
+      allow create: if signedIn()
+        && request.resource.data.fromUid == request.auth.uid
+        && request.resource.data.toUid != request.auth.uid
+        && request.resource.data.message is string
+        && request.resource.data.message.size() <= 400;
+      allow delete: if signedIn()
+        && (resource.data.toUid == request.auth.uid || resource.data.fromUid == request.auth.uid);
+    }
+
+    // Event Q&A (participants ask, organisers answer)
+    match /hkQuestions/{qid} {
+      allow read: if true;
+      allow create: if signedIn()
+        && request.resource.data.authorUid == request.auth.uid
+        && hkHack(request.resource.data.hackathonId).status == 'approved'
+        && request.resource.data.question is string
+        && request.resource.data.question.size() >= 5
+        && request.resource.data.question.size() <= 600
+        && request.resource.data.get('answer', '') == '';
+      allow update: if signedIn()
+        && (isHkHost(hkHack(resource.data.hackathonId)) || staff());
+      allow delete: if signedIn()
+        && ((resource.data.authorUid == request.auth.uid && resource.data.get('answer', '') == '')
+            || isHkHost(hkHack(resource.data.hackathonId))
+            || staff());
+    }
+
+    // Judge rubric evaluations per submission & judge
+    match /hkJudgeScores/{sid} {
+      allow get: if signedIn()
+        && (resource == null
+            || resource.data.judgeUid == request.auth.uid
+            || resource.data.get('hostUid', '') == request.auth.uid
+            || isHkHost(hkHack(resource.data.hackathonId))
+            || staff()
+            || isHkSubAdmin());
+      allow list: if signedIn()
+        && (resource.data.judgeUid == request.auth.uid
+            || resource.data.get('hostUid', '') == request.auth.uid
+            || isHkHost(hkHack(resource.data.hackathonId))
+            || staff()
+            || isHkSubAdmin());
+      allow create, update: if signedIn()
+        && sid == request.resource.data.hackathonId + '_' + request.resource.data.subId + '_' + request.auth.uid
+        && request.resource.data.judgeUid == request.auth.uid
+        && (isHkJudge(hkHack(request.resource.data.hackathonId))
+            || isHkHost(hkHack(request.resource.data.hackathonId))
+            || staff());
+      allow delete: if signedIn()
+        && (isHkHost(hkHack(resource.data.hackathonId)) || staff());
     }
 
 

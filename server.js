@@ -1,4 +1,5 @@
 import express from 'express';
+import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI } from "@google/genai";
@@ -242,16 +243,119 @@ app.get(['/hackthons', '/hackthons.html'], (req, res) => {
   res.redirect(301, `/hackathons.html${qs}`);
 });
 
+// Server-rendered OpenGraph / Twitter meta tags per approved hackathon (WhatsApp / Instagram / iMessage bots)
+const HK_PROJECT_ID = 'campus-connect-2985d';
+const HK_OG_CACHE = new Map();
+const HK_OG_TTL_MS = 60 * 1000;
+let hkEventTemplateHtml = '';
+try { hkEventTemplateHtml = fs.readFileSync(path.join(__dirname, 'hackathon.html'), 'utf8'); } catch {}
+
+function escHtmlAttr(s) {
+  return String(s ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function safePublicHttpUrl(u) {
+  try {
+    const p = new URL(String(u || '').trim());
+    return (p.protocol === 'https:' || p.protocol === 'http:') ? p.href : '';
+  } catch { return ''; }
+}
+
+function fsVal(v) {
+  if (!v || typeof v !== 'object') return undefined;
+  if ('stringValue' in v) return v.stringValue;
+  if ('integerValue' in v) return Number(v.integerValue);
+  if ('doubleValue' in v) return Number(v.doubleValue);
+  if ('booleanValue' in v) return Boolean(v.booleanValue);
+  if ('arrayValue' in v) return Array.isArray(v.arrayValue?.values) ? v.arrayValue.values.map(fsVal) : [];
+  if ('mapValue' in v) {
+    const out = {};
+    const fields = v.mapValue?.fields || {};
+    for (const k of Object.keys(fields)) out[k] = fsVal(fields[k]);
+    return out;
+  }
+  return undefined;
+}
+
+async function fetchPublicHackathonMeta(id) {
+  if (!id || !/^[\w-]{4,80}$/.test(id)) return null;
+  const cached = HK_OG_CACHE.get(id);
+  if (cached && (Date.now() - cached.at) < HK_OG_TTL_MS) return cached.data;
+
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), 2500);
+  try {
+    const r = await fetch(`https://firestore.googleapis.com/v1/projects/${HK_PROJECT_ID}/databases/(default)/documents/hkHackathons/${encodeURIComponent(id)}`, {
+      signal: ac.signal
+    });
+    if (!r.ok) return null;
+    const raw = await r.json();
+    const f = raw?.fields;
+    if (!f) return null;
+    const h = {};
+    for (const k of ['title', 'tagline', 'status', 'college', 'city', 'bannerURL', 'thumbURL', 'prizePool']) {
+      h[k] = fsVal(f[k]);
+    }
+    if (h.status !== 'approved') return null;
+    if (HK_OG_CACHE.size >= 200) {
+      const oldestKey = HK_OG_CACHE.keys().next().value;
+      if (oldestKey) HK_OG_CACHE.delete(oldestKey);
+    }
+    HK_OG_CACHE.set(id, { at: Date.now(), data: h });
+    return h;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function injectHackathonOgHtml(html, h, req, id) {
+  const host = req.get('x-forwarded-host') || req.get('host') || 'campusconnectone.online';
+  const proto = (req.get('x-forwarded-proto') || req.protocol || 'https').split(',')[0].trim();
+  const origin = `${proto}://${host}`;
+  const canonicalUrl = `${origin}/hackathon.html?id=${encodeURIComponent(id)}`;
+  const title = `${h.title || 'Hackathon'} — Campus Connect One Hackathons`;
+  const prizeStr = Number(h.prizePool) > 0 ? `Prize pool ₹${Number(h.prizePool).toLocaleString('en-IN')}` : '';
+  const desc = [h.tagline, h.college, h.city, prizeStr].filter(Boolean).join(' · ').slice(0, 160)
+    || 'View tracks, prizes, schedule and register solo or with your team on Campus Connect One.';
+  const img = safePublicHttpUrl(h.bannerURL || h.thumbURL) || `${origin}/icon.png`;
+
+  return html
+    .replace(/<title>[\s\S]*?<\/title>/i, `<title>${escHtmlAttr(title)}</title>`)
+    .replace(/<meta name="description" content="[^"]*">/i, `<meta name="description" content="${escHtmlAttr(desc)}">`)
+    .replace(/<meta property="og:title" content="[^"]*">/i, `<meta property="og:title" content="${escHtmlAttr(title)}">`)
+    .replace(/<meta property="og:description" content="[^"]*">/i, `<meta property="og:description" content="${escHtmlAttr(desc)}">`)
+    .replace(/<meta property="og:image" content="[^"]*">/i, `<meta property="og:image" content="${escHtmlAttr(img)}">\n<meta property="og:url" content="${escHtmlAttr(canonicalUrl)}">`)
+    .replace(/<meta name="twitter:title" content="[^"]*">/i, `<meta name="twitter:title" content="${escHtmlAttr(title)}">`)
+    .replace(/<meta name="twitter:description" content="[^"]*">/i, `<meta name="twitter:description" content="${escHtmlAttr(desc)}">`)
+    .replace(/<meta name="twitter:image" content="[^"]*">/i, `<meta name="twitter:image" content="${escHtmlAttr(img)}">`);
+}
+
+app.get(['/hackathon.html', '/hackathon', '/h/:id', '/hackathon/:id'], async (req, res) => {
+  const id = String(req.params.id || req.query.id || '').trim();
+  const baseHtml = hkEventTemplateHtml || fs.readFileSync(path.join(__dirname, 'hackathon.html'), 'utf8');
+  if (id) {
+    const h = await fetchPublicHackathonMeta(id);
+    if (h) {
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.setHeader('Cache-Control', 'public, max-age=60');
+      return res.send(injectHackathonOgHtml(baseHtml, h, req, id));
+    }
+  }
+  return res.sendFile(path.join(__dirname, 'hackathon.html'));
+});
+
 // Serve static files with html extension support
 app.use(express.static(__dirname, {
   extensions: ['html'],
   index: 'index.html'
 }));
-
-// Clean public URLs for shared hackathons
-app.get(['/h/:id', '/hackathon/:id'], (req, res) => {
-  res.sendFile(path.join(__dirname, 'hackathon.html'));
-});
 
 // Route fallback for extensionless navigation or unknown routes
 app.get('*', (req, res) => {

@@ -1,6 +1,7 @@
 import { initBg } from './hk-bg.js';
 import * as C from './hk-core.js';
-import { empty, statusBadge, detailHeader, detailBody, factsCard, mobileFactsSummary, bindTabs, countdownHtml, startCountdowns, card } from './hk-ui.js';
+import { empty, statusBadge, detailHeader, detailBody, factsCard, mobileFactsSummary, bindTabs, countdownHtml, startCountdowns, card, calendarButtonsHtml, isWinnerRevealOpen } from './hk-ui.js';
+import { mountQaPanel, mountGalleryPanel } from './hk-community.js';
 
 const { $, esc, icons, toast } = C;
 const toggleTheme = C.initTheme();
@@ -180,8 +181,8 @@ async function render(){
     ${cd ? `<div style="margin-top:14px">${cd}</div>` : ''}
     ${mobileFactsSummary(h, `${ctaBtn}${shareIconBtn}`)}
     <div class="hk-detail">
-      <div>${detailBody(h)}</div>
-      ${factsCard(h, `<div class="hk-cta-inline" style="display:grid;gap:10px">${ctaBtn}${shareBtn}</div>`)}
+      <div>${detailBody(h, { showQa: true, showGallery: isWinnerRevealOpen(h) })}</div>
+      ${factsCard(h, `<div class="hk-cta-inline" style="display:grid;gap:10px">${ctaBtn}${shareBtn}</div>${calendarButtonsHtml(h)}`)}
     </div>
   </div>`;
 
@@ -200,11 +201,17 @@ async function render(){
   }
 
   bindTabs(view);
+  mountQaPanel($('#hkQaPanel', view), { h, user: currentUser, hk: currentProfile, isHost: C.isHackHost(h, currentUser) });
+  if(isWinnerRevealOpen(h)) mountGalleryPanel($('#hkGalleryPanel', view), { h });
   stopTimers?.();
   stopTimers = startCountdowns(view);
   icons();
 
   const onActionClick = async e => {
+    if(e.target.closest('[data-act="dl-ics"]')){
+      C.downloadHackathonIcs(currentHk);
+      return;
+    }
     if(e.target.closest('[data-pub-apply]')){
       requireLoginOrPortal(h.id, `#/h/${h.id}`);
       return;
@@ -244,6 +251,10 @@ C.watchUser((user, { hk }) => {
     if(navDiscover) navDiscover.href = 'hackathons.html#featured';
     if(navAll) navAll.href = 'hackathon.html';
     if(crumbBack) crumbBack.href = 'hackathon.html';
+  }
+  const qaEl = $('#hkQaPanel', view);
+  if(qaEl && currentHk){
+    mountQaPanel(qaEl, { h: currentHk, user: currentUser, hk: currentProfile, isHost: C.isHackHost(currentHk, currentUser) });
   }
   paintBottomNav(hid);
 });

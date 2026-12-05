@@ -1,7 +1,7 @@
 // Participant dashboard for one hackathon: round tracker, proctored test, compact submission, prototype round, logistics, winners podium & official certificates.
 import * as C from './hk-core.js';
 import * as HC from './hk-cert.js';
-import { empty, countdownHtml, startCountdowns, applicationStepperHtml, computeApplicationStatus } from './hk-ui.js';
+import { empty, countdownHtml, startCountdowns, applicationStepperHtml, computeApplicationStatus, calendarButtonsHtml } from './hk-ui.js';
 
 const { $, $$, esc, icons, toast, FS } = C;
 const extractProto = sub => {
@@ -30,6 +30,7 @@ export async function dash(cx, hid, opts = {}){
   let pendingFocusCert = focusSection === 'cert', highlightCertSection = focusSection === 'cert', pendingFocusId = focusCertId || '';
   let pendingFocusResult = focusSection === 'result', highlightResultSection = focusSection === 'result', autoFinalizingDraft = false;
   let h = null, reg = null, sub = null, meta = null, att = null, myCerts = [], selectedCertIdx = 0;
+  let leaderUid = S.user.uid, regDocId = `${hid}_${S.user.uid}`, isLeader = true;
   let stopTimer = null, unsubReg = null, unsubHack = null, unsubSub = null, unsubCerts = null, unsubTest = null, unsubAtt = null, revealReloadTimer = 0, highlightClearTimer = 0;
   const viewedCertIds = new Set();
 
@@ -44,8 +45,11 @@ export async function dash(cx, hid, opts = {}){
       view.innerHTML = `<div class="hk-view">${empty('ticket', 'No registration found', 'Register for this hackathon first, then your dashboard appears here.', `<a class="hk-btn primary" href="#/h/${esc(hid)}">View hackathon</a>`)}</div>`;
       return false;
     }
+    leaderUid = reg.uid || S.user.uid;
+    regDocId = reg.id || `${hid}_${leaderUid}`;
+    isLeader = leaderUid === S.user.uid;
     const [subRes, metaRes, attRes, allMyCerts] = await Promise.all([
-      C.getSubmission(hid, S.user.uid, { fresh: true }).catch(() => null),
+      C.getSubmission(hid, leaderUid, { fresh: true }).catch(() => null),
       C.getTestMeta(hid),
       C.myAttempt(hid, S.user.uid),
       HC.fetchMyHackathonCerts(S.user.uid).catch(() => [])
@@ -322,12 +326,12 @@ export async function dash(cx, hid, opts = {}){
     const winCfg = subCfg.winnerReveal && typeof subCfg.winnerReveal === 'object' ? subCfg.winnerReveal : {};
     const winnersList = Array.isArray(winCfg.winners) ? winCfg.winners : [];
     const winnersRevealed = !!(winCfg.announced && (!winCfg.revealAtMs || now >= winCfg.revealAtMs));
-    const myWin = winnersRevealed ? winnersList.find(w => w.uid === S.user.uid) : null;
+    const myWin = winnersRevealed ? winnersList.find(w => w.uid === leaderUid || w.uid === S.user.uid) : null;
 
     const protoSub = extractProto(sub);
     const isSubReviewed = !!(sub && sub.reviewStatus === 'reviewed');
     const isSubReviewing = !!(sub && sub.reviewStatus === 'reviewing');
-    const subOpen = subCfg.open !== false && (!ideaDl || now <= ideaDl) && reg.status !== 'rejected';
+    const subOpen = isLeader && subCfg.open !== false && (!ideaDl || now <= ideaDl) && reg.status !== 'rejected';
     const canEditSub = subOpen && !isSubReviewed;
     const members = reg.members || [];
 
@@ -679,6 +683,9 @@ export async function dash(cx, hid, opts = {}){
                 : `<span class="hk-chip neutral">${esc(a.label)}: ${esc(a.value)}</span>`).join('')}
             </div>
           </div>` : ''}
+          <div style="margin-top:12px;padding-top:10px;border-top:1px dashed var(--hk-line)">
+            <label class="hk-check" style="margin:0"><input type="checkbox" id="galleryConsentCb" ${sub.galleryConsent ? 'checked' : ''} ${isLeader ? '' : 'disabled'}><span>Showcase our project in the public Project Gallery once results are published</span></label>
+          </div>
         </section>`;
       } else {
         subCard = `<section class="hk-card-s hk-dcard" id="subCard">
@@ -703,7 +710,7 @@ export async function dash(cx, hid, opts = {}){
                   <button class="hk-btn primary" type="submit"><i data-lucide="check"></i>${sub ? 'Save changes' : 'Submit to organiser'}</button>
                   ${sub ? `<button type="button" class="hk-btn ghost" id="cancelEditSubBtn2">Cancel</button>` : ''}
                 </div>`
-              : `<div class="hk-msg err"><i data-lucide="lock"></i><span>${reg.status === 'rejected' ? 'Submissions are not available for this registration.' : (ideaDl && now > ideaDl ? `The submission window closed on ${C.fmtDT(ideaDl)}.` : 'Submissions are locked.')}</span></div>`}
+              : `<div class="hk-msg ${!isLeader ? 'ok' : 'err'}"><i data-lucide="${!isLeader ? 'users' : 'lock'}"></i><span>${!isLeader ? `Only your team leader (${esc(reg.name)}) submits and edits team project details.` : reg.status === 'rejected' ? 'Submissions are not available for this registration.' : (ideaDl && now > ideaDl ? `The submission window closed on ${C.fmtDT(ideaDl)}.` : 'Submissions are locked.')}</span></div>`}
           </form>
         </section>`;
       }
@@ -714,7 +721,7 @@ export async function dash(cx, hid, opts = {}){
     const protoEligible = !!(protoCfg.open && (protoCfg.audience !== 'shortlisted' || ['shortlisted', 'selected'].includes(reg.status) || protoSub));
     if(protoEligible){
       const protoDl = +protoCfg.deadlineMs || 0;
-      const protoOpenNow = (!protoDl || now <= protoDl) && reg.status !== 'rejected';
+      const protoOpenNow = isLeader && (!protoDl || now <= protoDl) && reg.status !== 'rejected';
       const pLinks = protoSub ? [
         { url: protoSub.repoUrl, label: 'GitHub Repo', icon: 'git-branch' },
         { url: protoSub.demoUrl, label: 'Prototype Link', icon: 'rocket' },
@@ -773,16 +780,41 @@ export async function dash(cx, hid, opts = {}){
             <div id="protoErr" class="hk-msg err hk-hidden"></div>
             ${protoOpenNow
               ? `<div style="display:flex;gap:10px;flex-wrap:wrap"><button class="hk-btn primary" type="submit"><i data-lucide="rocket"></i>${protoSub ? 'Update Prototype' : 'Submit Prototype'}</button>${protoSub ? `<button type="button" class="hk-btn ghost" id="cancelEditProtoBtn2">Cancel</button>` : ''}</div>`
-              : `<div class="hk-msg err"><i data-lucide="lock"></i><span>The prototype deadline (${C.fmtDT(protoDl)}) has passed.</span></div>`}
+              : `<div class="hk-msg ${!isLeader ? 'ok' : 'err'}"><i data-lucide="${!isLeader ? 'users' : 'lock'}"></i><span>${!isLeader ? `Only your team leader (${esc(reg.name)}) submits the Next Round prototype.` : `The prototype deadline (${C.fmtDT(protoDl)}) has passed.`}</span></div>`}
           </form>
         </section>`;
       }
     }
 
+    const teamCodeBox = reg.teamMode === 'team' ? `<div class="hk-team-code-box">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+        <b class="hk-sm"><i data-lucide="link" style="width:14px;height:14px;vertical-align:-2px;color:var(--hk-p)"></i> Team Invite Link &amp; Code</b>
+        <span class="hk-xs hk-muted">${members.length + 1} / ${Math.max(1, +h.teamMax || 1)} members</span>
+      </div>
+      ${reg.teamCode ? `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px">
+        <span class="hk-code-pill">${esc(reg.teamCode)}</span>
+        <button type="button" class="hk-btn sm primary" id="copyInviteUrlBtn"><i data-lucide="copy"></i>Copy Invite Link</button>
+        ${isLeader ? `<button type="button" class="hk-btn sm ghost" id="rotateCodeBtn" title="Generate a new invite code"><i data-lucide="refresh-cw"></i>New Code</button>` : ''}
+      </div>` : (isLeader ? `<div style="margin-top:8px"><button type="button" class="hk-btn sm primary" id="genCodeBtn"><i data-lucide="key-round"></i>Generate Invite Code for Teammates</button></div>` : `<div class="hk-xs hk-muted" style="margin-top:6px">Team leader has not generated an invite code yet.</div>`)}
+    </div>` : '';
+
     const team = `<section class="hk-card-s hk-dcard"><div class="dh"><i data-lucide="users-round"></i><h3>${reg.teamMode === 'solo' ? 'Solo entry' : esc(reg.teamName || 'Your team')}</h3></div>
       <div class="hk-lrow" style="padding:8px 0"><div class="info"><b>${esc(reg.name)}</b><span class="hk-sm hk-muted">Team leader · ${esc(reg.email)}</span></div></div>
-      ${members.map(m => `<div class="hk-lrow" style="padding:8px 0"><div class="info"><b>${esc(m.name)}</b><span class="hk-sm hk-muted">${esc([m.email, m.college, m.course, m.year].filter(Boolean).join(' · ') || m.phone || 'Member')}</span></div></div>`).join('')}
+      ${members.map(m => `<div class="hk-lrow" style="padding:8px 0"><div class="info"><b>${esc(m.name)}</b><span class="hk-sm hk-muted">${esc([m.email, m.college, m.course, m.year, m.role].filter(Boolean).join(' · ') || m.phone || 'Member')}</span></div></div>`).join('')}
+      ${teamCodeBox}
       <p class="hk-xs hk-muted" style="margin-top:8px">All updates are emailed to the team leader from team@campusconnectone.online.</p></section>`;
+
+    const showQrPass = h.mode !== 'online' || logi?.mode === 'offline' || logi?.mode === 'hybrid';
+    const chkPayload = showQrPass ? C.checkInPayload(h, reg) : '';
+    const isCheckedIn = reg.attendanceStatus === 'checked_in';
+    const qrPassCard = showQrPass ? `<section class="hk-card-s hk-dcard" id="qrPassCard">
+      <div class="dh"><i data-lucide="qr-code"></i><h3>Venue Check-In Pass</h3><span class="hk-chip ${isCheckedIn ? '' : 'neutral'}">${isCheckedIn ? 'Checked In ✓' : 'Not Checked In'}</span></div>
+      <div class="hk-qr-pass">
+        <img id="dashQrImg" alt="Event check-in QR pass" width="160" height="160" style="border-radius:10px;background:#fff;padding:6px">
+        <code class="hk-xs hk-muted">${esc(chkPayload)}</code>
+      </div>
+      <p class="hk-xs hk-muted" style="margin-top:8px">Show this QR pass at the venue check-in desk for instant attendance scan.</p>
+    </section>` : '';
 
     const org = h.organiser || {};
     const cd = countdownHtml(h, reg, !!effectiveMyWin);
@@ -824,13 +856,54 @@ export async function dash(cx, hid, opts = {}){
       <section class="hk-card-s hk-dcard"><div class="dh"><i data-lucide="list-ordered"></i><h3>Process &amp; round timeline</h3></div>${tracker}</section>
       <div class="hk-dgrid">
         <div class="hk-stack">${logisticsCard}${protoCard}${testCard}${subCard}</div>
-        <aside class="hk-stack">${team}
+        <aside class="hk-stack">${qrPassCard}${team}
           <section class="hk-card-s hk-dcard"><div class="dh"><i data-lucide="calendar-days"></i><h3>Key dates</h3></div><ul class="hk-kv"><li><span>Starts</span><b>${C.fmtDT(h.startMs)}</b></li><li><span>Ends</span><b>${C.fmtDT(h.endMs)}</b></li>${ideaDl ? `<li><span>Submission</span><b>${C.fmtDT(ideaDl)}</b></li>` : ''}${protoCfg.open && protoCfg.deadlineMs ? `<li><span>Prototype</span><b>${C.fmtDT(protoCfg.deadlineMs)}</b></li>` : ''}${winCfg.revealAtMs ? `<li><span>Winners Reveal</span><b>${C.fmtDT(winCfg.revealAtMs)}</b></li>` : ''}</ul>
+          ${calendarButtonsHtml(h)}
           ${org.email ? `<a class="hk-btn sm block" style="margin-top:10px" href="mailto:${esc(org.email)}"><i data-lucide="mail"></i>Contact organiser</a>` : ''}<a class="hk-btn sm block" style="margin-top:8px" href="#/h/${esc(h.id)}">View hackathon page</a></section>
         </aside>
       </div></div>`;
 
     stopTimer = startCountdowns(view);
+
+    const qrImg = $('#dashQrImg', view);
+    if(qrImg && chkPayload){
+      HC.makeQrDataUrl(chkPayload).then(url => {
+        const curImg = $('#dashQrImg', view);
+        if(url && curImg) curImg.src = url;
+      }).catch(() => {});
+    }
+
+    $('#copyInviteUrlBtn', view)?.addEventListener('click', async () => {
+      const link = C.teamInviteUrl(h.id, reg.teamCode);
+      const copied = await HC.copyTextSafe(link);
+      toast(copied ? 'Team invite link copied!' : link, copied ? 'success' : 'info');
+    });
+    const handleTeamCode = async rotate => {
+      try {
+        const code = await C.ensureTeamInviteCode(reg, h, rotate);
+        reg.teamCode = code;
+        toast(rotate ? `New team invite code: ${code}` : `Team invite code ready: ${code}`);
+        render();
+      } catch(err){ toast(err?.message || 'Could not update invite code.', 'error'); }
+    };
+    $('#genCodeBtn', view)?.addEventListener('click', () => handleTeamCode(false));
+    $('#rotateCodeBtn', view)?.addEventListener('click', () => handleTeamCode(true));
+
+    $('#galleryConsentCb', view)?.addEventListener('change', async ev => {
+      const cb = ev.currentTarget;
+      const next = !!cb.checked;
+      cb.disabled = true;
+      try {
+        await C.setGalleryConsent(hid, leaderUid, next);
+        if(sub) sub.galleryConsent = next;
+        toast(next ? 'Project will be showcased in Public Gallery after results!' : 'Removed from Public Gallery showcase.');
+      } catch(err){
+        cb.checked = !next;
+        toast(err?.message || 'Could not update gallery setting.', 'error');
+      } finally {
+        cb.disabled = false;
+      }
+    });
 
     if(pendingFocusResult){
       pendingFocusResult = false;
@@ -1064,6 +1137,11 @@ export async function dash(cx, hid, opts = {}){
       render();
       return;
     }
+    const actBtn = e.target.closest('[data-act="dl-ics"]');
+    if(actBtn){
+      C.downloadHackathonIcs(h);
+      return;
+    }
     const jp = e.target.closest('[data-jump]');
     if(jp){
       const el = $(jp.dataset.jump);
@@ -1156,11 +1234,17 @@ export async function dash(cx, hid, opts = {}){
     return null;
   }
 
-  unsubReg = FS.onSnapshot(FS.doc(C.db, 'hkRegistrations', `${hid}_${S.user.uid}`), snap => {
+  unsubReg = FS.onSnapshot(FS.doc(C.db, 'hkRegistrations', regDocId), snap => {
     if(!snap.exists() || cx.stale()) return;
     const live = snap.data();
     const statusChanged = live.status !== reg.status;
-    if(statusChanged || (live.stage || 0) !== (reg.stage || 0) || (live.hostNote || '') !== (reg.hostNote || '')){
+    const changed = statusChanged
+      || (live.stage || 0) !== (reg.stage || 0)
+      || (live.hostNote || '') !== (reg.hostNote || '')
+      || (live.attendanceStatus || '') !== (reg.attendanceStatus || '')
+      || (live.teamCode || '') !== (reg.teamCode || '')
+      || (live.teamSize || 1) !== (reg.teamSize || 1);
+    if(changed){
       reg = { ...reg, ...live };
       const liveAppStatus = applyLiveUpdate();
       if(statusChanged){
@@ -1194,12 +1278,13 @@ export async function dash(cx, hid, opts = {}){
     }
   }, () => {});
 
-  unsubSub = FS.onSnapshot(FS.doc(C.db, 'hkSubmissions', `${hid}_${S.user.uid}`), snap => {
+  unsubSub = FS.onSnapshot(FS.doc(C.db, 'hkSubmissions', `${hid}_${leaderUid}`), snap => {
     if(cx.stale()) return;
     const liveSub = snap.exists() ? { id: snap.id, ...snap.data() } : null;
     const changed = (!liveSub !== !sub)
       || liveSub?.reviewStatus !== sub?.reviewStatus
       || liveSub?.score !== sub?.score
+      || Boolean(liveSub?.galleryConsent) !== Boolean(sub?.galleryConsent)
       || (liveSub?.feedback || '') !== (sub?.feedback || '')
       || (liveSub?.updatedAtMs || 0) !== (sub?.updatedAtMs || 0);
     if(changed){

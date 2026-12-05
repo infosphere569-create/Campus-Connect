@@ -145,6 +145,16 @@ const seed = () => ({ hkHackathons: { h1: hk }, hkRegistrations: { h1_p1: reg },
   const subGrace = await L.submitTestCore({ db, now: NOW + 300000 + 60000, auth: { uid: 'p1' }, data: { hackathonId: 'h1', answers: { q1: 1, q2: 0 }, submitReason: 'window_closed' } });
   assert.deepStrictEqual(subGrace, { score: 3, total: 3 });
   assert.strictEqual(db._data.hkAttempts.h1_p1.submitReason, 'window_closed');
+
+  // joined teammate via invite code (hkTeamMembers) can start and submit test
+  db = fakeDb(seed());
+  db._data.hkRegistrations.h1_p1.memberUids = ['tm1'];
+  db._data.hkTeamMembers = { h1_tm1: { hackathonId: 'h1', uid: 'tm1', regId: 'h1_p1' } };
+  const stTm = await L.startTestCore({ db, now: NOW, auth: { uid: 'tm1' }, data: { hackathonId: 'h1' } });
+  assert.strictEqual(stTm.questions.length, 2);
+  const subTm = await L.submitTestCore({ db, now: NOW + 60000, auth: { uid: 'tm1' }, data: { hackathonId: 'h1', answers: { q1: 1, q2: 0 } } });
+  assert.deepStrictEqual(subTm, { score: 3, total: 3 });
+
   console.log('tests ok');
 
   // stats

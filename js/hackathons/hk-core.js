@@ -686,10 +686,29 @@ export async function submitForApproval(h, user, hk, opts = {}){
   return { status: plan.status, direct: plan.direct, isLiveEdit: plan.isLiveEdit, approvedAtMs: next.approvedAtMs || 0 };
 }
 
-export async function myRegistrations(uid){ return mapDocs(await FS.getDocs(FS.query(FS.collection(db, 'hkRegistrations'), FS.where('uid', '==', uid), FS.limit(200)))).sort((a, b) => b.createdAtMs - a.createdAtMs); }
+export async function myRegistrations(uid){
+  if(!uid) return [];
+  const [ownSnap, memSnap] = await Promise.all([
+    FS.getDocs(FS.query(FS.collection(db, 'hkRegistrations'), FS.where('uid', '==', uid), FS.limit(200))).catch(() => ({ docs: [] })),
+    FS.getDocs(FS.query(FS.collection(db, 'hkRegistrations'), FS.where('memberUids', 'array-contains', uid), FS.limit(200))).catch(() => ({ docs: [] }))
+  ]);
+  const byId = new Map();
+  [...mapDocs(ownSnap), ...mapDocs(memSnap)].forEach(r => { if(!byId.has(r.id)) byId.set(r.id, r); });
+  return [...byId.values()].sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
+}
 export function watchMyRegistrations(uid, cb){
-  return FS.onSnapshot(FS.query(FS.collection(db, 'hkRegistrations'), FS.where('uid', '==', uid), FS.limit(200)),
-    s => cb(mapDocs(s).sort((a, b) => b.createdAtMs - a.createdAtMs)), e => { console.warn('myRegistrations', e); cb([]); });
+  if(!uid){ cb([]); return () => {}; }
+  let own = [], mem = [];
+  const emit = () => {
+    const byId = new Map();
+    [...own, ...mem].forEach(r => { if(!byId.has(r.id)) byId.set(r.id, r); });
+    cb([...byId.values()].sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0)));
+  };
+  const u1 = FS.onSnapshot(FS.query(FS.collection(db, 'hkRegistrations'), FS.where('uid', '==', uid), FS.limit(200)),
+    s => { own = mapDocs(s); emit(); }, e => { console.warn('myRegistrations', e); own = []; emit(); });
+  const u2 = FS.onSnapshot(FS.query(FS.collection(db, 'hkRegistrations'), FS.where('memberUids', 'array-contains', uid), FS.limit(200)),
+    s => { mem = mapDocs(s); emit(); }, () => { mem = []; emit(); });
+  return () => { u1?.(); u2?.(); };
 }
 export async function hackathonRegistrations(hid, hostUid){ return mapDocs(await FS.getDocs(FS.query(FS.collection(db, 'hkRegistrations'), FS.where('hackathonId', '==', hid), FS.where('hostUid', '==', hostUid), FS.limit(1000)))).sort((a, b) => b.createdAtMs - a.createdAtMs); }
 export async function allRegistrations(){ return mapDocs(await FS.getDocs(FS.query(FS.collection(db, 'hkRegistrations'), FS.limit(1500)))); }
@@ -704,6 +723,12 @@ export async function registerFor(h, user, d){
   } catch(e){
     if(e?.message === 'You are already registered for this hackathon.') throw e;
     if(!/permission|insufficient/i.test(e?.message || '') && e?.code !== 'permission-denied') throw e;
+  }
+  const emailsToCheck = [user?.email, ...((Array.isArray(d?.members) ? d.members : []).map(m => m?.email))]
+    .map(e => String(e || '').trim().toLowerCase()).filter(Boolean);
+  if(emailsToCheck.length){
+    const bannedHits = await Promise.all([...new Set(emailsToCheck)].map(em => checkBannedEmail(em)));
+    if(bannedHits.some(Boolean)) throw new Error('One or more email addresses are restricted from registering.');
   }
   await FS.runTransaction(db, async tx => {
     const hs = await tx.get(hr);
@@ -1378,6 +1403,7 @@ export function evalTestAttemptAnswer(q, userAns, keyAns){
 }
 
 export async function getTestMeta(hid){ try { const s = await freshGetDoc(FS.doc(db, 'hkTests', hid)); return s.exists() ? { id: s.id, ...s.data() } : null; } catch { return null; } }
+export async function getTestPaper(hid){ try { const s = await freshGetDoc(FS.doc(db, 'hkTests', hid, 'paper', 'main')); return s.exists() ? { id: s.id, ...s.data() } : null; } catch { return null; } }
 export async function getTestKeys(hid){ try { const s = await freshGetDoc(FS.doc(db, 'hkTestKeys', hid)); return s.exists() ? s.data() : null; } catch { return null; } }
 export async function saveTest(h, user, meta, questions){
   const ownerUid = h.hostUid || user.uid;
@@ -1395,14 +1421,33 @@ export async function saveTest(h, user, meta, questions){
     answers[id] = q.correct;
     return { id, type: q.type, text: q.text, options: q.options, marks: q.marks };
   });
+  const total = qs.reduce((s, q) => s + q.marks, 0);
+  const now = Date.now();
   await FS.setDoc(FS.doc(db, 'hkTestKeys', h.id), { hostUid: ownerUid, questions: qs, answers });
-  await FS.setDoc(FS.doc(db, 'hkTests', h.id), { hostUid: ownerUid, hackathonId: h.id, title: meta.title, durationMin: +meta.durationMin || 30, startMs: meta.startMs || 0, endMs: meta.endMs || 0, resultRevealMs: +meta.resultRevealMs || 0, count: qs.length, total: qs.reduce((s, q) => s + q.marks, 0), questions: qs, updatedAtMs: Date.now() });
+  await FS.setDoc(FS.doc(db, 'hkTests', h.id), {
+    hostUid: ownerUid,
+    hackathonId: h.id,
+    title: meta.title,
+    durationMin: +meta.durationMin || 30,
+    startMs: meta.startMs || 0,
+    endMs: meta.endMs || 0,
+    resultRevealMs: +meta.resultRevealMs || 0,
+    count: qs.length,
+    total,
+    updatedAtMs: now
+  });
+  await FS.setDoc(FS.doc(db, 'hkTests', h.id, 'paper', 'main'), {
+    hostUid: ownerUid,
+    hackathonId: h.id,
+    questions: qs,
+    updatedAtMs: now
+  });
 }
 export async function syncTestPublicQuestions(hid, questions){
   if(!hid || !Array.isArray(questions) || !questions.length) return;
   try {
     const cleanQs = questions.map(q => ({ id: q.id, type: q.type || 'mcq', text: q.text, options: Array.isArray(q.options) ? q.options : [], marks: +q.marks || 1 }));
-    await FS.updateDoc(FS.doc(db, 'hkTests', hid), { questions: cleanQs });
+    await FS.setDoc(FS.doc(db, 'hkTests', hid, 'paper', 'main'), { hackathonId: hid, questions: cleanQs, updatedAtMs: Date.now() }, { merge: true });
   } catch {}
 }
 export async function startTestSession(hid, user){
@@ -1419,17 +1464,23 @@ export async function startTestSession(hid, user){
     ]);
     if(!reg || reg.status === 'rejected') throw new Error('Only registered participants can take this test.');
     if(!meta) throw new Error('No test is set up for this hackathon.');
-    if(!Array.isArray(meta.questions) || !meta.questions.length){
-      throw new Error('Test service could not be reached. Please ask the host to click Edit test → Save test once (or deploy Cloud Functions).');
-    }
     const now = Date.now();
     const startMs = toMs(meta.startMs);
     const endMs = toMs(meta.endMs);
     if(startMs && now < startMs) throw new Error('The test has not started yet.');
     if(endMs && now > endMs) throw new Error('The test window is over.');
+    const att0 = attSnap.exists() ? attSnap.data() : null;
+    if(att0 && att0.submittedAtMs) throw new Error('You have already submitted this test.');
 
-    let att = attSnap.exists() ? attSnap.data() : null;
-    if(att && att.submittedAtMs) throw new Error('You have already submitted this test.');
+    const paper = await getTestPaper(hid);
+    const paperQs = Array.isArray(paper?.questions) && paper.questions.length
+      ? paper.questions
+      : (Array.isArray(meta.questions) ? meta.questions : []);
+    if(!paperQs.length){
+      throw new Error('Test service could not be reached. Please ask the host to click Edit test → Save test once.');
+    }
+
+    let att = att0;
     if(!att){
       att = {
         hackathonId: hid,
@@ -1438,7 +1489,7 @@ export async function startTestSession(hid, user){
         startedAtMs: now,
         submittedAtMs: 0,
         score: null,
-        total: meta.total || meta.questions.reduce((s, q) => s + (+q.marks || 1), 0)
+        total: meta.total || paperQs.reduce((s, q) => s + (+q.marks || 1), 0)
       };
       await FS.setDoc(FS.doc(db, 'hkAttempts', aid), att);
     }
@@ -1447,7 +1498,7 @@ export async function startTestSession(hid, user){
     const rawDeadline = startedAtMs + limit;
     const deadlineMs = endMs > 0 ? Math.min(rawDeadline, endMs) : rawDeadline;
     return {
-      questions: meta.questions.map(q => ({ id: q.id, type: q.type || 'mcq', text: q.text, options: Array.isArray(q.options) ? q.options : [], marks: +q.marks || 1 })),
+      questions: paperQs.map(q => ({ id: q.id, type: q.type || 'mcq', text: q.text, options: Array.isArray(q.options) ? q.options : [], marks: +q.marks || 1 })),
       startedAtMs,
       deadlineMs,
       endMs,
@@ -1554,18 +1605,32 @@ export async function shareCoHostInvite(h){
     try { await navigator.clipboard.writeText(`${text}\n${url}`); toast('Host invite link copied'); return true; } catch { return false; }
   }
 }
-export async function removeTest(hid){ await FS.deleteDoc(FS.doc(db, 'hkTests', hid)); await FS.deleteDoc(FS.doc(db, 'hkTestKeys', hid)); }
+export async function removeTest(hid){
+  await FS.deleteDoc(FS.doc(db, 'hkTests', hid, 'paper', 'main')).catch(() => {});
+  await FS.deleteDoc(FS.doc(db, 'hkTests', hid));
+  await FS.deleteDoc(FS.doc(db, 'hkTestKeys', hid));
+}
 export async function myAttempt(hid, uid){ try { const s = await freshGetDoc(FS.doc(db, 'hkAttempts', `${hid}_${uid}`)); return s.exists() ? s.data() : null; } catch { return null; } }
 export async function hackathonAttempts(hid, hostUid){ return mapDocs(await freshGetDocs(FS.query(FS.collection(db, 'hkAttempts'), FS.where('hackathonId', '==', hid), FS.where('hostUid', '==', hostUid), FS.limit(1000)))); }
 
 /* ---------------- registrations (host side) ---------------- */
 export const updateRegistration = (id, patch) => FS.updateDoc(FS.doc(db, 'hkRegistrations', id), { ...patch, updatedAtMs: Date.now() });
 export const getRegistration = async (hid, uid, { fresh = false } = {}) => {
+  if(!hid || !uid) return null;
   try {
     const rf = FS.doc(db, 'hkRegistrations', `${hid}_${uid}`);
     const s = await (fresh ? freshGetDoc(rf) : safeGetDoc(rf));
-    return s.exists() ? { id: s.id, ...s.data() } : null;
-  } catch { return null; }
+    if(s.exists()) return { id: s.id, ...s.data() };
+  } catch {}
+  try {
+    const q = FS.query(FS.collection(db, 'hkRegistrations'), FS.where('hackathonId', '==', hid), FS.where('memberUids', 'array-contains', uid), FS.limit(1));
+    const snap = await (fresh ? freshGetDocs(q) : safeGetDocs(q));
+    if(!snap.empty){
+      const d = snap.docs[0];
+      return { id: d.id, ...d.data() };
+    }
+  } catch {}
+  return null;
 };
 export const roundsOf = h => (h.rounds || []).filter(r => r.name);
 export const REG_STATUS = ['registered', 'shortlisted', 'selected', 'waitlisted', 'rejected'];
@@ -1807,4 +1872,539 @@ export async function shareHackathon(h, role = 'public'){
       return true;
     } catch { return false; }
   }
+}
+
+/* ---------------- Feature 1: Add to Calendar (.ics + Google Calendar) ---------------- */
+function icsUtcStamp(ms){
+  const d = new Date(Number(ms) || Date.now());
+  const p = n => String(n).padStart(2, '0');
+  return `${d.getUTCFullYear()}${p(d.getUTCMonth() + 1)}${p(d.getUTCDate())}T${p(d.getUTCHours())}${p(d.getUTCMinutes())}${p(d.getUTCSeconds())}Z`;
+}
+function icsEsc(s = ''){
+  return String(s || '')
+    .replace(/\\/g, '\\\\')
+    .replace(/\r?\n/g, '\\n')
+    .replace(/,/g, '\\,')
+    .replace(/;/g, '\\;');
+}
+export function calendarEventLocation(h){
+  if(!h) return '';
+  return h.mode === 'online'
+    ? 'Online (Campus Connect One)'
+    : [h.venue, h.college, h.city, h.state].filter(Boolean).join(', ') || 'Campus Venue';
+}
+export function googleCalendarUrl(h){
+  if(!h) return '#';
+  const start = toMs(h.startMs) || Date.now();
+  const endRaw = toMs(h.endMs);
+  const end = endRaw > start ? endRaw : start + 2 * 3600 * 1000;
+  const dates = `${icsUtcStamp(start)}/${icsUtcStamp(end)}`;
+  const url = publicShareUrl(h.id);
+  const desc = [h.tagline || '', '', `Organised by: ${h.brandName || h.hostName || h.college || 'Campus Connect One'}`, `Event link: ${url}`].filter(Boolean).join('\n');
+  const qs = new URLSearchParams({
+    action: 'TEMPLATE',
+    text: h.title || 'Hackathon',
+    dates,
+    details: desc,
+    location: calendarEventLocation(h)
+  });
+  return `https://calendar.google.com/calendar/render?${qs.toString()}`;
+}
+export function buildHackathonIcs(h){
+  if(!h) return '';
+  const start = toMs(h.startMs) || Date.now();
+  const endRaw = toMs(h.endMs);
+  const end = endRaw > start ? endRaw : start + 2 * 3600 * 1000;
+  const url = publicShareUrl(h.id);
+  const loc = calendarEventLocation(h);
+  const desc = [h.tagline || '', `Organised by: ${h.brandName || h.hostName || h.college || 'Campus Connect One'}`, `Event link: ${url}`].filter(Boolean).join('\n');
+  return [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//Campus Connect One//Hackathons//EN',
+    'CALSCALE:GREGORIAN',
+    'METHOD:PUBLISH',
+    'BEGIN:VEVENT',
+    `UID:${icsEsc(h.id || 'hk')}@campusconnectone.online`,
+    `DTSTAMP:${icsUtcStamp(Date.now())}`,
+    `DTSTART:${icsUtcStamp(start)}`,
+    `DTEND:${icsUtcStamp(end)}`,
+    `SUMMARY:${icsEsc(h.title || 'Hackathon')}`,
+    `DESCRIPTION:${icsEsc(desc)}`,
+    `LOCATION:${icsEsc(loc)}`,
+    `URL:${icsEsc(url)}`,
+    'END:VEVENT',
+    'END:VCALENDAR'
+  ].join('\r\n');
+}
+export function downloadHackathonIcs(h){
+  if(!h) return false;
+  const ics = buildHackathonIcs(h);
+  const slug = String(h.title || 'hackathon').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'hackathon';
+  const blob = new Blob([ics], { type: 'text/calendar;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `${slug}.ics`;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 600);
+  toast('Calendar invite (.ics) downloaded');
+  return true;
+}
+
+/* ---------------- Feature 2: Save / Bookmark Hackathons ---------------- */
+const bmKey = uid => `hk-bm-${uid || 'anon'}`;
+function readLocalBookmarks(uid){
+  try {
+    const raw = localStorage.getItem(bmKey(uid));
+    const arr = raw ? JSON.parse(raw) : [];
+    return new Set(Array.isArray(arr) ? arr.filter(Boolean) : []);
+  } catch { return new Set(); }
+}
+function writeLocalBookmarks(uid, set){
+  try { localStorage.setItem(bmKey(uid), JSON.stringify([...set])); } catch {}
+}
+export async function getBookmarks(uid){
+  if(!uid) return new Set();
+  const cached = readLocalBookmarks(uid);
+  try {
+    const s = await safeGetDoc(FS.doc(db, 'hkBookmarks', uid));
+    if(s.exists()){
+      const ids = new Set(Array.isArray(s.data()?.ids) ? s.data().ids.filter(Boolean) : []);
+      writeLocalBookmarks(uid, ids);
+      return ids;
+    }
+  } catch {}
+  return cached;
+}
+export function watchBookmarks(uid, cb){
+  if(!uid){ cb(new Set()); return () => {}; }
+  cb(readLocalBookmarks(uid));
+  return FS.onSnapshot(FS.doc(db, 'hkBookmarks', uid), s => {
+    const ids = new Set(s.exists() && Array.isArray(s.data()?.ids) ? s.data().ids.filter(Boolean) : []);
+    writeLocalBookmarks(uid, ids);
+    cb(ids);
+  }, () => cb(readLocalBookmarks(uid)));
+}
+export async function toggleBookmark(uid, hid, curSet = new Set()){
+  if(!uid || !hid) throw new Error('Sign in to save hackathons.');
+  const next = new Set(curSet);
+  let saved = false;
+  if(next.has(hid)) next.delete(hid);
+  else { next.add(hid); saved = true; }
+  writeLocalBookmarks(uid, next);
+  try {
+    await FS.setDoc(FS.doc(db, 'hkBookmarks', uid), { uid, ids: [...next], updatedAtMs: Date.now() }, { merge: true });
+  } catch(err){
+    console.warn('bookmark sync error', err);
+  }
+  toast(saved ? 'Saved to bookmarks' : 'Removed from saved');
+  return { ids: next, saved };
+}
+
+/* ---------------- Feature 3: Team Invite Link / Code ---------------- */
+const CODE_ALPHA = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+export function generateTeamCode(){
+  let out = '';
+  for(let i = 0; i < 6; i++) out += CODE_ALPHA[Math.floor(Math.random() * CODE_ALPHA.length)];
+  return out;
+}
+export const teamInviteUrl = (hid, code) =>
+  `${location.origin}/hackthons-portal.html?team=${encodeURIComponent(String(code || '').trim().toUpperCase())}#/h/${encodeURIComponent(hid)}`;
+
+export async function ensureTeamInviteCode(reg, h, rotate = false){
+  if(!reg?.id || !reg?.hackathonId) throw new Error('Registration not found.');
+  if(reg.teamCode && !rotate) return reg.teamCode;
+  const oldCode = reg.teamCode || '';
+  let code = '';
+  for(let attempt = 0; attempt < 5; attempt++){
+    const cand = generateTeamCode();
+    const cRef = FS.doc(db, 'hkTeamCodes', cand);
+    const snap = await freshGetDoc(cRef).catch(() => null);
+    if(!snap || !snap.exists()){ code = cand; break; }
+  }
+  if(!code) code = generateTeamCode() + String(Date.now()).slice(-2);
+  await FS.setDoc(FS.doc(db, 'hkTeamCodes', code), {
+    code,
+    regId: reg.id,
+    hackathonId: reg.hackathonId,
+    leaderUid: reg.uid,
+    teamName: reg.teamName || reg.name || '',
+    updatedAtMs: Date.now()
+  });
+  await FS.updateDoc(FS.doc(db, 'hkRegistrations', reg.id), {
+    teamCode: code,
+    updatedAtMs: Date.now()
+  });
+  if(oldCode && oldCode !== code){
+    FS.deleteDoc(FS.doc(db, 'hkTeamCodes', oldCode)).catch(() => {});
+  }
+  return code;
+}
+
+export async function lookupTeamCode(rawCode){
+  const code = String(rawCode || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if(code.length < 4) throw new Error('Enter a valid team invite code.');
+  const cs = await freshGetDoc(FS.doc(db, 'hkTeamCodes', code));
+  if(!cs.exists()) throw new Error('Team code not found or expired.');
+  const c = cs.data();
+  const [rs, h] = await Promise.all([
+    freshGetDoc(FS.doc(db, 'hkRegistrations', c.regId)),
+    fetchOne(c.hackathonId, { fresh: true })
+  ]);
+  if(!rs.exists()) throw new Error('The team registration no longer exists.');
+  return { code, codeDoc: c, reg: { id: rs.id, ...rs.data() }, h };
+}
+
+export async function joinTeamByCode(h, user, hk, site, rawCode){
+  if(!user?.uid) throw new Error('Sign in required.');
+  const code = String(rawCode || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if(!code) throw new Error('Enter a team invite code.');
+  const existingForMe = await getRegistration(h.id, user.uid, { fresh: true });
+  if(existingForMe) throw new Error('You are already part of a registration for this hackathon.');
+
+  const em = (hk?.email || user.email || '').trim().toLowerCase();
+  if(em && await checkBannedEmail(em)){
+    throw new Error('This account is restricted from registering.');
+  }
+
+  const cs = await freshGetDoc(FS.doc(db, 'hkTeamCodes', code));
+  if(!cs.exists()) throw new Error('Invalid or expired team invite code.');
+  const c = cs.data();
+  if(c.hackathonId !== h.id) throw new Error('This team code belongs to a different hackathon.');
+
+  const regRef = FS.doc(db, 'hkRegistrations', c.regId);
+  const tmRef = FS.doc(db, 'hkTeamMembers', `${h.id}_${user.uid}`);
+  const memberInfo = {
+    uid: user.uid,
+    name: hk?.displayName || site?.displayName || user.displayName || 'Teammate',
+    email: em,
+    college: hk?.college || site?.college || '',
+    role: 'Joined Member'
+  };
+
+  let joinedReg = null;
+  await FS.runTransaction(db, async tx => {
+    const [rs, hs] = await Promise.all([tx.get(regRef), tx.get(FS.doc(db, 'hkHackathons', h.id))]);
+    if(!rs.exists()) throw new Error('Team registration no longer exists.');
+    const curReg = rs.data();
+    const curH = hs.exists() ? hs.data() : h;
+    if(curReg.status === 'rejected') throw new Error('This team registration is no longer active.');
+    if((curReg.teamMode || 'solo') !== 'team') throw new Error('This registration is solo-only.');
+    if(curReg.uid === user.uid) throw new Error('You are already the leader of this team.');
+    const prevMems = Array.isArray(curReg.members) ? curReg.members : [];
+    const prevUids = Array.isArray(curReg.memberUids) ? curReg.memberUids : [];
+    if(prevUids.includes(user.uid)) throw new Error('You have already joined this team.');
+    const maxSize = +curH.teamMax || 1;
+    const curSize = +curReg.teamSize || (1 + prevMems.length);
+    if(curSize >= maxSize) throw new Error(`This team is already full (${curSize}/${maxSize} members).`);
+
+    const nextMems = [...prevMems, memberInfo];
+    const nextUids = [...prevUids, user.uid];
+    const nextSize = curSize + 1;
+    tx.update(regRef, {
+      members: nextMems,
+      memberUids: nextUids,
+      teamSize: nextSize,
+      updatedAtMs: Date.now()
+    });
+    tx.set(tmRef, {
+      hackathonId: h.id,
+      regId: c.regId,
+      leaderUid: curReg.uid,
+      uid: user.uid,
+      teamCode: code,
+      joinedAtMs: Date.now()
+    });
+    joinedReg = { id: rs.id, ...curReg, members: nextMems, memberUids: nextUids, teamSize: nextSize };
+  });
+  return joinedReg;
+}
+
+/* ---------------- Feature 4: Find Teammates Board (No Email/Phone Public) ---------------- */
+export async function fetchTeammatePosts(hid){
+  if(!hid) return [];
+  try {
+    const snap = await freshGetDocs(FS.query(FS.collection(db, 'hkTeammatePosts'), FS.where('hackathonId', '==', hid), FS.limit(120)));
+    return mapDocs(snap).sort((a, b) => (b.updatedAtMs || 0) - (a.updatedAtMs || 0));
+  } catch { return []; }
+}
+export async function saveTeammatePost(hid, user, data){
+  if(!hid || !user?.uid) throw new Error('Sign in required.');
+  const pid = `${hid}_${user.uid}`;
+  const cleanSkills = Array.isArray(data.skills)
+    ? data.skills.map(s => String(s || '').trim()).filter(Boolean).slice(0, 8)
+    : String(data.skills || '').split(',').map(s => s.trim()).filter(Boolean).slice(0, 8);
+  const payload = {
+    hackathonId: hid,
+    uid: user.uid,
+    name: String(data.name || user.displayName || 'Student').trim().slice(0, 80),
+    college: String(data.college || '').trim().slice(0, 120),
+    role: String(data.role || 'Developer').trim().slice(0, 60),
+    skills: cleanSkills,
+    lookingFor: String(data.lookingFor || '').trim().slice(0, 160),
+    note: String(data.note || '').trim().slice(0, 320),
+    mode: data.mode === 'has_team' ? 'has_team' : 'looking_for_team',
+    teamName: data.mode === 'has_team' ? String(data.teamName || '').trim().slice(0, 80) : '',
+    teamCode: data.mode === 'has_team' ? String(data.teamCode || '').trim().toUpperCase().slice(0, 12) : '',
+    openSlots: data.mode === 'has_team' ? Math.max(1, Math.min(10, Number(data.openSlots) || 1)) : 1,
+    updatedAtMs: Date.now()
+  };
+  await FS.setDoc(FS.doc(db, 'hkTeammatePosts', pid), payload);
+  return { id: pid, ...payload };
+}
+export async function deleteTeammatePost(hid, uid){
+  if(!hid || !uid) return;
+  await FS.deleteDoc(FS.doc(db, 'hkTeammatePosts', `${hid}_${uid}`));
+}
+export async function sendTeammatePing(hid, toUid, fromUser, fromHk, message, teamCode = ''){
+  if(!hid || !toUid || !fromUser?.uid) throw new Error('Sign in required.');
+  if(toUid === fromUser.uid) throw new Error('You cannot ping yourself.');
+  const msg = String(message || '').trim().slice(0, 400);
+  if(msg.length < 4) throw new Error('Write a short message (4+ characters).');
+  await FS.addDoc(FS.collection(db, 'hkTeammatePings'), {
+    hackathonId: hid,
+    toUid,
+    fromUid: fromUser.uid,
+    fromName: String(fromHk?.displayName || fromUser.displayName || 'Participant').trim().slice(0, 80),
+    fromCollege: String(fromHk?.college || '').trim().slice(0, 100),
+    fromGithub: String(fromHk?.github || '').trim().slice(0, 140),
+    fromLinkedin: String(fromHk?.linkedin || '').trim().slice(0, 140),
+    teamCode: String(teamCode || '').trim().toUpperCase().slice(0, 12),
+    message: msg,
+    createdAtMs: Date.now()
+  });
+}
+export async function fetchMyTeammatePings(uid, hid){
+  if(!uid) return [];
+  try {
+    const snap = await freshGetDocs(FS.query(FS.collection(db, 'hkTeammatePings'), FS.where('toUid', '==', uid), FS.limit(100)));
+    return mapDocs(snap).filter(p => !hid || p.hackathonId === hid).sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
+  } catch { return []; }
+}
+export const deleteTeammatePing = id => FS.deleteDoc(FS.doc(db, 'hkTeammatePings', id));
+
+/* ---------------- Feature 5: Event Q&A ---------------- */
+export async function fetchQuestions(hid){
+  if(!hid) return [];
+  try {
+    const snap = await freshGetDocs(FS.query(FS.collection(db, 'hkQuestions'), FS.where('hackathonId', '==', hid), FS.limit(150)));
+    return mapDocs(snap).sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || (b.createdAtMs || 0) - (a.createdAtMs || 0));
+  } catch { return []; }
+}
+export async function askQuestion(h, user, hk, questionText){
+  if(!h?.id || !user?.uid) throw new Error('Sign in to ask a question.');
+  const q = String(questionText || '').trim().slice(0, 600);
+  if(q.length < 5) throw new Error('Please write at least 5 characters.');
+  const docRef = await FS.addDoc(FS.collection(db, 'hkQuestions'), {
+    hackathonId: h.id,
+    hostUid: h.hostUid || '',
+    authorUid: user.uid,
+    authorName: String(hk?.displayName || user.displayName || 'Participant').trim().slice(0, 80),
+    authorCollege: String(hk?.college || '').trim().slice(0, 100),
+    question: q,
+    answer: '',
+    pinned: false,
+    answeredBy: '',
+    answeredAtMs: 0,
+    createdAtMs: Date.now()
+  });
+  notify({
+    toUid: h.hostUid,
+    fromUid: user.uid,
+    hackathonId: h.id,
+    type: 'qa',
+    title: 'New Q&A question',
+    body: `${hk?.displayName || user.displayName || 'A participant'} asked: "${q.slice(0, 120)}"`
+  }).catch(() => {});
+  return docRef.id;
+}
+export async function answerQuestion(qid, user, hk, answerText, pinned = false){
+  if(!qid || !user?.uid) throw new Error('Missing question.');
+  const ans = String(answerText || '').trim().slice(0, 1200);
+  await FS.updateDoc(FS.doc(db, 'hkQuestions', qid), {
+    answer: ans,
+    pinned: !!pinned,
+    answeredBy: String(hk?.organiserName || hk?.displayName || user.displayName || 'Organiser').trim().slice(0, 80),
+    answeredAtMs: ans ? Date.now() : 0,
+    updatedAtMs: Date.now()
+  });
+}
+export const deleteQuestion = qid => FS.deleteDoc(FS.doc(db, 'hkQuestions', qid));
+
+/* ---------------- Feature 6: QR Check-In & Attendance ---------------- */
+export function checkInPayload(h, reg){
+  if(!h?.id || !reg?.id) return '';
+  return `CCO-CHK:${h.id}:${reg.id}`;
+}
+export function parseCheckInToken(raw){
+  const s = String(raw || '').trim();
+  if(!s) return { regId: '', hid: '', query: '' };
+  if(s.startsWith('CCO-CHK:')){
+    const parts = s.split(':');
+    return { hid: parts[1] || '', regId: parts[2] || '', query: s };
+  }
+  return { hid: '', regId: s, query: s };
+}
+export async function toggleCheckIn(reg, actor, checkedIn = true){
+  if(!reg?.id) throw new Error('Registration not found.');
+  const now = Date.now();
+  const patch = checkedIn ? {
+    attendanceStatus: 'checked_in',
+    checkedInAtMs: now,
+    checkedInByUid: actor?.uid || '',
+    checkedInByName: String(actor?.displayName || actor?.organiserName || 'Organiser').slice(0, 80)
+  } : {
+    attendanceStatus: 'absent',
+    checkedInAtMs: 0,
+    checkedInByUid: '',
+    checkedInByName: ''
+  };
+  await updateRegistration(reg.id, patch);
+  return patch;
+}
+
+/* ---------------- Feature 7: Judges & Weighted Scoring Rubric ---------------- */
+export function defaultRubric(){
+  return [
+    { id: 'innovation', label: 'Innovation & Originality', weight: 30, maxScore: 10 },
+    { id: 'execution', label: 'Technical Execution', weight: 30, maxScore: 10 },
+    { id: 'impact', label: 'Real-World Impact', weight: 25, maxScore: 10 },
+    { id: 'pitch', label: 'Presentation & UX', weight: 15, maxScore: 10 }
+  ];
+}
+export function normalizeRubric(raw){
+  const list = Array.isArray(raw) && raw.length ? raw : defaultRubric();
+  return list.slice(0, 8).map((c, idx) => ({
+    id: String(c.id || `crit_${idx + 1}`).replace(/[^a-zA-Z0-9_-]/g, ''),
+    label: String(c.label || `Criterion ${idx + 1}`).trim().slice(0, 60),
+    weight: Math.max(1, Math.min(100, Number(c.weight) || 25)),
+    maxScore: Math.max(1, Math.min(100, Number(c.maxScore) || 10))
+  })).filter(c => c.label);
+}
+export function computeWeightedScore(rubric, criteriaScores = {}){
+  const list = normalizeRubric(rubric);
+  let totalW = 0, earned = 0;
+  for(const c of list){
+    const raw = Number(criteriaScores?.[c.id]);
+    const val = Number.isFinite(raw) ? Math.max(0, Math.min(c.maxScore, raw)) : 0;
+    totalW += c.weight;
+    earned += (val / c.maxScore) * c.weight;
+  }
+  if(totalW <= 0) return 0;
+  return Math.round((earned / totalW) * 100);
+}
+export function isHackJudge(h, user){
+  if(!h || !user) return false;
+  const emails = Array.isArray(h.judgeEmails) ? h.judgeEmails.map(x => String(x).trim().toLowerCase()).filter(Boolean) : [];
+  const em = (user.email || '').trim().toLowerCase();
+  if(em && emails.includes(em)) return true;
+  return Array.isArray(h.judgeUids) && h.judgeUids.includes(user.uid);
+}
+export const judgeInviteUrl = id => `${location.origin}/login-hackthons.html?role=participant&next=${encodeURIComponent('#/judge/' + id)}`;
+export async function updateHackJudges(hid, { judgeEmails, judgeUids, rubric }){
+  const patch = { updatedAtMs: Date.now(), updatedAt: FS.serverTimestamp() };
+  if(Array.isArray(judgeEmails)) patch.judgeEmails = [...new Set(judgeEmails.map(x => String(x).trim().toLowerCase()).filter(Boolean))].slice(0, 20);
+  if(Array.isArray(judgeUids)) patch.judgeUids = [...new Set(judgeUids.filter(Boolean))];
+  if(Array.isArray(rubric)) patch.rubric = normalizeRubric(rubric);
+  await FS.updateDoc(FS.doc(db, 'hkHackathons', hid), patch);
+  return patch;
+}
+export async function claimJudgeAccess(hid, user){
+  if(!hid || !user?.uid) return { ok: false, reason: 'invalid' };
+  const h = await fetchOne(hid, { fresh: true });
+  if(!h) return { ok: false, reason: 'not-found' };
+  if(!isHackJudge(h, user) && !isHackHost(h, user)) return { ok: false, reason: 'not-invited', h };
+  const uids = Array.isArray(h.judgeUids) ? h.judgeUids : [];
+  if(isHackJudge(h, user) && !uids.includes(user.uid)){
+    await FS.updateDoc(FS.doc(db, 'hkHackathons', hid), {
+      judgeUids: FS.arrayUnion(user.uid),
+      updatedAtMs: Date.now(),
+      updatedAt: FS.serverTimestamp()
+    }).catch(() => {});
+  }
+  return { ok: true, h };
+}
+export async function fetchJudgedHackathons(uid, email = ''){
+  if(!uid) return [];
+  const em = String(email || '').trim().toLowerCase();
+  const jobs = [
+    freshGetDocs(FS.query(FS.collection(db, 'hkHackathons'), FS.where('judgeUids', 'array-contains', uid), FS.limit(50))).then(mapDocs).catch(() => [])
+  ];
+  if(em){
+    jobs.push(freshGetDocs(FS.query(FS.collection(db, 'hkHackathons'), FS.where('judgeEmails', 'array-contains', em), FS.limit(50))).then(mapDocs).catch(() => []));
+  }
+  const lists = await Promise.all(jobs);
+  const byId = new Map();
+  lists.flat().forEach(h => { if(!byId.has(h.id)) byId.set(h.id, h); });
+  return [...byId.values()].sort((a, b) => (b.updatedAtMs || 0) - (a.updatedAtMs || 0));
+}
+export async function saveJudgeScore(h, sub, user, hk, criteriaScores = {}, comment = ''){
+  if(!h?.id || !sub?.id || !user?.uid) throw new Error('Missing scoring context.');
+  const sid = `${h.id}_${sub.id}_${user.uid}`;
+  const rubric = normalizeRubric(h.rubric);
+  const cleanScores = {};
+  rubric.forEach(c => {
+    const raw = Number(criteriaScores?.[c.id]);
+    cleanScores[c.id] = Number.isFinite(raw) ? Math.max(0, Math.min(c.maxScore, raw)) : 0;
+  });
+  const weightedScore = computeWeightedScore(rubric, cleanScores);
+  const docData = {
+    hackathonId: h.id,
+    hostUid: h.hostUid || '',
+    subId: sub.id,
+    regId: sub.id,
+    teamName: sub.teamName || sub.leaderName || 'Team',
+    projectTitle: sub.title || '',
+    judgeUid: user.uid,
+    judgeName: String(hk?.displayName || hk?.organiserName || user.displayName || 'Judge').trim().slice(0, 80),
+    judgeEmail: String(user.email || '').trim().toLowerCase(),
+    criteriaScores: cleanScores,
+    weightedScore,
+    comment: String(comment || '').trim().slice(0, 800),
+    updatedAtMs: Date.now()
+  };
+  await FS.setDoc(FS.doc(db, 'hkJudgeScores', sid), docData);
+  return { id: sid, ...docData };
+}
+export async function hackathonJudgeScores(hid, hostUid = ''){
+  if(!hid) return [];
+  try {
+    const q = hostUid
+      ? FS.query(FS.collection(db, 'hkJudgeScores'), FS.where('hackathonId', '==', hid), FS.where('hostUid', '==', hostUid), FS.limit(1000))
+      : FS.query(FS.collection(db, 'hkJudgeScores'), FS.where('hackathonId', '==', hid), FS.limit(1000));
+    return mapDocs(await freshGetDocs(q));
+  } catch { return []; }
+}
+export async function myJudgeScores(hid, judgeUid){
+  if(!hid || !judgeUid) return [];
+  try {
+    return mapDocs(await freshGetDocs(FS.query(
+      FS.collection(db, 'hkJudgeScores'),
+      FS.where('hackathonId', '==', hid),
+      FS.where('judgeUid', '==', judgeUid),
+      FS.limit(500)
+    )));
+  } catch { return []; }
+}
+
+/* ---------------- Feature 8: Public Project Gallery ---------------- */
+export async function setGalleryConsent(hid, leaderUid, consent){
+  if(!hid || !leaderUid) throw new Error('Missing submission.');
+  await FS.updateDoc(FS.doc(db, 'hkSubmissions', `${hid}_${leaderUid}`), {
+    galleryConsent: !!consent,
+    updatedAtMs: Date.now()
+  });
+}
+export async function fetchPublicGallery(hid){
+  if(!hid) return [];
+  try {
+    const snap = await safeGetDocs(FS.query(
+      FS.collection(db, 'hkSubmissions'),
+      FS.where('hackathonId', '==', hid),
+      FS.where('galleryConsent', '==', true),
+      FS.limit(200)
+    ));
+    return mapDocs(snap).sort((a, b) => (Number(b.score) || 0) - (Number(a.score) || 0) || (b.updatedAtMs || 0) - (a.updatedAtMs || 0));
+  } catch { return []; }
 }

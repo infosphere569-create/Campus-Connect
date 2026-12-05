@@ -22,7 +22,7 @@ export async function manage(cx, id){
   const h = await C.fetchOne(id, { fresh: true }); if(cx.stale()) return;
   if(!h || (!C.isHackHost(h, S.user) && !C.isStaff(S.site))){ view.innerHTML = `<div class="hk-view">${empty('search-x', 'Hackathon not found', 'You can only manage hackathons you host.', `<a class="hk-btn" href="${esc(cx.backHash || '#/host')}">Back to dashboard</a>`)}</div>`; return; }
   const hostUid = h.hostUid, rounds = C.roundsOf(h);
-  let [regs, subs, atts, meta, keys, serverMailLogs, certs, ownerProfile] = await Promise.all([
+  let [regs, subs, atts, meta, keys, serverMailLogs, certs, ownerProfile, questionsList, judgeScores] = await Promise.all([
     C.hackathonRegistrations(id, hostUid),
     C.hackathonSubmissions(id, hostUid).catch(() => []),
     C.hackathonAttempts(id, hostUid).catch(() => []),
@@ -32,7 +32,9 @@ export async function manage(cx, id){
     HC.fetchHackathonCerts(id).catch(() => []),
     cx.ownerProfile
       ? Promise.resolve(cx.ownerProfile)
-      : (S.user?.uid === hostUid ? Promise.resolve(S.hk) : C.fetchParticipantProfile(hostUid).catch(() => null))
+      : (S.user?.uid === hostUid ? Promise.resolve(S.hk) : C.fetchParticipantProfile(hostUid).catch(() => null)),
+    C.fetchQuestions(id).catch(() => []),
+    C.hackathonJudgeScores(id, hostUid).catch(() => [])
   ]);
   if(cx.stale()) return;
   if(meta && keys?.questions?.length){
@@ -68,14 +70,17 @@ export async function manage(cx, id){
   };
   const sel = new Set();
   const subSel = new Set(), testSel = new Set();
-  const initT = ['review', 'subs'].includes(cx.initialTab) ? 'subs' : (['regs', 'mail', 'test', 'next', 'certs'].includes(cx.initialTab) ? cx.initialTab : 'regs');
-  let tab = initT, q = '', fs = '', fr = '', regSort = 'recent';
+  const initT = ['review', 'subs'].includes(cx.initialTab) ? 'subs' : (['regs', 'mail', 'test', 'next', 'certs', 'qa', 'judges'].includes(cx.initialTab) ? cx.initialTab : 'regs');
+  let tab = initT, q = '', fs = '', fr = '', fa = '', regSort = 'recent';
   let subsView = 'leaderboard', subRankBy = 'combined';
   let subQ = '', subFilter = 'all', subSort = 'score_desc', topSubN = 5, subCut = 75;
   let testQ = '', testFilter = 'attempted', testSort = 'score_desc', topTestN = 5, testCut = 60;
   let winCriteria = 'combined', winPool = 'qualified', winTopN = 3, winMailMode = 'email';
   let certMode = 'winners', certPartScope = 'all', certDateLabel = HC.defaultEventDateLabel(h);
   let certFilter = 'all', certSearch = '', certPartQ = '', editingSig = false;
+  let qaReplyOpenId = '';
+  let judgeEmailsDraft = (Array.isArray(h.judgeEmails) ? h.judgeEmails : []).join(', ');
+  let rubricDraft = C.normalizeRubric(h.rubric).map(x => ({ ...x }));
   const certWinSel = new Set(), certPartSel = new Set(), certRankOverrides = new Map();
   let certWinInit = false;
   const ph = C.phase(h), roundName = i => rounds[i]?.name || (rounds.length ? 'Completed' : '—');
@@ -213,7 +218,10 @@ export async function manage(cx, id){
   }
 
   const filtered = () => {
-    const list = regs.filter(r => (!fs || r.status === fs) && (fr === '' || (r.stage || 0) === +fr) && (!q || [r.name, r.email, r.phone, r.college, r.teamName, ...(r.members || []).map(m => m.name)].join(' ').toLowerCase().includes(q)));
+    const list = regs.filter(r => (!fs || r.status === fs)
+      && (fr === '' || (r.stage || 0) === +fr)
+      && (!fa || (fa === 'checked_in' ? r.attendanceStatus === 'checked_in' : r.attendanceStatus !== 'checked_in'))
+      && (!q || [r.name, r.email, r.phone, r.college, r.teamName, r.teamCode || '', ...(r.members || []).map(m => m.name)].join(' ').toLowerCase().includes(q)));
     if(regSort === 'combined_desc') return [...list].sort((a, b) => evalMetrics(b.uid).combined - evalMetrics(a.uid).combined || (b.createdAtMs || 0) - (a.createdAtMs || 0));
     if(regSort === 'sub_desc') return [...list].sort((a, b) => (evalMetrics(b.uid).subScore ?? -1) - (evalMetrics(a.uid).subScore ?? -1) || (b.createdAtMs || 0) - (a.createdAtMs || 0));
     if(regSort === 'test_desc') return [...list].sort((a, b) => (evalMetrics(b.uid).testPct ?? -1) - (evalMetrics(a.uid).testPct ?? -1) || (b.createdAtMs || 0) - (a.createdAtMs || 0));
@@ -229,34 +237,37 @@ export async function manage(cx, id){
       : `<button class="hk-mailbtn" data-mail="${esc(r.id)}" title="Open smart email composer" aria-label="Notify team"><i data-lucide="mail"></i><span>Mail</span></button>`;
   };
 
-  const row = (r, idx) => { const em = evalMetrics(r.uid), s = em.sub, a = em.att; const rankBadge = regSort !== 'recent' && regSort !== 'name_asc' && em.combined >= 0 ? `<span class="hk-rank ${idx < 3 ? 'top' + (idx + 1) : ''}">#${idx + 1}</span> ` : ''; return `<tr class="${sel.has(r.id) ? 'sel' : ''}">
+  const row = (r, idx) => { const em = evalMetrics(r.uid), s = em.sub, a = em.att; const isCheckedIn = r.attendanceStatus === 'checked_in'; const rankBadge = regSort !== 'recent' && regSort !== 'name_asc' && em.combined >= 0 ? `<span class="hk-rank ${idx < 3 ? 'top' + (idx + 1) : ''}">#${idx + 1}</span> ` : ''; return `<tr class="${sel.has(r.id) ? 'sel' : ''}">
     <td><input type="checkbox" data-sel="${esc(r.id)}" ${sel.has(r.id) ? 'checked' : ''} aria-label="Select ${esc(r.name)}"></td>
-    <td>${rankBadge}<button type="button" data-prof="${esc(r.id)}" style="background:none;border:0;padding:0;text-align:left;font:inherit;color:inherit;cursor:pointer"><b style="text-decoration:underline;text-underline-offset:2px">${esc(r.name)}</b></button><div class="hk-xs hk-muted">${esc(r.email)} · ${esc(r.phone)}</div></td>
-    <td>${r.teamMode === 'solo' ? '<span class="hk-chip neutral">Solo</span>' : `<b>${esc(r.teamName || 'Team')}</b><div class="hk-xs hk-muted">${(r.members || []).length + 1} members</div>`}</td>
+    <td>${rankBadge}<button type="button" data-prof="${esc(r.id)}" style="background:none;border:0;padding:0;text-align:left;font:inherit;color:inherit;cursor:pointer"><b style="text-decoration:underline;text-underline-offset:2px">${esc(r.name)}</b></button><div class="hk-xs hk-muted">${esc(r.email)} · ${esc(r.phone)}</div>${isCheckedIn ? `<div style="margin-top:4px"><span class="hk-chip"><i data-lucide="check"></i>Checked in${r.checkedInAtMs ? ' · ' + C.ago(r.checkedInAtMs) : ''}</span></div>` : ''}</td>
+    <td>${r.teamMode === 'solo' ? '<span class="hk-chip neutral">Solo</span>' : `<b>${esc(r.teamName || 'Team')}</b><div class="hk-xs hk-muted">${(r.members || []).length + 1} members${r.teamCode ? ` · Code ${esc(r.teamCode)}` : ''}</div>`}</td>
     <td>${esc(r.college)}<div class="hk-xs hk-muted">${esc(r.year || '')}</div></td>
     <td><select class="hk-select sm" data-stage="${esc(r.id)}" aria-label="Round">${(rounds.length ? rounds : [{ name: 'Registered' }]).map((x, i) => `<option value="${i}" ${(r.stage || 0) === i ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></td>
     <td><select class="hk-select sm" data-st="${esc(r.id)}" aria-label="Status">${STS.map(x => `<option ${x === r.status ? 'selected' : ''}>${x}</option>`).join('')}</select></td>
     <td class="hk-xs">${s ? `<span class="hk-chip">${s.score != null ? 'Project ' + esc(s.score) : 'Submitted'}</span>` : '<span class="hk-muted">—</span>'}${a?.submittedAtMs ? `<div class="hk-muted" style="margin-top:4px">Test ${a.score}/${a.total}${em.testPct != null ? ` (${em.testPct}%)` : ''}</div>` : ''}${em.combined >= 0 ? `<div style="margin-top:3px;font-weight:700;color:var(--hk-p)">Overall ${em.combined}%</div>` : ''}</td>
-    <td class="act" style="text-align:right;white-space:nowrap"><button type="button" class="hk-btn sm" data-prof="${esc(r.id)}" title="View full applicant profile"><i data-lucide="user-round"></i>Profile</button> ${mailBtn(r)}</td></tr>`; };
+    <td class="act" style="text-align:right;white-space:nowrap"><button type="button" class="hk-btn sm ${isCheckedIn ? 'primary' : ''}" data-checkin="${esc(r.id)}" title="${isCheckedIn ? 'Mark absent' : 'Check in team'}"><i data-lucide="${isCheckedIn ? 'check-circle-2' : 'qr-code'}"></i>${isCheckedIn ? 'Checked in' : 'Check in'}</button> <button type="button" class="hk-btn sm" data-prof="${esc(r.id)}" title="View full applicant profile"><i data-lucide="user-round"></i>Profile</button> ${mailBtn(r)}</td></tr>`; };
 
-  const regsTab = () => { const l = filtered(); return `
+  const regsTab = () => { const l = filtered(); const checkedCnt = regs.filter(r => r.attendanceStatus === 'checked_in').length; return `
     <div class="hk-toolbar"><div class="hk-search"><i data-lucide="search"></i><input class="hk-input" id="rq" value="${esc(q)}" placeholder="Search name, email, college, team…"></div>
       <select class="hk-select" id="fs" style="width:auto;min-height:46px"><option value="">All statuses</option>${STS.map(x => `<option ${x === fs ? 'selected' : ''}>${x}</option>`).join('')}</select>
       ${rounds.length ? `<select class="hk-select" id="fr" style="width:auto;min-height:46px"><option value="">All rounds</option>${rounds.map((x, i) => `<option value="${i}" ${fr !== '' && +fr === i ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>` : ''}
+      <select class="hk-select" id="fa" style="width:auto;min-height:46px"><option value="">All attendance (${regs.length})</option><option value="checked_in" ${fa === 'checked_in' ? 'selected' : ''}>Checked in (${checkedCnt})</option><option value="absent" ${fa === 'absent' ? 'selected' : ''}>Not checked in (${regs.length - checkedCnt})</option></select>
       <select class="hk-select" id="rs" style="width:auto;min-height:46px" aria-label="Sort registrations">
         <option value="recent" ${regSort === 'recent' ? 'selected' : ''}>Sort: Newest</option>
         <option value="combined_desc" ${regSort === 'combined_desc' ? 'selected' : ''}>Sort: Overall Rank</option>
         <option value="sub_desc" ${regSort === 'sub_desc' ? 'selected' : ''}>Sort: Project Score</option>
         <option value="test_desc" ${regSort === 'test_desc' ? 'selected' : ''}>Sort: Test Score</option>
         <option value="name_asc" ${regSort === 'name_asc' ? 'selected' : ''}>Sort: Leader A–Z</option>
-      </select></div>
+      </select>
+      <button type="button" class="hk-btn sm primary" data-qrscan><i data-lucide="qr-code"></i>QR Check-In</button>
+      <button type="button" class="hk-btn sm" data-attcsv><i data-lucide="download"></i>Attendance CSV</button></div>
     <div class="hk-bulk ${sel.size ? 'on' : ''}"><b>${sel.size} selected</b>
       <select class="hk-select sm" id="bSt"><option value="">Set status…</option>${STS.map(x => `<option>${x}</option>`).join('')}</select>
       ${rounds.length ? `<select class="hk-select sm" id="bRd"><option value="">Move to round…</option>${rounds.map((x, i) => `<option value="${i}">${esc(x.name)}</option>`).join('')}</select>` : ''}
       <button class="hk-btn sm" data-bulkmail="regs"><i data-lucide="mail"></i>Compose email (${sel.size})</button>
       <button class="hk-btn sm" data-bulkqueue="regs"><i data-lucide="list-plus"></i>Load into Mailer</button>
       <button class="hk-btn sm gold" data-bulkcerts="regs"><i data-lucide="award"></i>Bulk Generate Certs (${sel.size})</button></div>
-    ${l.length ? `<div class="hk-tablewrap"><table class="hk-table"><thead><tr><th><input type="checkbox" id="selAll" ${l.length && l.every(r => sel.has(r.id)) ? 'checked' : ''} aria-label="Select all"></th><th>Team leader</th><th>Team</th><th>College</th><th>Round</th><th>Status</th><th>Work &amp; Rank</th><th class="act" style="text-align:right">Profile &amp; mail</th></tr></thead><tbody id="rb">${l.map((r, i) => row(r, i)).join('')}</tbody></table></div>` : empty('users', regs.length ? 'No matches' : 'No registrations yet', regs.length ? 'Try clearing the filters.' : 'Registrations appear here as soon as teams sign up. Share your hackathon link to get started.', regs.length ? '' : '<button class="hk-btn gold" data-share>Copy link</button>')}`; };
+    ${l.length ? `<div class="hk-tablewrap"><table class="hk-table"><thead><tr><th><input type="checkbox" id="selAll" ${l.length && l.every(r => sel.has(r.id)) ? 'checked' : ''} aria-label="Select all"></th><th>Team leader</th><th>Team</th><th>College</th><th>Round</th><th>Status</th><th>Work &amp; Rank</th><th class="act" style="text-align:right">Check-in &amp; Actions</th></tr></thead><tbody id="rb">${l.map((r, i) => row(r, i)).join('')}</tbody></table></div>` : empty('users', regs.length ? 'No matches' : 'No registrations yet', regs.length ? 'Try clearing the filters.' : 'Registrations appear here as soon as teams sign up. Share your hackathon link to get started.', regs.length ? '' : '<button class="hk-btn gold" data-share>Copy link</button>')}`; };
 
   const link = (u, l) => C.safeUrl(u) ? `<a class="hk-chip btn" href="${esc(C.safeUrl(u))}" target="_blank" rel="noopener noreferrer"><i data-lucide="external-link"></i>${esc(l)}</a>` : '';
   const subCustomHtml = s => (s.customAnswers || []).filter(a => a && a.value && a.id !== '__proto_meta').map(a => C.isUrl(a.value) ? link(a.value, a.label || 'Link') : `<span class="hk-chip neutral">${esc(a.label)}: ${esc(a.value)}</span>`).join('');
@@ -1601,6 +1612,209 @@ export async function manage(cx, id){
     </div>`;
   }
 
+  function qaTab(){
+    return `<div class="hk-stack">
+      <div class="hk-banner"><i data-lucide="help-circle" style="color:var(--hk-p)"></i><div class="grow"><b>Event Questions &amp; Answers (${questionsList.length})</b><div class="hk-sm hk-muted">Reply publicly on the event page and pin important clarifications to the top.</div></div></div>
+      ${questionsList.length ? `<div class="hk-qa-list">${questionsList.map(item => {
+        const replying = qaReplyOpenId === item.id;
+        return `<article class="hk-qa-card">
+          <div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start;flex-wrap:wrap">
+            <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+              ${item.pinned ? '<span class="hk-chip gold"><i data-lucide="pin"></i>Pinned</span>' : ''}
+              ${item.answer ? '<span class="hk-chip"><i data-lucide="check"></i>Answered</span>' : '<span class="hk-chip warn">Needs reply</span>'}
+              <b class="hk-sm">${esc(item.authorName || 'Participant')}</b>
+              ${item.authorCollege ? `<span class="hk-xs hk-muted">· ${esc(item.authorCollege)}</span>` : ''}
+              <span class="hk-xs hk-muted">· ${C.ago(item.createdAtMs)}</span>
+            </div>
+            <div style="display:flex;gap:6px;align-items:center">
+              <button type="button" class="hk-btn sm ${item.answer ? '' : 'primary'}" data-hqopen="${esc(item.id)}"><i data-lucide="message-square"></i>${item.answer ? 'Edit Answer' : 'Reply'}</button>
+              <button type="button" class="hk-btn sm danger" data-hqdel="${esc(item.id)}" aria-label="Delete question"><i data-lucide="trash-2"></i></button>
+            </div>
+          </div>
+          <p class="hk-sm" style="margin:8px 0 0;font-weight:600;line-height:1.5">${esc(item.question)}</p>
+          ${item.answer && !replying ? `<div class="hk-qa-ans"><div class="hk-xs" style="color:var(--hk-p);font-weight:700;margin-bottom:4px">${esc(item.answeredBy || 'Organiser')}</div><p class="hk-sm" style="margin:0;white-space:pre-wrap;line-height:1.5">${esc(item.answer)}</p></div>` : ''}
+          ${replying ? `<div class="hk-form" data-hqbox="${esc(item.id)}" style="margin-top:10px">
+            <textarea class="hk-textarea" data-hqans style="min-height:80px" maxlength="1200" placeholder="Write official organiser answer…">${esc(item.answer || '')}</textarea>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+              <label class="hk-check"><input type="checkbox" data-hqpin ${item.pinned ? 'checked' : ''}><span>Pin to top of Q&amp;A</span></label>
+              <div style="display:flex;gap:6px">
+                <button type="button" class="hk-btn sm ghost" data-hqcancel>Cancel</button>
+                <button type="button" class="hk-btn sm primary" data-hqsave="${esc(item.id)}"><i data-lucide="check"></i>Save Answer</button>
+              </div>
+            </div>
+          </div>` : ''}
+        </article>`;
+      }).join('')}</div>` : empty('help-circle', 'No participant questions yet', 'Questions asked on your hackathon page will appear here for you to answer.')}
+    </div>`;
+  }
+
+  function judgesTab(){
+    const totalWeight = rubricDraft.reduce((s, c) => s + (Number(c.weight) || 0), 0);
+    const bySub = new Map();
+    judgeScores.forEach(js => {
+      if(!bySub.has(js.subId)) bySub.set(js.subId, []);
+      bySub.get(js.subId).push(js);
+    });
+    const invUrl = C.judgeInviteUrl(h.id);
+    return `<div class="hk-stack">
+      <div class="hk-card-s hk-stack" id="judgeCfgBox">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+          <div>
+            <b>Invite Judges &amp; Configure Weighted Rubric</b>
+            <div class="hk-xs hk-muted">Invited judges sign in with their email to access the private Judge Scoring workspace.</div>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button type="button" class="hk-btn sm" id="copyJudgeInviteBtn"><i data-lucide="copy"></i>Copy Judge Portal Link</button>
+            <a class="hk-btn sm gold" href="#/judge/${esc(h.id)}"><i data-lucide="external-link"></i>Open Judge View</a>
+          </div>
+        </div>
+        <div class="hk-field">
+          <label for="judgeEmailsIn">Judge Gmail / Emails <small>comma separated</small></label>
+          <input class="hk-input" id="judgeEmailsIn" value="${esc(judgeEmailsDraft)}" placeholder="judge1@college.edu, mentor@company.com">
+        </div>
+        <div class="hk-field">
+          <label>Scoring Rubric Criteria <small>total weight: ${totalWeight}%</small></label>
+          <div class="hk-stack" style="gap:8px">
+            ${rubricDraft.map((c, idx) => `<div class="hk-rubric-row" data-rcidx="${idx}">
+              <input class="hk-input" data-rcfield="label" value="${esc(c.label)}" maxlength="60" placeholder="Criterion name">
+              <input class="hk-input" data-rcfield="weight" type="number" min="1" max="100" value="${esc(c.weight)}" title="Weight (%)" placeholder="Weight %">
+              <input class="hk-input" data-rcfield="maxScore" type="number" min="1" max="100" value="${esc(c.maxScore)}" title="Max points" placeholder="Max">
+              <button type="button" class="hk-btn icon sm ghost" data-rmcrit="${idx}" aria-label="Remove criterion" ${rubricDraft.length <= 1 ? 'disabled' : ''}><i data-lucide="trash-2"></i></button>
+            </div>`).join('')}
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+            <button type="button" class="hk-btn sm" id="addCritBtn"><i data-lucide="plus"></i>Add Criterion</button>
+            <button type="button" class="hk-btn sm primary" id="saveJudgesBtn"><i data-lucide="check"></i>Save Judges &amp; Rubric</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="hk-card-s hk-stack">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+          <div>
+            <b>Judge Scoreboard (${subs.length} projects · ${judgeScores.length} evaluations)</b>
+            <div class="hk-xs hk-muted">Apply judge weighted averages directly to project scores for Finalist/Winner ranking.</div>
+          </div>
+          ${judgeScores.length ? `<button type="button" class="hk-btn sm gold" id="applyJudgeAvgBtn"><i data-lucide="sparkles"></i>Apply Judge Averages to Project Scores</button>` : ''}
+        </div>
+        ${subs.length ? `<div class="hk-tablewrap"><table class="hk-table"><thead><tr><th>Project &amp; Team</th><th>Judge Reviews</th><th>Average Weighted Score</th><th>Current Project Score</th></tr></thead><tbody>
+          ${subs.map(s => {
+            const arr = bySub.get(s.id) || [];
+            const avg = arr.length ? Math.round(arr.reduce((sum, x) => sum + Number(x.weightedScore || 0), 0) / arr.length) : null;
+            return `<tr>
+              <td><b>${esc(s.title)}</b><div class="hk-xs hk-muted">${esc(s.teamName || s.leaderName || 'Team')}</div></td>
+              <td>${arr.length ? `<div style="display:flex;gap:6px;flex-wrap:wrap">${arr.map(x => `<span class="hk-chip" title="${esc(x.comment || '')}">${esc(x.judgeName || 'Judge')}: <b>${x.weightedScore}/100</b></span>`).join('')}</div>` : '<span class="hk-xs hk-muted">No judge reviews yet</span>'}</td>
+              <td>${avg != null ? `<span class="hk-chip gold">${avg}/100 (${arr.length})</span>` : '—'}</td>
+              <td>${s.score != null ? `<span class="hk-chip">${s.score}/100</span>` : '<span class="hk-xs hk-muted">Unscored</span>'}</td>
+            </tr>`;
+          }).join('')}
+        </tbody></table></div>` : empty('scale', 'No submitted projects yet', 'Projects will appear here once participants submit.')}
+      </div>
+    </div>`;
+  }
+
+  function openQrScannerModal(){
+    let stream = null;
+    let rafId = 0;
+    let lastCode = '', lastScanAt = 0;
+    const stopCam = () => {
+      if(rafId){ cancelAnimationFrame(rafId); rafId = 0; }
+      if(stream){ stream.getTracks().forEach(tr => tr.stop()); stream = null; }
+    };
+    const processToken = async (raw, resEl) => {
+      const parsed = C.parseCheckInToken(raw);
+      const needle = (parsed.query || '').trim().toLowerCase();
+      if(!needle){ if(resEl) resEl.innerHTML = '<span style="color:var(--hk-bad)">Enter or scan a valid check-in pass.</span>'; return; }
+      if(parsed.hid && parsed.hid !== h.id){
+        if(resEl) resEl.innerHTML = '<div class="hk-msg err"><i data-lucide="circle-x"></i><span>This QR pass belongs to a different hackathon.</span></div>';
+        icons(resEl);
+        return;
+      }
+      const match = regs.find(r =>
+        (parsed.regId && r.id === parsed.regId)
+        || (r.email || '').toLowerCase() === needle
+        || (r.teamCode || '').toLowerCase() === needle
+      );
+      if(!match){
+        if(resEl) resEl.innerHTML = `<div class="hk-msg err"><i data-lucide="search-x"></i><span>No registration found matching "${esc(raw)}".</span></div>`;
+        icons(resEl);
+        return;
+      }
+      if(match.attendanceStatus === 'checked_in'){
+        if(resEl) resEl.innerHTML = `<div class="hk-msg ok"><i data-lucide="check-circle-2"></i><span><b>${esc(match.teamName || match.name)}</b> is already checked in.</span></div>`;
+        icons(resEl);
+        return;
+      }
+      try {
+        const patch = await C.toggleCheckIn(match, S.hk || S.user, true);
+        Object.assign(match, patch);
+        if(resEl) resEl.innerHTML = `<div class="hk-msg ok"><i data-lucide="badge-check"></i><span>Checked in <b>${esc(match.teamName || match.name)}</b> (${esc(match.email)})!</span></div>`;
+        icons(resEl);
+        toast(`Checked in ${match.teamName || match.name}`);
+        paint();
+      } catch(err){
+        if(resEl) resEl.innerHTML = `<div class="hk-msg err"><i data-lucide="circle-alert"></i><span>${esc(err?.message || 'Check-in failed.')}</span></div>`;
+        icons(resEl);
+      }
+    };
+
+    modal('QR Venue Check-In', `<div class="hk-stack">
+      <video id="qrVideo" autoplay playsinline muted style="width:100%;max-height:240px;border-radius:14px;background:#0a110e;object-fit:cover"></video>
+      <div id="qrCamStat" class="hk-xs hk-muted">Starting camera scanner…</div>
+      <form id="qrManualForm" style="display:flex;gap:8px;flex-wrap:wrap">
+        <input class="hk-input" id="qrManualIn" placeholder="Paste pass token (CCO-CHK:...), team code, or email…" style="flex:1;min-width:200px">
+        <button type="submit" class="hk-btn primary sm"><i data-lucide="check"></i>Check In</button>
+      </form>
+      <div id="qrLastRes"></div>
+    </div>`, {
+      onMount(b, close){
+        const vid = $('#qrVideo', b), stat = $('#qrCamStat', b), resEl = $('#qrLastRes', b);
+        $$('[data-close]', b.closest('.hk-modal-b') || document).forEach(btn => btn.addEventListener('click', stopCam));
+        $('#qrManualForm', b).onsubmit = async ev => {
+          ev.preventDefault();
+          const val = ($('#qrManualIn', b)?.value || '').trim();
+          if(!val) return;
+          await processToken(val, resEl);
+          $('#qrManualIn', b).value = '';
+        };
+        (async () => {
+          if(!navigator.mediaDevices?.getUserMedia || typeof window.BarcodeDetector !== 'function'){
+            if(stat) stat.textContent = 'Live QR camera scanning is unavailable in this browser — enter team code, email, or pass token above.';
+            if(vid) vid.style.display = 'none';
+            return;
+          }
+          try {
+            stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+            if(!vid.isConnected){ stopCam(); return; }
+            vid.srcObject = stream;
+            const detector = new window.BarcodeDetector({ formats: ['qr_code'] });
+            if(stat) stat.textContent = 'Camera ready — hold participant QR pass in frame.';
+            const tick = async () => {
+              if(!vid.isConnected){ stopCam(); return; }
+              if(vid.readyState >= 2){
+                try {
+                  const codes = await detector.detect(vid);
+                  if(codes?.length && codes[0].rawValue){
+                    const val = codes[0].rawValue;
+                    if(val !== lastCode || Date.now() - lastScanAt > 3500){
+                      lastCode = val; lastScanAt = Date.now();
+                      await processToken(val, resEl);
+                    }
+                  }
+                } catch {}
+              }
+              rafId = requestAnimationFrame(tick);
+            };
+            rafId = requestAnimationFrame(tick);
+          } catch {
+            if(stat) stat.textContent = 'Camera permission denied or unavailable — use manual check-in above.';
+            if(vid) vid.style.display = 'none';
+          }
+        })();
+      }
+    });
+  }
+
   const updateMailerPreviewDom = () => {
     const prev = getMailerPreviewData();
     const sEl = $('#mtPrevSubj'), bEl = $('#mtPrevBody');
@@ -1615,6 +1829,8 @@ export async function manage(cx, id){
         : tab === 'subs' ? subsTab()
         : tab === 'next' ? nextTab()
         : tab === 'certs' ? certsTab()
+        : tab === 'qa' ? qaTab()
+        : tab === 'judges' ? judgesTab()
         : testTab();
     } catch(err){
       console.error('[HK Manage] Tab render error:', tab, err);
@@ -1630,15 +1846,16 @@ export async function manage(cx, id){
   const paint = () => {
     const closed = h.registrationClosed, mailed = regs.filter(r => M.isMailSent(r, null, localMail)).length;
     const issuedCount = certs.filter(c => c.status !== 'revoked').length;
+    const checkedCnt = regs.filter(r => r.attendanceStatus === 'checked_in').length;
     view.innerHTML = `<div class="hk-view"><a class="hk-btn ghost sm" href="${esc(cx.backHash || '#/host')}" style="margin-bottom:10px"><i data-lucide="arrow-left"></i>${cx.backLabel || 'Dashboard'}</a>
       <div class="hk-page-h"><div><span class="hk-eyebrow" style="color:var(--hk-gold)">Manage</span><h1>${esc(h.title)}</h1><p>${statusBadge(h.status)} <span class="hk-chip ${ph.tone}">${ph.label}</span></p></div>
         <div style="display:flex;gap:8px;flex-wrap:wrap">${cx.viewHref ? `<a class="hk-btn" href="${esc(cx.viewHref)}"><i data-lucide="eye"></i>View page</a>` : `<a class="hk-btn" href="#/h/${h.id}"><i data-lucide="eye"></i>View page</a>`}<button type="button" class="hk-btn" data-announce><i data-lucide="megaphone"></i>Announce</button><button type="button" class="hk-btn" data-csv><i data-lucide="file-spreadsheet"></i>CSV</button><button type="button" class="hk-btn primary" data-pdf><i data-lucide="file-down"></i>PDF</button></div></div>
-      <div class="hk-kpis"><div class="hk-kpi"><div class="ki"><i data-lucide="users"></i></div><strong>${regs.length}</strong><span>Registrations${h.maxParticipants ? ` / ${h.maxParticipants}` : ''}</span></div>
+      <div class="hk-kpis"><div class="hk-kpi"><div class="ki"><i data-lucide="users"></i></div><strong>${regs.length}</strong><span>Registrations${h.maxParticipants ? ` / ${h.maxParticipants}` : ''}${checkedCnt ? ` · ${checkedCnt} checked in` : ''}</span></div>
         <div class="hk-kpi g"><div class="ki"><i data-lucide="user-check"></i></div><strong>${regs.filter(r => ['shortlisted', 'selected'].includes(r.status)).length}</strong><span>Shortlisted / selected</span></div>
         <div class="hk-kpi c"><div class="ki"><i data-lucide="lightbulb"></i></div><strong>${subs.length}</strong><span>Submissions</span></div>
         <div class="hk-kpi s"><div class="ki"><i data-lucide="mail-check"></i></div><strong>${mailed}</strong><span>Teams emailed</span></div></div>
       <div class="hk-card-s" style="margin:14px 0;display:flex;gap:14px;align-items:center;flex-wrap:wrap;justify-content:space-between"><div><b>Registration is ${closed ? 'closed' : 'open'}</b><div class="hk-sm hk-muted">${h.regDeadlineMs ? 'Deadline ' + C.fmtDT(h.regDeadlineMs) + '. ' : ''}Automatic emails are <b>${h.autoEmail === false ? 'off' : 'on'}</b>.</div></div><button type="button" class="hk-btn sm ${closed ? 'primary' : ''}" data-toggle>${closed ? 'Reopen registration' : 'End registration now'}</button></div>
-      <div class="hk-tabs" role="tablist">${[['regs', 'users', `Registrations (${regs.length})`], ['subs', 'trophy', `Review Submissions (${subs.length})`], ['test', 'clipboard-check', 'Test'], ['next', 'rocket', 'Next Step & Winners'], ['mail', 'mail', `Mailer & Outreach`], ['certs', 'award', `Certificates${issuedCount ? ` (${issuedCount})` : ''}`]].map(([k, ic, l]) => `<button type="button" class="${tab === k ? 'on' : ''}" data-tab="${k}" role="tab" aria-selected="${tab === k ? 'true' : 'false'}"><i data-lucide="${ic}"></i>${l}</button>`).join('')}</div>
+      <div class="hk-tabs" role="tablist">${[['regs', 'users', `Registrations (${regs.length})`], ['subs', 'trophy', `Review Submissions (${subs.length})`], ['test', 'clipboard-check', 'Test'], ['next', 'rocket', 'Next Step & Winners'], ['mail', 'mail', `Mailer & Outreach`], ['qa', 'help-circle', `Q&A (${questionsList.length})`], ['judges', 'scale', 'Judges & Rubric'], ['certs', 'award', `Certificates${issuedCount ? ` (${issuedCount})` : ''}`]].map(([k, ic, l]) => `<button type="button" class="${tab === k ? 'on' : ''}" data-tab="${k}" role="tab" aria-selected="${tab === k ? 'true' : 'false'}"><i data-lucide="${ic}"></i>${l}</button>`).join('')}</div>
       <div id="tabBody">${renderActiveTab()}</div></div>`;
     icons();
     try { bindNextTabForms(); } catch(err){ console.error('[HK Manage] Form bind error:', err); }
@@ -1647,7 +1864,7 @@ export async function manage(cx, id){
   const redrawRows = () => {
     const b = $('#tabBody');
     if(!b) return;
-    if(['regs', 'mail', 'subs', 'test', 'next', 'certs'].includes(tab)){
+    if(['regs', 'mail', 'subs', 'test', 'next', 'certs', 'qa', 'judges'].includes(tab)){
       const k = document.activeElement?.id, pos = document.activeElement?.selectionStart;
       b.innerHTML = renderActiveTab();
       icons();
@@ -2672,6 +2889,15 @@ export async function manage(cx, id){
     if(t.id === 'certSearchIn'){ certSearch = t.value; redrawRows(); }
     if(t.id === 'cpSearch'){ certPartQ = t.value; redrawRows(); }
     if(t.dataset.cwrank){ certRankOverrides.set(t.dataset.cwrank, t.value); }
+    if(t.id === 'judgeEmailsIn'){ judgeEmailsDraft = t.value; }
+    if(t.dataset.rcfield){
+      const rowEl = t.closest('[data-rcidx]');
+      const idx = rowEl ? +rowEl.dataset.rcidx : -1;
+      if(idx >= 0 && rubricDraft[idx]){
+        const f = t.dataset.rcfield;
+        rubricDraft[idx][f] = f === 'label' ? t.value : (Number(t.value) || 0);
+      }
+    }
   };
   view.onchange = async e => {
     const t = e.target;
@@ -2695,6 +2921,7 @@ export async function manage(cx, id){
     }
     if(t.id === 'fs'){ fs = t.value; return redrawRows(); }
     if(t.id === 'fr'){ fr = t.value; return redrawRows(); }
+    if(t.id === 'fa'){ fa = t.value; return redrawRows(); }
     if(t.id === 'rs'){ regSort = t.value; return redrawRows(); }
     if(t.id === 'subRankBy'){ subRankBy = t.value; return redrawRows(); }
     if(t.id === 'subWeight'){ subWeight = t.value; return redrawRows(); }
@@ -3073,6 +3300,126 @@ export async function manage(cx, id){
     }
 
     if(t.closest('[data-csv]')) return C.csv(`${slug}-registrations.csv`, [HEAD, ...filtered().map(flat)]);
+    if(t.closest('[data-attcsv]')){
+      const attHead = ['Leader', 'Email', 'Team', 'Mode', 'College', 'Attendance Status', 'Checked In At', 'Checked In By'];
+      const attRows = filtered().map(r => [
+        r.name, r.email, r.teamName || 'Solo', r.teamMode || 'solo', r.college || '',
+        r.attendanceStatus === 'checked_in' ? 'Checked In' : 'Not Checked In',
+        r.checkedInAtMs ? C.fmtDT(r.checkedInAtMs) : '—',
+        r.checkedInByName || '—'
+      ]);
+      return C.csv(`${slug}-attendance.csv`, [attHead, ...attRows]);
+    }
+    if(t.closest('[data-qrscan]')) return openQrScannerModal();
+    const chkBtn = t.closest('[data-checkin]');
+    if(chkBtn){
+      const r = regs.find(x => x.id === chkBtn.dataset.checkin);
+      if(!r) return;
+      chkBtn.disabled = true;
+      try {
+        const nextChecked = r.attendanceStatus !== 'checked_in';
+        const patch = await C.toggleCheckIn(r, S.hk || S.user, nextChecked);
+        Object.assign(r, patch);
+        toast(nextChecked ? `Checked in ${r.teamName || r.name}` : `Removed check-in for ${r.teamName || r.name}`, nextChecked ? 'success' : 'info');
+        paint();
+      } catch(err){ toast(err.message, 'error'); chkBtn.disabled = false; }
+      return;
+    }
+    const hqOpen = t.closest('[data-hqopen]');
+    if(hqOpen){ qaReplyOpenId = qaReplyOpenId === hqOpen.dataset.hqopen ? '' : hqOpen.dataset.hqopen; return redrawRows(); }
+    if(t.closest('[data-hqcancel]')){ qaReplyOpenId = ''; return redrawRows(); }
+    const hqSave = t.closest('[data-hqsave]');
+    if(hqSave){
+      const qid = hqSave.dataset.hqsave;
+      const box = hqSave.closest('[data-hqbox]');
+      const ans = ($('[data-hqans]', box)?.value || '').trim();
+      const pinned = !!$('[data-hqpin]', box)?.checked;
+      if(!ans) return toast('Enter a reply before saving.', 'error');
+      hqSave.disabled = true;
+      try {
+        await C.answerQuestion(qid, S.user, S.hk, ans, pinned);
+        questionsList = await C.fetchQuestions(id);
+        qaReplyOpenId = '';
+        toast('Answer saved to public Q&A!');
+        paint();
+      } catch(err){ toast(err?.message || 'Could not save answer.', 'error'); hqSave.disabled = false; }
+      return;
+    }
+    const hqDel = t.closest('[data-hqdel]');
+    if(hqDel){
+      const qid = hqDel.dataset.hqdel;
+      if(!(await C.confirmModal('Delete question?', 'Remove this question from the Q&A board?', { confirmText: 'Delete', tone: 'danger', icon: 'trash-2' }))) return;
+      try {
+        await C.deleteQuestion(qid);
+        questionsList = questionsList.filter(x => x.id !== qid);
+        toast('Question removed', 'info');
+        paint();
+      } catch(err){ toast(err?.message || 'Could not delete question.', 'error'); }
+      return;
+    }
+    if(t.closest('#copyJudgeInviteBtn')){
+      const copied = await HC.copyTextSafe(C.judgeInviteUrl(h.id));
+      return toast(copied ? 'Judge portal invite link copied!' : C.judgeInviteUrl(h.id), copied ? 'success' : 'info');
+    }
+    if(t.closest('#addCritBtn')){
+      if(rubricDraft.length >= 8) return toast('Maximum 8 rubric criteria allowed.', 'error');
+      rubricDraft.push({ id: `crit_${Date.now().toString(36)}`, label: '', weight: 20, maxScore: 10 });
+      return redrawRows();
+    }
+    const rmCrit = t.closest('[data-rmcrit]');
+    if(rmCrit){
+      const idx = +rmCrit.dataset.rmcrit;
+      if(rubricDraft.length > 1){ rubricDraft.splice(idx, 1); redrawRows(); }
+      return;
+    }
+    if(t.closest('#saveJudgesBtn')){
+      const btn = t.closest('#saveJudgesBtn');
+      const emails = judgeEmailsDraft.split(/[\s,;]+/).map(x => x.trim().toLowerCase()).filter(Boolean);
+      const invalidEmail = emails.find(em => !/^\S+@\S+\.\S+$/.test(em));
+      if(invalidEmail) return toast(`Invalid judge email: ${invalidEmail}`, 'error');
+      const cleanedRubric = rubricDraft.map((c, idx) => ({
+        id: c.id || `crit_${idx + 1}`,
+        label: String(c.label || '').trim(),
+        weight: Number(c.weight) || 0,
+        maxScore: Number(c.maxScore) || 10
+      })).filter(c => c.label);
+      if(!cleanedRubric.length) return toast('Keep at least one named rubric criterion.', 'error');
+      btn.disabled = true;
+      try {
+        const patch = await C.updateHackJudges(h.id, { judgeEmails: emails, rubric: cleanedRubric });
+        h.judgeEmails = patch.judgeEmails;
+        h.rubric = patch.rubric;
+        rubricDraft = C.normalizeRubric(h.rubric).map(x => ({ ...x }));
+        judgeEmailsDraft = (h.judgeEmails || []).join(', ');
+        toast('Judges and scoring rubric saved!');
+        redrawRows();
+      } catch(err){ toast(err?.message || 'Could not save judge config.', 'error'); btn.disabled = false; }
+      return;
+    }
+    if(t.closest('#applyJudgeAvgBtn')){
+      const bySub = new Map();
+      judgeScores.forEach(js => {
+        if(!bySub.has(js.subId)) bySub.set(js.subId, []);
+        bySub.get(js.subId).push(js);
+      });
+      const updates = subs.filter(s => (bySub.get(s.id) || []).length > 0);
+      if(!updates.length) return toast('No judge reviews available to apply.', 'info');
+      const btn = t.closest('#applyJudgeAvgBtn');
+      btn.disabled = true;
+      try {
+        let count = 0;
+        for(const s of updates){
+          const arr = bySub.get(s.id);
+          const avg = Math.round(arr.reduce((sum, x) => sum + Number(x.weightedScore || 0), 0) / arr.length);
+          await C.reviewSubmission(s.id, { score: avg });
+          s.score = avg;
+          count++;
+        }
+        toast(`Applied judge averages to ${count} project${count === 1 ? '' : 's'}!`);
+        paint();
+      } catch(err){ toast(err?.message || 'Could not apply scores.', 'error'); btn.disabled = false; }
+      return;
+    }
     if(t.closest('[data-pdf]')) return pdf();
     if(t.closest('[data-share]')){ try { await navigator.clipboard.writeText(C.publicShareUrl(h.id)); toast('Public link copied'); } catch { toast('Copy failed', 'error'); } return; }
     if(t.closest('[data-test]')) return testBuilder();

@@ -1,5 +1,5 @@
 // Shared renderers: hackathon card, detail body, status badges, countdown, empty/skeleton states.
-import { esc, safeUrl, money, dateRange, fmtDT, fmtKm, phase, ago, canRegister, nextMilestone, countdownText } from './hk-core.js';
+import { esc, safeUrl, money, dateRange, fmtDT, fmtKm, phase, ago, canRegister, nextMilestone, countdownText, googleCalendarUrl } from './hk-core.js';
 
 export const MODE = { online: ['Online', 'wifi'], offline: ['In-person', 'map-pin'], hybrid: ['Hybrid', 'globe'] };
 export const STATUS = {
@@ -56,10 +56,13 @@ export function card(h, i = 0, opts = {}){
     rightBtn = `<button type="button" class="hk-btn sm" disabled>${esc(ph.label)}</button>`;
   }
   const shareBtn = `<button type="button" class="hk-btn sm share-ic" data-act="share" data-id="${esc(h.id)}" data-title="${esc(h.title)}" aria-label="Share ${esc(h.title)}" title="Share hackathon"><i data-lucide="share-2"></i></button>`;
+  const bmBtn = opts.showBookmark
+    ? `<button type="button" class="hk-bm-btn ${opts.bookmarked ? 'on' : ''}" data-act="bookmark" data-id="${esc(h.id)}" aria-label="${opts.bookmarked ? 'Remove saved hackathon' : 'Save hackathon'}" aria-pressed="${!!opts.bookmarked}" title="${opts.bookmarked ? 'Saved' : 'Save hackathon'}"><i data-lucide="${opts.bookmarked ? 'bookmark-check' : 'bookmark'}"></i></button>`
+    : '';
   return `<article class="hk-card" style="animation-delay:${Math.min(i, 12) * 45}ms">
     <div class="hk-card-media ${hasImg ? '' : 'hk-ph'}" ${pub ? `data-pub-open="${esc(h.id)}"` : `data-open="${esc(h.id)}"`} style="${mediaStyle(h)};cursor:pointer">${hasImg ? '' : esc(initials(h.title))}
       <div class="tl">${h._campus ? '<span class="hk-chip gold"><i data-lucide="graduation-cap"></i>Your campus</span>' : ''}<span class="hk-chip"><i data-lucide="${mi}"></i>${ml}</span></div>
-      <div class="tr">${ph.key !== 'open' ? `<span class="hk-chip ${ph.tone}">${ph.label}</span>` : ''}</div>
+      <div class="tr">${ph.key !== 'open' ? `<span class="hk-chip ${ph.tone}">${ph.label}</span>` : ''}${bmBtn}</div>
     </div>
     <div class="hk-card-body">
       <div class="hk-card-host">${h.hostVerified ? '<i data-lucide="badge-check"></i>' : ''}<span>${esc(h.brandName || h.hostName || 'Host')}</span></div>
@@ -139,7 +142,20 @@ export function formatProse(text = ''){
   return out.join('');
 }
 
-export function detailBody(h){
+export function isWinnerRevealOpen(h, now = Date.now()){
+  const wr = h?.submission?.winnerReveal || {};
+  return !!(wr.announced && (!wr.revealAtMs || now >= wr.revealAtMs));
+}
+
+export function calendarButtonsHtml(h){
+  if(!h?.id) return '';
+  return `<div class="hk-cal-row">
+    <a class="hk-btn sm" href="${esc(googleCalendarUrl(h))}" target="_blank" rel="noopener noreferrer"><i data-lucide="calendar-plus"></i>Google Calendar</a>
+    <button type="button" class="hk-btn sm" data-act="dl-ics" data-id="${esc(h.id)}"><i data-lucide="download"></i>.ics File</button>
+  </div>`;
+}
+
+export function detailBody(h, opts = {}){
   const tags = (h.tags || []).map(t => `<span class="hk-chip neutral">#${esc(t)}</span>`).join('');
   const tracks = (h.tracks || []).filter(t => t.title).map(t => `<div class="hk-card-s" style="padding:16px"><b>${esc(t.title)}</b><div class="hk-sm hk-muted hk-prose">${formatProse(t.desc || '')}</div></div>`).join('');
   const sched = (h.schedule || []).filter(s => s.title).map(s => `<div class="hk-tl-i"><b>${esc(s.title)}</b><span>${esc(s.when || '')}</span></div>`).join('');
@@ -155,15 +171,21 @@ export function detailBody(h){
       <img src="${esc(orgPhoto)}" alt="${esc(orgName)}" onerror="this.src='icon.png'">
       <div><small>Organised by</small><b>${esc(orgName)}${h.hostVerified ? ' · verified host' : ''}</b>${orgSub ? `<span>${esc(orgSub)}</span>` : ''}</div>
     </div>`;
+  const showTeammates = !!opts.showTeammates;
+  const showQa = opts.showQa !== false;
+  const showGallery = opts.showGallery ?? isWinnerRevealOpen(h);
   return `<div class="hk-tabs" data-tabs>
-      <button class="on" data-tab="about">About</button>${sched ? '<button data-tab="schedule">Schedule</button>' : ''}${(prz || h.perks) ? '<button data-tab="prizes">Prizes</button>' : ''}<button data-tab="rules">Rules</button>${faqs ? '<button data-tab="faq">FAQ</button>' : ''}
+      <button class="on" data-tab="about">About</button>${sched ? '<button data-tab="schedule">Schedule</button>' : ''}${(prz || h.perks) ? '<button data-tab="prizes">Prizes</button>' : ''}<button data-tab="rules">Rules</button>${faqs ? '<button data-tab="faq">FAQ</button>' : ''}${showTeammates ? '<button data-tab="teammates">Find Teammates</button>' : ''}${showQa ? '<button data-tab="qa">Q&amp;A</button>' : ''}${showGallery ? '<button data-tab="gallery">Project Gallery</button>' : ''}
     </div>
     <div data-panel="about" class="hk-stack"><div class="hk-prose">${formatProse(h.description || '')}</div>${tags ? `<div style="display:flex;gap:7px;flex-wrap:wrap">${tags}</div>` : ''}${tracks ? `<h3 style="margin-top:8px">Tracks & themes</h3><div class="hk-grid2">${tracks}</div>` : ''}${h.announcement ? `<div class="hk-banner"><i data-lucide="megaphone"></i><div class="grow"><b>Latest update</b><div class="hk-sm hk-muted">${esc(h.announcement)}</div></div></div>` : ''}${orgStrip}</div>
     <div data-panel="schedule" class="hk-hidden"><div class="hk-tl">${sched}</div></div>
     <div data-panel="prizes" class="hk-hidden hk-stack">${prz ? `<div class="hk-prizes">${prz}</div>` : ''}${h.perks ? `<div class="hk-card-s"><b>Perks</b><div class="hk-prose hk-sm">${formatProse(h.perks)}</div></div>` : ''}</div>
     <div data-panel="rules" class="hk-hidden hk-stack">${h.eligibility ? `<div class="hk-card-s"><b>Eligibility</b><div class="hk-prose hk-sm">${formatProse(h.eligibility)}</div></div>` : ''}<div class="hk-card-s"><b>Rules</b><div class="hk-prose hk-sm">${formatProse(h.rules || 'Rules will be shared by the organisers.')}</div></div>
       ${orgStrip}</div>
-    <div data-panel="faq" class="hk-hidden hk-faq" style="max-width:none">${faqs}</div>`;
+    <div data-panel="faq" class="hk-hidden hk-faq" style="max-width:none">${faqs}</div>
+    ${showTeammates ? '<div data-panel="teammates" class="hk-hidden hk-stack" id="hkTeammatesPanel"></div>' : ''}
+    ${showQa ? '<div data-panel="qa" class="hk-hidden hk-stack" id="hkQaPanel"></div>' : ''}
+    ${showGallery ? '<div data-panel="gallery" class="hk-hidden hk-stack" id="hkGalleryPanel"></div>' : ''}`;
 }
 
 export function detailHeader(h){
