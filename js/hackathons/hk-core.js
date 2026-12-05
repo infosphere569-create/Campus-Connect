@@ -366,12 +366,22 @@ export function saveLocation(g){ try { localStorage.setItem(GEO_KEY, JSON.string
 export function locateGps(){
   return new Promise((res, rej) => {
     if(!navigator.geolocation) return rej(new Error('Location is not supported on this device.'));
-    navigator.geolocation.getCurrentPosition(async pos => {
+    const onOk = async pos => {
       const p = { lat: pos.coords.latitude, lng: pos.coords.longitude, accuracy: pos.coords.accuracy };
       const place = await reverseGeocode(p);
       res(saveLocation({ ...p, ...place, source: 'gps' }));
-    }, err => rej(new Error(err.code === 1 ? 'Location permission denied. Please allow location access in your browser settings (click the lock/site settings icon in your address bar), or pick your city manually below.' : 'Could not detect your location. Please pick your city manually.')),
-    { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 });
+    };
+    const onErr = err => {
+      if(err?.code === 1){
+        return rej(new Error('Location permission denied. Tap Allow when prompted or enable Location in browser site settings.'));
+      }
+      navigator.geolocation.getCurrentPosition(
+        onOk,
+        err2 => rej(new Error(err2?.code === 1 ? 'Location permission denied. Tap Allow when prompted or enable Location in browser site settings.' : 'Could not detect your location. Please pick your city manually.')),
+        { enableHighAccuracy: false, timeout: 10000, maximumAge: 60000 }
+      );
+    };
+    navigator.geolocation.getCurrentPosition(onOk, onErr, { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 });
   });
 }
 export const locateCity = name => { const c = findCity(name); return c ? saveLocation({ lat: c.lat, lng: c.lng, city: c.city, state: c.state, source: 'manual' }) : null; };
@@ -2743,6 +2753,13 @@ export async function updateHackVolunteers(hid, { volunteers, volunteerEmails, v
   if(typeof volunteersPortalClosed === 'boolean') patch.volunteersPortalClosed = volunteersPortalClosed;
   await FS.updateDoc(FS.doc(db, 'hkHackathons', hid), patch);
   return patch;
+}
+
+export async function patchHackathon(hid, patch = {}){
+  if(!hid) throw new Error('Missing hackathon ID.');
+  const next = { ...patch, updatedAtMs: Date.now(), updatedAt: FS.serverTimestamp() };
+  await FS.updateDoc(FS.doc(db, 'hkHackathons', hid), next);
+  return next;
 }
 
 export async function claimJudgeAccess(hid, user, token = ''){

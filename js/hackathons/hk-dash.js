@@ -1482,6 +1482,14 @@ export async function dash(cx, hid, opts = {}){
       const holderName = passHolder.name || reg.name || 'Participant';
       const teamLabel = reg.teamMode === 'solo' ? 'Solo Entry' : (reg.teamName || 'Team');
       const venueLabel = h.mode === 'online' ? 'Online Virtual Event' : ([h.venue, h.city].filter(Boolean).join(', ') || 'Campus Venue');
+      const gwMemMap = reg.checkedInMembers && typeof reg.checkedInMembers === 'object' ? reg.checkedInMembers : {};
+      const gwUsedArr = Array.isArray(reg.usedQrTokens) ? reg.usedQrTokens : [];
+      const gwAllChecked = membersAll.length > 0 && membersAll.every(m => C.isMemberCheckedIn(reg, m.key));
+      const gwUsed = !!(
+        gwUsedArr.includes(chkPayload)
+        || (activePassKey === 'team' ? gwAllChecked : gwMemMap[activePassKey]?.checkedInAtMs)
+        || (reg.attendanceStatus === 'checked_in' && !Object.keys(gwMemMap).length)
+      );
 
       const origHtml = gwBtn.innerHTML;
       if(gwBtn.tagName === 'BUTTON'){
@@ -1490,7 +1498,26 @@ export async function dash(cx, hid, opts = {}){
       }
 
       try {
-        const qrUrl = await HC.makeQrDataUrl(chkPayload);
+        const walletPromise = fetch('/api/wallet-pass', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            hackathonId: h.id,
+            title: h.title,
+            holderName,
+            teamLabel,
+            venueLabel,
+            token: chkPayload,
+            passKey: `${reg.id || S.user.uid}_${activePassKey}`,
+            startMs: C.toMs(h.startMs),
+            used: gwUsed
+          })
+        }).then(r => r.ok ? r.json() : null).catch(() => null);
+
+        const [qrUrl, walletRes] = await Promise.all([
+          HC.makeQrDataUrl(chkPayload),
+          walletPromise
+        ]);
         const walletCardUrl = await generateWalletPassCard(qrUrl, {
           title: h.title,
           holderName,
@@ -1499,6 +1526,7 @@ export async function dash(cx, hid, opts = {}){
           dateLabel: C.fmtDT(h.startMs),
           token: chkPayload
         });
+        const directSaveUrl = walletRes?.saveUrl || '';
 
         const modalEl = document.createElement('div');
         modalEl.className = 'hk-modal-overlay';
@@ -1520,24 +1548,28 @@ export async function dash(cx, hid, opts = {}){
                 <img src="${esc(walletCardUrl || qrUrl)}" alt="Google Wallet Pass Card" style="width:100%;max-width:320px;height:auto;border-radius:10px;display:block;margin:0 auto">
               </div>
             </div>
-            <div class="hk-msg ok" style="margin-bottom:12px;font-size:0.8rem;padding:8px 12px">
-              <i data-lucide="check-circle-2"></i>
-              <span><b>Auto-Filled Pass:</b> Verified event, participant, and single-use gate token are pre-loaded.</span>
+            <div class="hk-msg ${gwUsed ? 'warn' : 'ok'}" style="margin-bottom:12px;font-size:0.8rem;padding:8px 12px">
+              <i data-lucide="${gwUsed ? 'badge-check' : 'check-circle-2'}"></i>
+              <span>${gwUsed
+                ? '<b>Pass Already Scanned:</b> Attendance for this pass has already been verified.'
+                : (directSaveUrl
+                  ? '<b>Ready for Google Wallet:</b> Click Save below to add this QR pass directly to Google Wallet.'
+                  : '<b>Wallet Pass Ready:</b> Downloads your QR pass card and opens Google Wallet (Add → Photo) so you can store it offline.')}</span>
             </div>
             <div class="hk-kv-grid" style="margin-bottom:14px;background:rgba(0,0,0,0.22);padding:10px;border-radius:10px">
               <div class="hk-kv-item"><small>Pass Holder</small><b>${esc(holderName)}</b></div>
               <div class="hk-kv-item"><small>Entry / Team</small><b>${esc(teamLabel)}</b></div>
               <div class="hk-kv-item"><small>Date &amp; Time</small><b>${esc(C.fmtDT(h.startMs))}</b></div>
-              <div class="hk-kv-item"><small>Attendance Gate</small><b>Next Round Check-In</b></div>
+              <div class="hk-kv-item"><small>Pass Status</small><b>${gwUsed ? 'Scanned ✓' : 'Ready for Check-In'}</b></div>
             </div>
             <div style="text-align:center;margin-bottom:14px">
               <small class="hk-muted" style="display:block;margin-bottom:2px">Single-Use Security Token</small>
               <code class="hk-xs" style="word-break:break-all;user-select:all;background:rgba(255,255,255,0.06);padding:4px 8px;border-radius:6px;display:inline-block">${esc(chkPayload)}</code>
             </div>
             <div style="display:grid;gap:8px">
-              <a class="hk-btn primary block" id="openWalletDirectly" href="https://wallet.google.com/" target="_blank" rel="noopener noreferrer" style="background:#1a73e8;border-color:#1a73e8;color:#fff;text-decoration:none;display:flex;align-items:center;justify-content:center;gap:8px;font-weight:600;padding:10px 14px">
+              <a class="hk-btn primary block" id="openWalletDirectly" href="${esc(directSaveUrl || 'https://wallet.google.com/')}" target="_blank" rel="noopener noreferrer" style="background:#1a73e8;border-color:#1a73e8;color:#fff;text-decoration:none;display:flex;align-items:center;justify-content:center;gap:8px;font-weight:600;padding:10px 14px">
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none"><path d="M21 7.28V5c0-1.1-.9-2-2-2H5c-1.11 0-2 .9-2 2v14c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2v-2.28c.59-.35 1-.98 1-1.72V9c0-.74-.41-1.37-1-1.72zM20 9v6h-7V9h7zM5 5h14v2H5V5zm0 14V9h6v2H9c-.55 0-1 .45-1 1s.45 1 1 1h2v6H5z" fill="#fff"/></svg>
-                <span>Open in Google Wallet &amp; Auto-Fill Pass</span>
+                <span>${directSaveUrl ? 'Add Directly to Google Wallet' : 'Open Google Wallet & Save Pass Card'}</span>
               </a>
               <button type="button" class="hk-btn block" id="autoTransferBtn" style="display:flex;align-items:center;justify-content:center;gap:8px">
                 <i data-lucide="share-2"></i><span>Auto Transfer QR Pass</span>
@@ -1568,15 +1600,17 @@ export async function dash(cx, hid, opts = {}){
               navigator.clipboard.writeText(passSummary).catch(() => {});
             }
           } catch {}
-          try {
-            const a = document.createElement('a');
-            a.href = walletCardUrl || qrUrl;
-            a.download = `google-wallet-pass-${h.id}-${activePassKey}.png`;
-            document.body.appendChild(a);
-            a.click();
-            a.remove();
-          } catch {}
-          toast('Google Wallet opened! Digital pass card downloaded & details copied.', 'success');
+          if(!directSaveUrl){
+            try {
+              const a = document.createElement('a');
+              a.href = walletCardUrl || qrUrl;
+              a.download = `google-wallet-pass-${h.id}-${activePassKey}.png`;
+              document.body.appendChild(a);
+              a.click();
+              a.remove();
+            } catch {}
+          }
+          toast(directSaveUrl ? 'Opening Google Wallet pass save link…' : 'Pass PNG downloaded — tap Add → Photo in Google Wallet.', 'success');
         };
 
         modalEl.querySelector('#autoTransferBtn').onclick = async () => {

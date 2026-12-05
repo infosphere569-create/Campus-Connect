@@ -1,6 +1,7 @@
 import express from 'express';
 import fs from 'fs';
 import path from 'path';
+import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI } from "@google/genai";
 
@@ -96,6 +97,99 @@ app.post('/api/:fnName(hkStartTest|hkSubmitTest)', async (req, res) => {
   } finally {
     clearTimeout(timeout);
   }
+});
+
+// Google Wallet Event Ticket Pass builder & optional RS256 JWT signer
+function base64UrlEncode(input) {
+  return Buffer.from(input)
+    .toString('base64')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/g, '');
+}
+
+app.post('/api/wallet-pass', (req, res) => {
+  const b = req.body && typeof req.body === 'object' ? req.body : {};
+  const hackathonId = String(b.hackathonId || '').trim().slice(0, 80);
+  const title = String(b.title || 'Hackathon Event').trim().slice(0, 120);
+  const holderName = String(b.holderName || 'Participant').trim().slice(0, 100);
+  const teamLabel = String(b.teamLabel || 'Entry').trim().slice(0, 100);
+  const venueLabel = String(b.venueLabel || 'Campus Venue').trim().slice(0, 160);
+  const token = String(b.token || '').trim().slice(0, 240);
+  const passKey = String(b.passKey || 'pass').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 60);
+  const startMs = Number(b.startMs) || 0;
+  const used = Boolean(b.used);
+
+  if (!hackathonId || !token) {
+    return res.status(400).json({ error: 'Missing hackathonId or pass token.' });
+  }
+
+  const issuerId = String(process.env.GOOGLE_WALLET_ISSUER_ID || '').trim();
+  const clientEmail = String(process.env.GOOGLE_WALLET_CLIENT_EMAIL || '').trim();
+  const privateKey = String(process.env.GOOGLE_WALLET_PRIVATE_KEY || '').replace(/\\n/g, '\n').trim();
+  const safeIssuer = issuerId || '3388000000000000000';
+  const classId = `${safeIssuer}.cco_hk_${hackathonId.replace(/[^a-zA-Z0-9_.-]/g, '_')}`;
+  const objectId = `${safeIssuer}.cco_pass_${hackathonId.replace(/[^a-zA-Z0-9_.-]/g, '_')}_${passKey}`;
+
+  const eventTicketClass = {
+    id: classId,
+    issuerName: 'Campus Connect One',
+    eventName: { defaultValue: { language: 'en-US', value: title } },
+    venue: {
+      name: { defaultValue: { language: 'en-US', value: venueLabel } },
+      address: { defaultValue: { language: 'en-US', value: venueLabel } }
+    },
+    ...(startMs > 0 ? { dateTime: { start: new Date(startMs).toISOString() } } : {}),
+    reviewStatus: 'UNDER_REVIEW'
+  };
+
+  const eventTicketObject = {
+    id: objectId,
+    classId,
+    state: used ? 'COMPLETED' : 'ACTIVE',
+    ticketHolderName: holderName,
+    ticketNumber: token,
+    seatInfo: {
+      section: { defaultValue: { language: 'en-US', value: teamLabel } }
+    },
+    barcode: {
+      type: 'QR_CODE',
+      value: token,
+      alternateText: token
+    }
+  };
+
+  if (issuerId && clientEmail && privateKey.includes('BEGIN')) {
+    try {
+      const origin = String(req.get('origin') || '').trim();
+      const claims = {
+        iss: clientEmail,
+        aud: 'google',
+        typ: 'savetowallet',
+        iat: Math.floor(Date.now() / 1000),
+        ...(origin ? { origins: [origin] } : {}),
+        payload: {
+          eventTicketClasses: [eventTicketClass],
+          eventTicketObjects: [eventTicketObject]
+        }
+      };
+      const headerB64 = base64UrlEncode(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
+      const payloadB64 = base64UrlEncode(JSON.stringify(claims));
+      const signingInput = `${headerB64}.${payloadB64}`;
+      const signer = crypto.createSign('RSA-SHA256');
+      signer.update(signingInput);
+      const sigB64 = signer.sign(privateKey, 'base64')
+        .replace(/\+/g, '-')
+        .replace(/\//g, '_')
+        .replace(/=+$/g, '');
+      const saveUrl = `https://pay.google.com/gp/v/save/${signingInput}.${sigB64}`;
+      return res.json({ configured: true, saveUrl, passObject: eventTicketObject });
+    } catch (err) {
+      console.error('[Google Wallet JWT Error]:', err?.message || err);
+    }
+  }
+
+  return res.json({ configured: false, saveUrl: null, passObject: eventTicketObject });
 });
 
 // Gemini Chat API Proxy

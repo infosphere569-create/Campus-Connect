@@ -787,15 +787,6 @@ export async function createQrScanner(videoEl, { onScan, onStatus, onError, faci
   if (typeof window.BarcodeDetector === 'function') {
     try { detector = new window.BarcodeDetector({ formats: ['qr_code'] }); } catch { detector = null; }
   }
-  await ensureJsQr().catch(() => {});
-  const hasJsQr = typeof window.jsQR === 'function';
-
-  if (!detector && !hasJsQr) {
-    const err = new Error('QR decoding engine unavailable.');
-    onStatus?.('QR scanner engine unavailable — use manual entry below.');
-    onError?.(err);
-    return { stop, setPaused: () => {}, isRunning: () => false };
-  }
 
   const canvas = document.createElement('canvas');
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
@@ -810,7 +801,11 @@ export async function createQrScanner(videoEl, { onScan, onStatus, onError, faci
         video: { facingMode: { ideal: facing }, width: { ideal: 1280 }, height: { ideal: 720 } },
         audio: false
       });
-    } catch {
+    } catch (firstErr) {
+      const name = String(firstErr?.name || '');
+      if (name === 'NotAllowedError' || name === 'PermissionDeniedError' || name === 'SecurityError') {
+        throw firstErr;
+      }
       stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
     }
     if (!active || !videoEl?.isConnected) {
@@ -822,12 +817,29 @@ export async function createQrScanner(videoEl, { onScan, onStatus, onError, faci
     return true;
   };
 
+  onStatus?.('Requesting camera permission — tap Allow when prompted…');
   try {
     const started = await startStream(curFacing);
     if (!started) return { stop, setPaused: () => {}, isRunning: () => false };
   } catch (err) {
-    onStatus?.('Camera permission denied or no camera found — enter token manually below.');
-    onError?.(err);
+    const isPermDenied = ['NotAllowedError', 'PermissionDeniedError', 'SecurityError'].includes(err?.name || '') || /denied|permission/i.test(err?.message || '');
+    const statusMsg = isPermDenied
+      ? 'Camera permission needed — tap "Allow Camera" to grant access.'
+      : 'No camera available — enter pass token manually below.';
+    onStatus?.(statusMsg, { permissionDenied: isPermDenied, error: err });
+    if (err && typeof err === 'object') err.permissionDenied = isPermDenied;
+    onError?.(statusMsg, err);
+    return { stop, setPaused: () => {}, isRunning: () => false };
+  }
+
+  await ensureJsQr().catch(() => {});
+  const hasJsQr = typeof window.jsQR === 'function';
+
+  if (!detector && !hasJsQr) {
+    stop();
+    const err = new Error('QR decoding engine unavailable.');
+    onStatus?.('QR scanner engine unavailable — use manual entry below.');
+    onError?.('QR scanner engine unavailable — use manual entry below.', err);
     return { stop, setPaused: () => {}, isRunning: () => false };
   }
 

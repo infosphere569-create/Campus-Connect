@@ -1932,7 +1932,10 @@ export async function manage(cx, id){
         <video id="qrVideo" autoplay playsinline muted></video>
         <div class="hk-scan-reticle" aria-hidden="true"></div>
       </div>
-      <div id="qrCamStat" class="hk-xs hk-muted">Starting camera scanner…</div>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+        <div id="qrCamStat" class="hk-xs hk-muted">Requesting camera permission…</div>
+        <button type="button" class="hk-btn sm primary" id="qrCamAllowBtn"><i data-lucide="camera"></i>Allow / Retry Camera</button>
+      </div>
       <form id="qrManualForm" style="display:flex;gap:8px;flex-wrap:wrap">
         <input class="hk-input" id="qrManualIn" placeholder="Paste pass token (CCO-ATT:...), team code, or email…" style="flex:1;min-width:200px">
         <button type="submit" class="hk-btn primary sm"><i data-lucide="check"></i>Check In</button>
@@ -1940,7 +1943,7 @@ export async function manage(cx, id){
       <div id="qrLastRes"></div>
     </div>`, {
       onMount(b){
-        const vid = $('#qrVideo', b), stat = $('#qrCamStat', b), resEl = $('#qrLastRes', b);
+        const vid = $('#qrVideo', b), stat = $('#qrCamStat', b), resEl = $('#qrLastRes', b), allowBtn = $('#qrCamAllowBtn', b);
         const modalWrap = b.closest('.hk-modal-b');
         $$('[data-x]', modalWrap || document).forEach(btn => btn.addEventListener('click', stopCam));
         modalWrap?.addEventListener('mousedown', ev => { if(ev.target === modalWrap) stopCam(); });
@@ -1951,11 +1954,25 @@ export async function manage(cx, id){
           await processToken(val, resEl);
           $('#qrManualIn', b).value = '';
         };
-        HC.createQrScanner(vid, {
-          onStatus: txt => { if(stat) stat.textContent = txt; },
-          onError: txt => { if(stat) stat.textContent = txt; },
-          onScan: val => processToken(val, resEl)
-        }).then(sc => { scanner = sc; });
+        const launchCam = () => {
+          stopCam();
+          HC.createQrScanner(vid, {
+            onStatus: txt => {
+              if(stat) stat.textContent = txt;
+              if(allowBtn && /Camera ready/i.test(txt)) allowBtn.style.display = 'none';
+            },
+            onError: txt => {
+              if(stat) stat.textContent = typeof txt === 'string' ? txt : (txt?.message || 'Camera permission needed.');
+              if(allowBtn) allowBtn.style.display = '';
+            },
+            onScan: val => processToken(val, resEl)
+          }).then(sc => {
+            scanner = sc;
+            if(allowBtn && sc?.isRunning?.()) allowBtn.style.display = 'none';
+          });
+        };
+        if(allowBtn) allowBtn.onclick = launchCam;
+        launchCam();
       }
     });
   }

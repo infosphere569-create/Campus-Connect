@@ -256,14 +256,32 @@ function stopScanner(){
   }
 }
 
+function renderCamPromptOverlay(show, msg = 'Allow camera access to scan QR passes'){
+  const frame = $('#volScanFrame', root);
+  if(!frame) return;
+  frame.querySelector('.hk-cam-prompt')?.remove();
+  if(!show) return;
+  const ov = document.createElement('div');
+  ov.className = 'hk-cam-prompt';
+  ov.style.cssText = 'position:absolute;inset:0;display:grid;place-items:center;padding:16px;text-align:center;background:rgba(10,12,18,0.82);backdrop-filter:blur(4px);z-index:4';
+  ov.innerHTML = `<div style="display:grid;gap:10px;justify-items:center;max-width:280px">
+    <i data-lucide="camera" style="width:32px;height:32px;color:var(--hk-p)"></i>
+    <b style="color:#fff;font-size:.95rem">${esc(msg)}</b>
+    <button type="button" class="hk-btn sm primary" id="volCamAllowBtn"><i data-lucide="shield-check"></i>Allow Camera</button>
+  </div>`;
+  frame.appendChild(ov);
+  icons(ov);
+}
+
 async function startScanner(){
   if(!S.isHost && C.isVolunteerPortalClosed(S.h)){
-    return toast('Volunteer check-in is closed by the organiser.', 'error');
+    return toast('Volunteer Portal Closed', 'error');
   }
   const videoEl = $('#volQrVideo', root);
   if(!videoEl) return;
   stopScanner();
-  S.camStatus = 'Starting camera scanner…';
+  renderCamPromptOverlay(false);
+  S.camStatus = 'Requesting camera permission…';
   updateCamUi();
   S.scanner = await HC.createQrScanner(videoEl, {
     facingMode: S.facingMode,
@@ -272,15 +290,20 @@ async function startScanner(){
       const el = $('#volCamStat', root);
       if(el) el.textContent = txt;
     },
-    onError: txt => {
-      S.camStatus = txt;
+    onError: (txt, err) => {
+      const msg = typeof txt === 'string' ? txt : (txt?.message || 'Camera permission needed — tap Allow Camera.');
+      S.camStatus = msg;
       const el = $('#volCamStat', root);
-      if(el) el.textContent = txt;
+      if(el) el.textContent = msg;
+      renderCamPromptOverlay(true, err?.permissionDenied ? 'Tap Allow Camera to scan QR passes' : 'Camera unavailable — tap to retry');
     },
     onScan: async rawValue => {
       await handleCheckInToken(rawValue);
     }
   });
+  if(S.scanner?.isRunning?.()){
+    renderCamPromptOverlay(false);
+  }
   updateCamUi();
 }
 
@@ -289,7 +312,7 @@ function updateCamUi(){
   const stEl = $('#volCamStat', root);
   if(btn){
     const on = S.scanner?.isRunning?.();
-    btn.innerHTML = `<i data-lucide="${on ? 'pause' : 'camera'}"></i>${on ? 'Pause Camera' : 'Start Camera'}`;
+    btn.innerHTML = `<i data-lucide="${on ? 'pause' : 'camera'}"></i>${on ? 'Pause Camera' : 'Allow / Start Camera'}`;
     icons(btn);
   }
   if(stEl) stEl.textContent = S.camStatus;
@@ -505,17 +528,16 @@ function renderWorkspace(){
 
   const closedBanner = closed ? `<div class="hk-msg err" style="margin-bottom:14px">
     <i data-lucide="lock"></i>
-    <div><b>Volunteer Portal Closed</b><div class="hk-xs">Attendance scanning has been closed by the host. Previous verified records remain visible read-only.</div></div>
-  </div>` : (S.isHost && closedForVolunteers ? `<div class="hk-card-s" style="margin-bottom:14px;background:color-mix(in srgb,var(--hk-gold) 12%,var(--hk-surface2));border-color:color-mix(in srgb,var(--hk-gold) 35%,var(--hk-line));padding:12px 14px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
-    <div style="display:flex;align-items:center;gap:10px">
-      <i data-lucide="shield-check" style="color:var(--hk-gold)"></i>
-      <div>
-        <b>Host Desk Override Active</b>
-        <div class="hk-xs hk-muted">Volunteer scanning is closed for regular volunteers${C.isWinnersAnnounced(S.h) ? ' (Winners Announced)' : ''}, but as the organiser you have full live scanning and check-in access.</div>
-      </div>
-    </div>
-    <div style="display:flex;gap:8px">
-      <button type="button" class="hk-btn sm gold" id="hostToggleVolBtn"><i data-lucide="${S.h.volunteersPortalClosed ? 'unlock' : 'lock'}"></i>${S.h.volunteersPortalClosed ? 'Reopen for Volunteers' : 'Close for Volunteers'}</button>
+    <b>Volunteer Portal Closed</b>
+  </div>` : (S.isHost ? `<div class="hk-card-s" style="margin-bottom:14px;padding:10px 14px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+    <span style="display:inline-flex;align-items:center;gap:8px;font-weight:700">
+      <i data-lucide="${closedForVolunteers ? 'lock' : 'radio'}" style="width:16px;height:16px;color:${closedForVolunteers ? 'var(--hk-gold)' : 'var(--hk-p)'}"></i>
+      ${closedForVolunteers ? 'Closed for Volunteers' : 'Open for Volunteers'}
+    </span>
+    <div style="display:flex;gap:8px;align-items:center">
+      ${C.isWinnersAnnounced(S.h) && !S.h.volunteersPortalClosed
+        ? `<span class="hk-chip neutral">Winners Announced</span>`
+        : `<button type="button" class="hk-btn sm ${S.h.volunteersPortalClosed ? 'primary' : 'danger'}" id="hostToggleVolBtn"><i data-lucide="${S.h.volunteersPortalClosed ? 'unlock' : 'lock'}"></i>${S.h.volunteersPortalClosed ? 'Reopen for Volunteers' : 'Close for Volunteers'}</button>`}
     </div>
   </div>` : '');
 
@@ -613,7 +635,14 @@ function renderWorkspace(){
   icons(view);
   bindWorkspaceEvents();
   if(!closed && !S.scanner?.isRunning?.()){
-    startScanner();
+    renderCamPromptOverlay(true, 'Tap Allow Camera to scan QR passes');
+    if(navigator.permissions?.query){
+      navigator.permissions.query({ name: 'camera' }).then(perm => {
+        if(perm.state === 'granted' && !S.scanner?.isRunning?.()){
+          startScanner();
+        }
+      }).catch(() => {});
+    }
   } else {
     updateCamUi();
   }
@@ -664,10 +693,14 @@ function bindWorkspaceEvents(){
       $$('[data-vfilt]', root).forEach(x => x.classList.toggle('on', x.dataset.vfilt === S.filterAtt));
       return;
     }
+    if(e.target.closest('#volCamAllowBtn')){
+      await startScanner();
+      return;
+    }
     if(e.target.closest('#volCamToggleBtn')){
       if(S.scanner?.isRunning?.()){
         stopScanner();
-        S.camStatus = 'Camera paused — tap Start Camera to resume.';
+        S.camStatus = 'Camera paused — tap Allow / Start Camera to resume.';
         updateCamUi();
       } else {
         await startScanner();
@@ -689,9 +722,9 @@ function bindWorkspaceEvents(){
       htv.disabled = true;
       try {
         const nextClosed = !S.h.volunteersPortalClosed;
-        await C.patchHackathon(S.h.id, { volunteersPortalClosed: nextClosed });
-        S.h.volunteersPortalClosed = nextClosed;
-        toast(nextClosed ? 'Volunteer portal closed for regular volunteers.' : 'Volunteer portal reopened for regular volunteers!', 'success');
+        const patch = await C.updateHackVolunteers(S.h.id, { volunteersPortalClosed: nextClosed });
+        Object.assign(S.h, patch, { volunteersPortalClosed: nextClosed });
+        toast(nextClosed ? 'Closed for volunteers.' : 'Reopened for volunteers!', nextClosed ? 'info' : 'success');
         renderWorkspace();
       } catch(err){
         toast(err?.message || 'Could not update volunteer portal status.', 'error');
