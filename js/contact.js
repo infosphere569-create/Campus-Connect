@@ -118,7 +118,13 @@ export async function handleContactSubmit(form) {
     }, 300);
   } catch (err) {
     console.error('[Contact] Submission error:', err);
-    toast(err.message || 'Something went wrong. Please try again.', 'error');
+    const code = String(err?.code || '');
+    const msg = String(err?.message || '');
+    const friendly =
+      code === 'functions/internal' || msg === 'internal' || /network|fetch|unavailable/i.test(msg)
+        ? 'Support form service is temporarily unreachable. Please email support@campusconnectone.online directly.'
+        : (msg || 'Something went wrong. Please try again.');
+    toast(friendly, 'error');
     if (submitBtn) {
       submitBtn.disabled = false;
       submitBtn.innerHTML = originalBtnHtml;

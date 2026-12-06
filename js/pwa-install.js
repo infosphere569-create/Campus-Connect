@@ -231,12 +231,16 @@ document.addEventListener('click', (e) => {
 });
 
 window.addEventListener('beforeinstallprompt', (e) => {
+  const hasInstallTrigger = Boolean(document.getElementById('heroInstallBtn'));
+  const canShowBanner = !alreadyInstalled() && shownCount() < SHOW_LIMIT && !inCooldown() && !document.querySelector('[data-pwa-install-banner]');
+
+  if (!hasInstallTrigger && !canShowBanner) return;
+
   e.preventDefault();
   deferredPrompt = e;
   syncInstallUI();
 
-  if (alreadyInstalled() || shownCount() >= SHOW_LIMIT || inCooldown()) return;
-  if (!document.querySelector('[data-pwa-install-banner]')) {
+  if (canShowBanner) {
     localStorage.setItem(COUNT_KEY, String(shownCount() + 1));
     buildBanner();
   }

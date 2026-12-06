@@ -3,8 +3,6 @@ import { getAuth } from 'https://www.gstatic.com/firebasejs/12.2.1/firebase-auth
 import {
   initializeFirestore,
   getFirestore,
-  persistentLocalCache,
-  persistentMultipleTabManager,
   memoryLocalCache,
   enableNetwork,
   disableNetwork
@@ -51,23 +49,27 @@ if (typeof window !== 'undefined' && !window.__ccFirestoreConsolePatched) {
   };
 }
 
+// Clear any previously corrupted Firestore 12.2.1 IndexedDB target cache without touching auth storage
+if (typeof window !== 'undefined' && window.indexedDB?.databases) {
+  window.indexedDB.databases().then((dbs) => {
+    (dbs || []).forEach((info) => {
+      if (info?.name && /^firestore\/\[DEFAULT\]\/campus-connect-2985d\//.test(info.name)) {
+        try { window.indexedDB.deleteDatabase(info.name); } catch {}
+      }
+    });
+  }).catch(() => {});
+}
+
 if (isFirebaseConfigured) {
   app = initializeApp(firebaseConfig);
   auth = getAuth(app);
   try {
     db = initializeFirestore(app, {
       experimentalAutoDetectLongPolling: true,
-      localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() })
+      localCache: memoryLocalCache()
     });
   } catch (e1) {
-    try {
-      db = initializeFirestore(app, {
-        experimentalAutoDetectLongPolling: true,
-        localCache: memoryLocalCache()
-      });
-    } catch (e2) {
-      db = getFirestore(app);
-    }
+    db = getFirestore(app);
   }
 
   if (db && typeof window !== 'undefined') {

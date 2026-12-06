@@ -2204,13 +2204,17 @@ exports.submitContactForm = onCall({ cors: true, invoker: "public", secrets: [SM
     createdAt: admin.firestore.FieldValue.serverTimestamp()
   });
 
-  await send({
-    to: "support@campusconnectone.online",
-    replyTo: email,
-    subject: `[Contact · ${category}] ${name}`,
-    text: `Ticket ID: ${ticketRef.id}\nName: ${name}\nEmail: ${email}\nCategory: ${category}\n\nMessage:\n${message}`,
-    html: `<div style="font-family:sans-serif;max-width:600px"><h3>New Contact Request</h3><p><strong>Ticket:</strong> ${esc(ticketRef.id)}<br><strong>Name:</strong> ${esc(name)}<br><strong>Email:</strong> ${esc(email)}<br><strong>Category:</strong> ${esc(category)}</p><div style="padding:14px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;white-space:pre-wrap">${esc(message)}</div></div>`
-  });
+  try {
+    await send({
+      to: "support@campusconnectone.online",
+      replyTo: email,
+      subject: `[Contact · ${category}] ${name}`,
+      text: `Ticket ID: ${ticketRef.id}\nName: ${name}\nEmail: ${email}\nCategory: ${category}\n\nMessage:\n${message}`,
+      html: `<div style="font-family:sans-serif;max-width:600px"><h3>New Contact Request</h3><p><strong>Ticket:</strong> ${esc(ticketRef.id)}<br><strong>Name:</strong> ${esc(name)}<br><strong>Email:</strong> ${esc(email)}<br><strong>Category:</strong> ${esc(category)}</p><div style="padding:14px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;white-space:pre-wrap">${esc(message)}</div></div>`
+    });
+  } catch (mailErr) {
+    console.warn("[submitContactForm] Email notification skipped:", mailErr?.message || mailErr);
+  }
 
   return { ok: true, id: ticketRef.id };
 }));
