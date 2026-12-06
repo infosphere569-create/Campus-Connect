@@ -129,6 +129,49 @@ export function resolveHostSignature(hk = null, h = null, fallbackHk = null) {
   };
 }
 
+export function expandRegMemberRecipients(reg) {
+  if (!reg || !reg.uid) return [];
+  const rootUid = String(reg.rootUid || reg.uid).trim();
+  const teamLabel = reg.teamMode === 'team' && reg.teamName ? String(reg.teamName).trim() : '';
+  const leaderEmail = String(reg.email || '').trim().toLowerCase();
+  const list = [{
+    uid: rootUid,
+    rootUid,
+    reg,
+    name: String(reg.name || reg.leaderName || 'Participant').trim() || 'Participant',
+    email: leaderEmail,
+    college: String(reg.college || '').trim(),
+    teamName: teamLabel,
+    role: reg.teamMode === 'team' ? 'Team Leader' : 'Participant',
+    isCreator: true
+  }];
+  const mems = Array.isArray(reg.members) ? reg.members : [];
+  mems.forEach((m, idx) => {
+    if (!m) return;
+    const mName = String(m.name || '').trim();
+    const mEmail = String(m.email || '').trim().toLowerCase();
+    const mUidRaw = String(m.uid || '').trim();
+    if (!mName && !mEmail && !mUidRaw) return;
+    if (mUidRaw && mUidRaw === rootUid) return;
+    if (!mUidRaw && mEmail && leaderEmail && mEmail === leaderEmail) return;
+    const cleanSlug = String(mEmail || mName || (idx + 1)).toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 12) || String(idx + 1);
+    const uid = mUidRaw || `${rootUid}__m${idx + 1}_${cleanSlug}`;
+    if (list.some(x => x.uid === uid)) return;
+    list.push({
+      uid,
+      rootUid,
+      reg,
+      name: mName || `Member ${idx + 2}`,
+      email: mEmail,
+      college: String(m.college || reg.college || '').trim(),
+      teamName: teamLabel,
+      role: String(m.role || 'Member').trim() || 'Member',
+      isCreator: false
+    });
+  });
+  return list;
+}
+
 export function buildBulkCertCandidates({ h, regs = [], subs = [], atts = [], certs = [] } = {}) {
   const hid = h?.id || '';
   const subByUid = new Map();
@@ -178,8 +221,8 @@ export function buildBulkCertCandidates({ h, regs = [], subs = [], atts = [], ce
   const finalists = [...regByUid.values()]
     .filter(r => r.status === 'selected' && !winnerMetaByUid.has(r.uid))
     .sort((a, b) => {
-      const sa = subByUid.get(a.uid)?.score ?? -1;
-      const sb = subByUid.get(b.uid)?.score ?? -1;
+      const sa = subByUid.get(a.uid)?.protoScore ?? subByUid.get(a.uid)?.score ?? -1;
+      const sb = subByUid.get(b.uid)?.protoScore ?? subByUid.get(b.uid)?.score ?? -1;
       if (sb !== sa) return sb - sa;
       const aa = attByUid.get(a.uid)?.submittedAtMs ? (attByUid.get(a.uid).score ?? 0) : -1;
       const ab = attByUid.get(b.uid)?.submittedAtMs ? (attByUid.get(b.uid).score ?? 0) : -1;
@@ -201,53 +244,63 @@ export function buildBulkCertCandidates({ h, regs = [], subs = [], atts = [], ce
   const candidates = [];
   regByUid.forEach(reg => {
     if (!reg?.uid || reg.status === 'rejected') return;
-    const uid = reg.uid;
-    const sub = subByUid.get(uid) || null;
-    const att = attByUid.get(uid) || null;
-    const wm = winnerMetaByUid.get(uid) || null;
-    const existingWinnerCert = winCertByUid.get(uid) || null;
-    const existingPartCert = partCertByUid.get(uid) || null;
+    const rootUid = reg.uid;
+    const sub = subByUid.get(rootUid) || null;
+    const att = attByUid.get(rootUid) || null;
+    const wm = winnerMetaByUid.get(rootUid) || null;
     const isWinner = !!wm;
     const defaultCategory = isWinner ? 'winner' : 'participant';
-    const hasIssuedWinner = existingWinnerCert?.status === 'issued';
-    const hasIssuedPart = existingPartCert?.status === 'issued';
-    const hasIssuedDefault = defaultCategory === 'winner' ? hasIssuedWinner : hasIssuedPart;
 
-    candidates.push({
-      uid,
-      reg,
-      sub,
-      att,
-      name: String(reg.name || reg.leaderName || 'Participant').trim() || 'Participant',
-      teamName: reg.teamMode === 'team' && reg.teamName ? String(reg.teamName).trim() : '',
-      email: String(reg.email || '').trim(),
-      college: String(reg.college || '').trim(),
-      status: reg.status || 'registered',
-      stage: reg.stage || 0,
-      isWinner,
-      winnerRank: wm?.rank || null,
-      defaultRankTitle: wm ? wm.defaultRankTitle : 'Official Participant',
-      prize: wm?.prize || '',
-      projectTitle: wm?.projectTitle || sub?.title || '',
-      isAnnounced: !!wm?.isAnnounced,
-      defaultCategory,
-      existingWinnerCert,
-      existingPartCert,
-      hasIssuedWinner,
-      hasIssuedPart,
-      hasIssuedDefault,
-      hasSub: !!sub,
-      hasTest: !!att?.submittedAtMs,
-      subScore: sub?.score != null ? Number(sub.score) : null,
-      testScore: att?.submittedAtMs ? Number(att.score ?? 0) : null,
-      testTotal: att?.total ?? 0
+    expandRegMemberRecipients(reg).forEach(rec => {
+      const existingWinnerCert = winCertByUid.get(rec.uid) || null;
+      const existingPartCert = partCertByUid.get(rec.uid) || null;
+      const hasIssuedWinner = existingWinnerCert?.status === 'issued';
+      const hasIssuedPart = existingPartCert?.status === 'issued';
+      const hasIssuedDefault = defaultCategory === 'winner' ? hasIssuedWinner : hasIssuedPart;
+
+      candidates.push({
+        uid: rec.uid,
+        rootUid,
+        role: rec.role,
+        isCreator: rec.isCreator,
+        reg,
+        sub,
+        att,
+        name: rec.name,
+        teamName: rec.teamName,
+        email: rec.email,
+        college: rec.college,
+        status: reg.status || 'registered',
+        stage: reg.stage || 0,
+        isWinner,
+        winnerRank: wm?.rank || null,
+        defaultRankTitle: wm ? wm.defaultRankTitle : 'Official Participant',
+        prize: wm?.prize || '',
+        projectTitle: wm?.projectTitle || sub?.title || '',
+        isAnnounced: !!wm?.isAnnounced,
+        defaultCategory,
+        existingWinnerCert,
+        existingPartCert,
+        hasIssuedWinner,
+        hasIssuedPart,
+        hasIssuedDefault,
+        hasSub: !!sub,
+        hasTest: !!att?.submittedAtMs,
+        subScore: sub?.score != null ? Number(sub.score) : null,
+        testScore: att?.submittedAtMs ? Number(att.score ?? 0) : null,
+        testTotal: att?.total ?? 0
+      });
     });
   });
 
   const statusOrder = { selected: 1, shortlisted: 2, waitlisted: 3, registered: 4 };
   candidates.sort((a, b) => {
     if (a.isWinner !== b.isWinner) return a.isWinner ? -1 : 1;
-    if (a.isWinner && b.isWinner) return (a.winnerRank || 999) - (b.winnerRank || 999);
+    if (a.isWinner && b.isWinner) {
+      const rDiff = (a.winnerRank || 999) - (b.winnerRank || 999);
+      if (rDiff !== 0) return rDiff;
+      if (a.isCreator !== b.isCreator) return a.isCreator ? -1 : 1;
+    }
     const sa = statusOrder[a.status] || 5;
     const sb = statusOrder[b.status] || 5;
     if (sa !== sb) return sa - sb;
@@ -262,6 +315,9 @@ export function buildBulkCertCandidates({ h, regs = [], subs = [], atts = [], ce
 export function buildCertificateRecord({
   h,
   reg,
+  recipientUid = '',
+  recipientName = '',
+  recipientEmail = '',
   category = 'participant',
   rankTitle = '',
   prize = '',
@@ -272,13 +328,15 @@ export function buildCertificateRecord({
   hostUid = ''
 }) {
   const hid = h?.id || reg?.hackathonId || '';
-  const uid = reg?.uid || '';
+  const rootUid = String(reg?.rootUid || reg?.uid || recipientUid || '').trim();
+  const uid = String(recipientUid || reg?.uid || '').trim();
   const isWinner = category === 'winner';
   const cleanCat = isWinner ? 'winner' : 'participant';
   const cid = certDocId(hid, uid, cleanCat);
   const now = Date.now();
   const teamLabel = reg?.teamMode === 'team' && reg?.teamName ? String(reg.teamName).trim() : '';
-  const recipientName = String(reg?.name || reg?.leaderName || 'Participant').trim() || 'Participant';
+  const cleanName = String(recipientName || reg?.name || reg?.leaderName || 'Participant').trim() || 'Participant';
+  const cleanEmail = String(recipientEmail || reg?.email || '').trim().toLowerCase();
   const hostOrg = String(h?.brandName || h?.college || h?.organiser?.org || h?.hostName || 'Campus Connect One').trim();
   const cleanDate = String(eventDateLabel || '').trim() || defaultEventDateLabel(h);
   const cleanSig = String(signatoryName || h?.organiser?.signatoryName || h?.organiser?.name || 'Hackathon Organiser').trim();
@@ -290,8 +348,10 @@ export function buildCertificateRecord({
     hackathonId: hid,
     hostUid: hostUid || h?.hostUid || reg?.hostUid || '',
     uid,
-    regId: reg?.id || (hid && uid ? `${hid}_${uid}` : ''),
-    name: recipientName,
+    rootUid,
+    regId: reg?.id || (hid && rootUid ? `${hid}_${rootUid}` : ''),
+    name: cleanName,
+    recipientEmail: cleanEmail,
     teamName: teamLabel,
     college: String(reg?.college || '').trim(),
     hackathonTitle: String(h?.title || reg?.hackathonTitle || 'Hackathon').trim(),
@@ -320,7 +380,7 @@ export function buildCertificateRecord({
 
 export function excludeWinnersFromParticipants(regs = [], winnerUids = []) {
   const winSet = winnerUids instanceof Set ? winnerUids : new Set(winnerUids || []);
-  return (regs || []).filter(r => r && r.uid && r.status !== 'rejected' && !winSet.has(r.uid));
+  return (regs || []).filter(r => r && r.uid && r.status !== 'rejected' && !winSet.has(r.rootUid || r.uid) && !winSet.has(r.uid));
 }
 
 export function buildBulkCertificateRecords({
@@ -345,13 +405,17 @@ export function buildBulkCertificateRecords({
   };
 
   selections.forEach(item => {
-    const reg = item?.reg || (item?.uid ? { uid: item.uid, name: item.name, teamName: item.teamName, college: item.college, teamMode: item.teamName ? 'team' : 'solo' } : null);
-    if (!reg?.uid) return;
+    const reg = item?.reg || (item?.uid ? { uid: item.rootUid || item.uid, name: item.name, email: item.email, teamName: item.teamName, college: item.college, teamMode: item.teamName ? 'team' : 'solo' } : null);
+    const targetUid = item?.uid || reg?.uid;
+    if (!targetUid) return;
     // Winners strictly receive Winner Certificates — never Participation Certificates.
     const cat = (item.isWinner || item.category === 'winner') ? 'winner' : 'participant';
     addRec(buildCertificateRecord({
       h,
       reg,
+      recipientUid: targetUid,
+      recipientName: item.name || reg?.name,
+      recipientEmail: item.email || reg?.email,
       category: cat,
       rankTitle: cat === 'winner' ? (item.rankTitle || item.defaultRankTitle || 'Official Winner') : 'Participant',
       prize: cat === 'winner' ? (item.prize || '') : '',

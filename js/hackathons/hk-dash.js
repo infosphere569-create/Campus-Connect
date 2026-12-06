@@ -29,11 +29,12 @@ export async function dash(cx, hid, opts = {}){
   let editingProto = false, justSubmittedProto = false;
   let pendingFocusCert = focusSection === 'cert', highlightCertSection = focusSection === 'cert', pendingFocusId = focusCertId || '';
   let pendingFocusResult = focusSection === 'result', highlightResultSection = focusSection === 'result', autoFinalizingDraft = false;
+  let pendingFocusSub = focusSection === 'sub';
   let pendingFocusPass = focusSection === 'pass' || (typeof location !== 'undefined' && (location.hash.includes('/pass') || new URLSearchParams(location.search).has('pass') || new URLSearchParams(location.search).has('wallet')));
   let h = null, reg = null, sub = null, meta = null, att = null, myCerts = [], selectedCertIdx = 0;
   let selectedPassKey = 'team';
-  let leaderUid = S.user.uid, regDocId = `${hid}_${S.user.uid}`, isLeader = true;
-  let stopTimer = null, unsubReg = null, unsubHack = null, unsubSub = null, unsubCerts = null, unsubTest = null, unsubAtt = null, revealReloadTimer = 0, highlightClearTimer = 0;
+  let rootUid = S.user.uid, leaderUid = S.user.uid, regDocId = `${hid}_${S.user.uid}`, isLeader = true, pendingJoinReqs = [];
+  let stopTimer = null, unsubReg = null, unsubHack = null, unsubSub = null, unsubCerts = null, unsubTest = null, unsubAtt = null, unsubReqs = null, revealReloadTimer = 0, highlightClearTimer = 0;
   const viewedCertIds = new Set();
 
   const sortCerts = list => [...(list || [])]
@@ -47,11 +48,12 @@ export async function dash(cx, hid, opts = {}){
       view.innerHTML = `<div class="hk-view">${empty('ticket', 'No registration found', 'Register for this hackathon first, then your dashboard appears here.', `<a class="hk-btn primary" href="#/h/${esc(hid)}">View hackathon</a>`)}</div>`;
       return false;
     }
-    leaderUid = reg.uid || S.user.uid;
-    regDocId = reg.id || `${hid}_${leaderUid}`;
-    isLeader = leaderUid === S.user.uid;
+    rootUid = C.regRootUid(reg, S.user.uid);
+    leaderUid = C.regLeaderUid(reg, S.user.uid);
+    regDocId = reg.id || `${hid}_${rootUid}`;
+    isLeader = C.isRegLeader(reg, S.user.uid);
     const [subRes, metaRes, attRes, allMyCerts] = await Promise.all([
-      C.getSubmission(hid, leaderUid, { fresh: true }).catch(() => null),
+      C.getSubmission(hid, rootUid, { fresh: true }).catch(() => null),
       C.getTestMeta(hid),
       C.myAttempt(hid, S.user.uid),
       HC.fetchMyHackathonCerts(S.user.uid).catch(() => [])
@@ -341,7 +343,7 @@ export async function dash(cx, hid, opts = {}){
     const winCfg = subCfg.winnerReveal && typeof subCfg.winnerReveal === 'object' ? subCfg.winnerReveal : {};
     const winnersList = Array.isArray(winCfg.winners) ? winCfg.winners : [];
     const winnersRevealed = !!(winCfg.announced && (!winCfg.revealAtMs || now >= winCfg.revealAtMs));
-    const myWin = winnersRevealed ? winnersList.find(w => w.uid === leaderUid || w.uid === S.user.uid) : null;
+    const myWin = winnersRevealed ? winnersList.find(w => w.uid === rootUid || w.uid === S.user.uid) : null;
 
     const protoSub = extractProto(sub);
     const isSubReviewed = !!(sub && sub.reviewStatus === 'reviewed');
@@ -406,7 +408,7 @@ export async function dash(cx, hid, opts = {}){
         </div>
       </div>` : '';
 
-      const podiumGrid = winnersList.length ? `<div class="hk-podium-grid">${winnersList.map((w, idx) => `<div class="hk-podium-card ${w.uid === S.user.uid ? 'me' : ''}">
+      const podiumGrid = winnersList.length ? `<div class="hk-podium-grid">${winnersList.map((w, idx) => `<div class="hk-podium-card ${(w.uid === rootUid || w.uid === S.user.uid) ? 'me' : ''}">
         <div class="pc-top"><span class="hk-rank top${Math.min(idx + 1, 3)}">${esc(w.place || `#${idx + 1}`)}</span>${w.scoreLabel ? `<span class="hk-chip">${esc(w.scoreLabel)}</span>` : ''}</div>
         <b>${esc(w.teamName || w.leaderName || 'Team')}</b>
         <div class="hk-xs hk-muted">${esc(w.leaderName || '')}${w.college ? ' · ' + esc(w.college) : ''}</div>
@@ -514,6 +516,8 @@ export async function dash(cx, hid, opts = {}){
       const closed = tEnd > 0 && now > tEnd;
       const notYet = tStart > 0 && now < tStart;
       const revMs = C.toMs(meta.resultRevealMs);
+      const revMode = meta.revealMode || 'ranks_and_marks';
+      const myRank = meta.revealedRanks?.[rootUid];
       const scoreHidden = revMs > 0 && now < revMs;
 
       let body;
@@ -541,11 +545,19 @@ export async function dash(cx, hid, opts = {}){
           </div>` : `<div class="hk-kv-grid"><div class="hk-kv-item"><small>Result Reveal Time</small><b>${revMs > 0 ? C.fmtDT(revMs) : 'Immediate'}</b></div></div>`}
           ${scoreHidden
             ? `<div class="hk-countdown gold"><i data-lucide="clock"></i><span>Results &amp; points reveal on ${C.fmtDT(revMs)}</span><span class="tval" data-cd="${revMs}">${C.countdownText(revMs, now)}</span></div>`
+            : revMode === 'ranks_only'
+              ? `<div class="hk-test-scorebox">
+                  <div class="ts-main">
+                    <small class="hk-eyebrow">Official Screening Rank</small>
+                    <b>${myRank?.rank ? `Rank #${myRank.rank} <small>of ${myRank.totalTeams || 'all'} teams</small>` : 'Completed'}</b>
+                  </div>
+                  <div class="ts-pills"><span class="hk-chip sky"><i data-lucide="eye-off"></i>Ranks Only Mode · Scores hidden by organiser</span></div>
+                </div>`
             : !hasScore
               ? `<div class="hk-msg warn"><i data-lucide="hourglass"></i><span>Submission recorded. Score is awaiting verification from the organiser.</span></div>`
               : `<div class="hk-test-scorebox">
                   <div class="ts-main">
-                    <small class="hk-eyebrow">Your Test Result</small>
+                    <small class="hk-eyebrow">Your Test Result${myRank?.rank ? ` · Rank #${myRank.rank}/${myRank.totalTeams}` : ''}</small>
                     <b>${att.score} <small>/ ${total} pts (${pct}%)</small></b>
                   </div>
                   ${(att.correctCount != null) ? `<div class="ts-pills">
@@ -655,8 +667,13 @@ export async function dash(cx, hid, opts = {}){
         ].map(x => ({ ...x, href: C.safeUrl(sub[x.key]) })).filter(x => x.href);
         const savedCustom = (Array.isArray(sub.customAnswers) ? sub.customAnswers : []).filter(a => a && a.value && a.id !== '__proto_meta');
         const ideaLong = (sub.idea || '').length > 165;
+        const revAt = C.toMs(subCfg.reviewRevealMs);
+        const revModeSub = subCfg.reviewRevealMode || 'ranks_and_marks';
+        const reviewHidden = revAt > 0 && now < revAt;
+        const revRank = subCfg.reviewRanks?.[rootUid];
+        const showSubMarks = !reviewHidden && revModeSub !== 'ranks_only';
         const statusChip = isSubReviewed
-          ? `<span class="hk-chip gold"><i data-lucide="badge-check"></i>Marked as Reviewed${sub.score != null ? ` · ${esc(sub.score)}/100` : ''}</span>`
+          ? `<span class="hk-chip gold"><i data-lucide="badge-check"></i>Marked as Reviewed${!reviewHidden && revRank?.rank ? ` · Rank #${revRank.rank}` : ''}${showSubMarks && sub.score != null ? ` · ${esc(sub.score)}/100` : ''}</span>`
           : isSubReviewing
             ? `<span class="hk-chip sky"><i data-lucide="hourglass"></i>Reviewing (Editable)</span>`
             : `<span class="hk-chip"><i data-lucide="circle-check"></i>Submitted</span>`;
@@ -679,7 +696,9 @@ export async function dash(cx, hid, opts = {}){
               : `<button type="button" class="hk-btn sm ghost" disabled title="Editing disabled after review"><i data-lucide="lock"></i>Edit Disabled</button>`}
           </div>
 
-          ${isSubReviewed ? `<div class="hk-msg ok" style="margin-top:12px"><i data-lucide="badge-check"></i><span><b>Marked as Reviewed</b>${sub.score != null ? ` · Score: <b>${esc(sub.score)} / 100</b>` : ''}. ${sub.feedback ? `Judge feedback: ${esc(sub.feedback)}` : 'Editing is disabled for this finalized submission.'}</span></div>` : ''}
+          ${reviewHidden && isSubReviewed
+            ? `<div class="hk-countdown gold" style="margin-top:12px"><i data-lucide="clock"></i><span>Review rank &amp; scores reveal on ${C.fmtDT(revAt)}</span><span class="tval" data-cd="${revAt}">${C.countdownText(revAt, now)}</span></div>`
+            : (isSubReviewed ? `<div class="hk-msg ok" style="margin-top:12px"><i data-lucide="badge-check"></i><span><b>Marked as Reviewed</b>${revRank?.rank ? ` · Rank <b>#${revRank.rank}</b> of ${revRank.totalTeams || 'all'}` : ''}${showSubMarks && sub.score != null ? ` · Score: <b>${esc(sub.score)} / 100</b>` : (!showSubMarks ? ' · Ranks Only mode (scores hidden)' : '')}. ${sub.feedback ? `Judge feedback: ${esc(sub.feedback)}` : 'Editing is disabled for this finalized submission.'}</span></div>` : '')}
 
           <div class="hk-kv-grid" style="margin-top:12px">
             <div class="hk-kv-item"><small>Project Title</small><b>${esc(sub.title)}</b></div>
@@ -735,7 +754,8 @@ export async function dash(cx, hid, opts = {}){
     }
 
     /* ---------- 5. Venue Attendance State & Prototype / Build Round Card ---------- */
-    const showQrPass = h.mode !== 'online' || logi?.mode === 'offline' || logi?.mode === 'hybrid' || C.hasOfflineMode(h);
+    const offlineEvent = h.mode !== 'online' || logi?.mode === 'offline' || logi?.mode === 'hybrid' || C.hasOfflineMode(h);
+    const showQrPass = offlineEvent && ['shortlisted', 'selected'].includes(reg.status);
     const requiresVenueCheckIn = showQrPass && (
       logi?.mode === 'offline'
       || logi?.mode === 'hybrid'
@@ -781,7 +801,7 @@ export async function dash(cx, hid, opts = {}){
           </div>
           ${protoSub.details ? `<div class="hk-sub-compact-idea" style="margin-top:10px"><small class="hk-eyebrow" style="margin-bottom:4px">Prototype Build Details</small><p class="hk-sm" style="margin:0;white-space:pre-wrap;line-height:1.5">${esc(protoSub.details)}</p></div>` : ''}
           ${pLinks.length ? `<div style="margin-top:12px"><small class="hk-eyebrow" style="margin-bottom:8px">Submitted Prototype Links</small><div class="hk-prof-links">${pLinks.map(l => `<a class="hk-chip btn" href="${esc(l.href)}" target="_blank" rel="noopener noreferrer"><i data-lucide="${l.icon}"></i>${esc(l.label)}<i data-lucide="external-link" style="width:12px;height:12px"></i></a>`).join('')}</div></div>` : ''}
-          ${protoRevPending ? `<div class="hk-countdown" style="margin-top:12px"><i data-lucide="clock"></i><span>Prototype results reveal on ${C.fmtDT(protoRev)}</span><span class="tval" data-cd="${protoRev}">${C.countdownText(protoRev, now)}</span></div>` : (sub?.score != null ? `<div class="hk-msg ok" style="margin-top:12px"><i data-lucide="badge-check"></i><span><b>Evaluated Score: ${esc(sub.score)} / 100</b>${sub.feedback ? ` · ${esc(sub.feedback)}` : ''}</span></div>` : '')}
+          ${protoRevPending ? `<div class="hk-countdown" style="margin-top:12px"><i data-lucide="clock"></i><span>Prototype results reveal on ${C.fmtDT(protoRev)}</span><span class="tval" data-cd="${protoRev}">${C.countdownText(protoRev, now)}</span></div>` : (sub?.protoScore != null ? `<div class="hk-msg ok" style="margin-top:12px"><i data-lucide="badge-check"></i><span><b>Evaluated Prototype Score: ${esc(sub.protoScore)} / 100</b>${sub.feedback ? ` · ${esc(sub.feedback)}` : ''}</span></div>` : '')}
           ${winCfg.revealAtMs && now < winCfg.revealAtMs ? `<div class="hk-countdown gold" style="margin-top:12px"><i data-lucide="trophy"></i><span>Winners reveal on ${C.fmtDT(winCfg.revealAtMs)}</span><span class="tval" data-cd="${winCfg.revealAtMs}">${C.countdownText(winCfg.revealAtMs, now)}</span></div>` : ''}
         </section>`;
       } else {
@@ -828,25 +848,51 @@ export async function dash(cx, hid, opts = {}){
     const teamCodeBox = reg.teamMode === 'team' ? `<div class="hk-team-code-box">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
         <b class="hk-sm"><i data-lucide="link" style="width:14px;height:14px;vertical-align:-2px;color:var(--hk-p)"></i> Team Invite Link &amp; Code</b>
-        <span class="hk-xs hk-muted">${members.length + 1} / ${Math.max(1, +h.teamMax || 1)} members</span>
+        <span class="hk-xs hk-muted">${membersAll.length} / ${Math.max(1, +h.teamMax || 1)} members</span>
       </div>
       ${reg.teamCode ? `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px">
         <span class="hk-code-pill">${esc(reg.teamCode)}</span>
         <button type="button" class="hk-btn sm primary" id="copyInviteUrlBtn"><i data-lucide="copy"></i>Copy Invite Link</button>
+        <button type="button" class="hk-btn sm" id="shareTeamCardBtn"><i data-lucide="share-2"></i>Share Invite Card</button>
         ${isLeader ? `<button type="button" class="hk-btn sm ghost" id="rotateCodeBtn" title="Generate a new invite code"><i data-lucide="refresh-cw"></i>New Code</button>` : ''}
       </div>` : (isLeader ? `<div style="margin-top:8px"><button type="button" class="hk-btn sm primary" id="genCodeBtn"><i data-lucide="key-round"></i>Generate Invite Code for Teammates</button></div>` : `<div class="hk-xs hk-muted" style="margin-top:6px">Team leader has not generated an invite code yet.</div>`)}
     </div>` : '';
 
+    const pendingReqBox = (isLeader && pendingJoinReqs.length) ? `<div class="hk-card-s" style="margin-top:12px;padding:12px;border:1.5px solid color-mix(in srgb,var(--hk-warn) 42%,var(--hk-line));background:color-mix(in srgb,var(--hk-warn) 6%,var(--hk-surface2))">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px">
+        <b class="hk-sm"><i data-lucide="user-plus" style="width:14px;height:14px;vertical-align:-2px;color:var(--hk-warn)"></i> Pending Join Requests</b>
+        <span class="hk-chip warn">${pendingJoinReqs.length} pending</span>
+      </div>
+      <div class="hk-stack" style="gap:8px">${pendingJoinReqs.map(rq => `<div class="hk-lrow" style="padding:8px 10px;background:var(--hk-surface);border-radius:10px">
+        <div class="info">
+          <b>${esc(rq.name || 'Participant')}</b>
+          <div class="hk-xs hk-muted">${esc(rq.email || '')}${rq.college ? ' · ' + esc(rq.college) : ''}${rq.course || rq.year ? ' · ' + esc([rq.course, rq.year].filter(Boolean).join(' ')) : ''}</div>
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <button type="button" class="hk-btn sm primary" data-req-approve="${esc(rq.id)}"><i data-lucide="check"></i>Approve</button>
+          <button type="button" class="hk-btn sm danger" data-req-reject="${esc(rq.id)}"><i data-lucide="x"></i>Decline</button>
+        </div>
+      </div>`).join('')}</div>
+    </div>` : '';
+
     const memberTickBadge = m => {
       const rec = memMap[m.key];
-      if(rec?.checkedInAtMs) return `<span class="hk-chip"><i data-lucide="circle-check"></i>Checked In ✓</span>`;
-      if(reg.attendanceStatus === 'checked_in' && !Object.keys(memMap).length && m.key === 'leader') return `<span class="hk-chip"><i data-lucide="circle-check"></i>Checked In ✓</span>`;
-      return '';
+      const verifiedChip = m.verified
+        ? '<span class="hk-chip"><i data-lucide="badge-check"></i>Verified ✓</span>'
+        : '<span class="hk-chip warn"><i data-lucide="clock"></i>Pending Join</span>';
+      const chkChip = (rec?.checkedInAtMs || (reg.attendanceStatus === 'checked_in' && !Object.keys(memMap).length && m.key === 'leader'))
+        ? '<span class="hk-chip"><i data-lucide="circle-check"></i>Checked In ✓</span>'
+        : '';
+      const leaderBtn = (isLeader && m.verified && m.uid && m.uid !== S.user.uid)
+        ? `<button type="button" class="hk-btn sm" data-transfer-leader="${esc(m.uid)}" data-transfer-name="${esc(m.name)}" title="Transfer team leadership"><i data-lucide="crown"></i>Make Leader</button>`
+        : '';
+      return `<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">${m.isLeader ? '<span class="hk-chip gold"><i data-lucide="crown"></i>Leader</span>' : ''}${verifiedChip}${chkChip}${leaderBtn}</div>`;
     };
     const team = `<section class="hk-card-s hk-dcard"><div class="dh"><i data-lucide="users-round"></i><h3>${reg.teamMode === 'solo' ? 'Solo entry' : esc(reg.teamName || 'Your team')}</h3></div>
-      ${membersAll.map(m => `<div class="hk-lrow" style="padding:8px 0"><div class="info"><b>${esc(m.name)}</b><span class="hk-sm hk-muted">${esc(m.key === 'leader' ? `${m.role} · ${m.email}` : (m.email || m.role))}</span></div>${memberTickBadge(m)}</div>`).join('')}
+      ${membersAll.map(m => `<div class="hk-lrow" style="padding:8px 0;gap:10px;flex-wrap:wrap"><div class="info"><b>${esc(m.name)}</b><span class="hk-sm hk-muted">${esc(m.role)}${m.email ? ' · ' + esc(m.email) : ''}${m.college ? ' · ' + esc(m.college) : ''}</span></div>${memberTickBadge(m)}</div>`).join('')}
+      ${pendingReqBox}
       ${teamCodeBox}
-      <p class="hk-xs hk-muted" style="margin-top:8px">All updates are emailed to the team leader from team@campusconnectone.online.</p></section>`;
+      <p class="hk-xs hk-muted" style="margin-top:8px">${isLeader ? 'You are the active Team Leader and can submit projects &amp; manage teammates.' : `Active Team Leader: ${esc(membersAll.find(m => m.isLeader)?.name || reg.name)}`} · Updates are emailed from team@campusconnectone.online.</p></section>`;
 
     const passOptions = membersAll.length > 1
       ? [{ key: 'team', label: 'Whole Team' }, ...membersAll.map(m => ({ key: m.key, label: m.name }))]
@@ -949,6 +995,18 @@ export async function dash(cx, hid, opts = {}){
       const copied = await HC.copyTextSafe(link);
       toast(copied ? 'Team invite link copied!' : link, copied ? 'success' : 'info');
     });
+    $('#shareTeamCardBtn', view)?.addEventListener('click', async () => {
+      const link = C.teamInviteUrl(h.id, reg.teamCode);
+      const shareData = {
+        title: `Join Team ${reg.teamName || ''} · ${h.title}`,
+        text: `Join my hackathon team "${reg.teamName || reg.name}" for ${h.title} using code ${reg.teamCode}!`,
+        url: link
+      };
+      try {
+        if(navigator.share){ await navigator.share(shareData); toast('Team invite card shared!'); }
+        else { await HC.copyTextSafe(`${shareData.text}\n${link}`); toast('Team invite details copied!'); }
+      } catch(e){ if(e?.name !== 'AbortError') toast('Could not share invite card', 'error'); }
+    });
     const handleTeamCode = async rotate => {
       try {
         const code = await C.ensureTeamInviteCode(reg, h, rotate);
@@ -960,12 +1018,64 @@ export async function dash(cx, hid, opts = {}){
     $('#genCodeBtn', view)?.addEventListener('click', () => handleTeamCode(false));
     $('#rotateCodeBtn', view)?.addEventListener('click', () => handleTeamCode(true));
 
+    $$('[data-transfer-leader]', view).forEach(btn => {
+      btn.onclick = async () => {
+        const toUid = btn.dataset.transferLeader;
+        const toName = btn.dataset.transferName || 'this teammate';
+        if(!toUid) return;
+        btn.disabled = true; btn.innerHTML = '<span class="hk-spin"></span>';
+        try {
+          reg = await C.transferTeamLeader(reg, toUid, h);
+          isLeader = C.isRegLeader(reg, S.user.uid);
+          leaderUid = C.regLeaderUid(reg, S.user.uid);
+          toast(`Team leadership transferred to ${toName}!`);
+          render();
+        } catch(err){
+          toast(err?.message || 'Could not transfer team leader.', 'error');
+          btn.disabled = false; btn.innerHTML = '<i data-lucide="crown"></i>Make Leader'; icons(btn);
+        }
+      };
+    });
+    $$('[data-req-approve]', view).forEach(btn => {
+      btn.onclick = async () => {
+        const rq = pendingJoinReqs.find(x => x.id === btn.dataset.reqApprove);
+        if(!rq) return;
+        btn.disabled = true; btn.innerHTML = '<span class="hk-spin"></span>';
+        try {
+          const nextReg = await C.approveTeamRequest(rq, h);
+          if(nextReg) reg = { ...reg, ...nextReg };
+          pendingJoinReqs = pendingJoinReqs.filter(x => x.id !== rq.id);
+          toast(`Approved ${rq.name} to join Team ${reg.teamName || ''}!`);
+          render();
+        } catch(err){
+          toast(err?.message || 'Could not approve request.', 'error');
+          btn.disabled = false; btn.innerHTML = '<i data-lucide="check"></i>Approve'; icons(btn);
+        }
+      };
+    });
+    $$('[data-req-reject]', view).forEach(btn => {
+      btn.onclick = async () => {
+        const rq = pendingJoinReqs.find(x => x.id === btn.dataset.reqReject);
+        if(!rq) return;
+        btn.disabled = true;
+        try {
+          await C.rejectTeamRequest(rq);
+          pendingJoinReqs = pendingJoinReqs.filter(x => x.id !== rq.id);
+          toast(`Declined ${rq.name}'s request`, 'info');
+          render();
+        } catch(err){
+          toast(err?.message || 'Could not decline request.', 'error');
+          btn.disabled = false;
+        }
+      };
+    });
+
     $('#galleryConsentCb', view)?.addEventListener('change', async ev => {
       const cb = ev.currentTarget;
       const next = !!cb.checked;
       cb.disabled = true;
       try {
-        await C.setGalleryConsent(hid, leaderUid, next);
+        await C.setGalleryConsent(hid, rootUid, next);
         if(sub) sub.galleryConsent = next;
         toast(next ? 'Project will be showcased in Public Gallery after results!' : 'Removed from Public Gallery showcase.');
       } catch(err){
@@ -975,6 +1085,17 @@ export async function dash(cx, hid, opts = {}){
         cb.disabled = false;
       }
     });
+
+    if(pendingFocusSub){
+      pendingFocusSub = false;
+      const sCard = $('#subCard', view);
+      if(sCard){
+        requestAnimationFrame(() => sCard.scrollIntoView({ behavior: 'smooth', block: 'center' }));
+        sCard.classList.add('hkc-focus-highlight');
+        clearTimeout(highlightClearTimer);
+        highlightClearTimer = setTimeout(() => sCard.classList.remove('hkc-focus-highlight'), 4200);
+      }
+    }
 
     if(pendingFocusResult){
       pendingFocusResult = false;
@@ -1704,8 +1825,8 @@ export async function dash(cx, hid, opts = {}){
     const winCfg = subCfg.winnerReveal && typeof subCfg.winnerReveal === 'object' ? subCfg.winnerReveal : {};
     const winnersList = Array.isArray(winCfg.winners) ? winCfg.winners : [];
     const winnersRevealed = !!(winCfg.announced && (!winCfg.revealAtMs || now >= winCfg.revealAtMs));
-    const myWin = winnersRevealed ? winnersList.find(w => w.uid === S.user.uid) : null;
-    const effectiveMyWin = myWin || (winnersRevealed && !winnersList.length && reg.status === 'selected' ? { place: 'Official Winner', uid: S.user.uid } : null);
+    const myWin = winnersRevealed ? winnersList.find(w => w.uid === rootUid || w.uid === S.user.uid) : null;
+    const effectiveMyWin = myWin || (winnersRevealed && !winnersList.length && reg.status === 'selected' ? { place: 'Official Winner', uid: rootUid } : null);
     const protoSub = extractProto(sub);
     const isSubReviewed = !!(sub && sub.reviewStatus === 'reviewed');
     const subOpen = subCfg.open !== false && (!ideaDl || now <= ideaDl) && reg.status !== 'rejected';
@@ -1780,13 +1901,23 @@ export async function dash(cx, hid, opts = {}){
       || JSON.stringify(live.checkedInMembers || {}) !== JSON.stringify(reg.checkedInMembers || {})
       || JSON.stringify(live.usedQrTokens || []) !== JSON.stringify(reg.usedQrTokens || [])
       || (live.teamCode || '') !== (reg.teamCode || '')
+      || (live.leaderUid || live.uid || '') !== (reg.leaderUid || reg.uid || '')
+      || JSON.stringify(live.members || []) !== JSON.stringify(reg.members || [])
+      || JSON.stringify(live.memberUids || []) !== JSON.stringify(reg.memberUids || [])
       || (live.teamSize || 1) !== (reg.teamSize || 1);
     if(changed){
+      const prevLeader = isLeader;
       reg = { ...reg, ...live };
+      rootUid = C.regRootUid(reg, S.user.uid);
+      leaderUid = C.regLeaderUid(reg, S.user.uid);
+      isLeader = C.isRegLeader(reg, S.user.uid);
       const liveAppStatus = applyLiveUpdate();
       if(statusChanged){
         const lbl = liveAppStatus?.label || computeApplicationStatus({ reg, sub, hasSubmission: C.normalizeSubmissionConfig(h.submission).open !== false, att }).label;
         toast(`Next Round status updated: ${lbl}`, 'info');
+      }
+      if(!prevLeader && isLeader){
+        toast('You are now the active Team Leader!', 'info');
       }
       if(live.status === 'selected'){
         HC.fetchMyHackathonCerts(S.user.uid).then(all => {
@@ -1804,6 +1935,7 @@ export async function dash(cx, hid, opts = {}){
     const keyOf = x => JSON.stringify({
       r: x?.rounds, st: x?.status,
       so: x?.submission?.open, dl: x?.submission?.deadlineMs, idl: x?.submission?.ideaDeadlineMs,
+      rr: x?.submission?.reviewRevealMs, rm: x?.submission?.reviewRevealMode, rrk: x?.submission?.reviewRanks,
       p: x?.submission?.prototype, l: x?.submission?.logistics, w: x?.submission?.winnerReveal
     });
     if(keyOf(h) !== keyOf(liveH)){
@@ -1815,12 +1947,13 @@ export async function dash(cx, hid, opts = {}){
     }
   }, () => {});
 
-  unsubSub = FS.onSnapshot(FS.doc(C.db, 'hkSubmissions', `${hid}_${leaderUid}`), snap => {
+  unsubSub = FS.onSnapshot(FS.doc(C.db, 'hkSubmissions', `${hid}_${rootUid}`), snap => {
     if(cx.stale()) return;
     const liveSub = snap.exists() ? { id: snap.id, ...snap.data() } : null;
     const changed = (!liveSub !== !sub)
       || liveSub?.reviewStatus !== sub?.reviewStatus
       || liveSub?.score !== sub?.score
+      || liveSub?.protoScore !== sub?.protoScore
       || Boolean(liveSub?.galleryConsent) !== Boolean(sub?.galleryConsent)
       || (liveSub?.feedback || '') !== (sub?.feedback || '')
       || (liveSub?.updatedAtMs || 0) !== (sub?.updatedAtMs || 0);
@@ -1853,8 +1986,8 @@ export async function dash(cx, hid, opts = {}){
   unsubTest = FS.onSnapshot(FS.doc(C.db, 'hkTests', hid), snap => {
     if(cx.stale()) return;
     const liveMeta = snap.exists() ? { id: snap.id, ...snap.data() } : null;
-    const prevKey = JSON.stringify([meta?.title, meta?.startMs, meta?.endMs, meta?.resultRevealMs, meta?.durationMin, meta?.count, meta?.updatedAtMs]);
-    const nextKey = JSON.stringify([liveMeta?.title, liveMeta?.startMs, liveMeta?.endMs, liveMeta?.resultRevealMs, liveMeta?.durationMin, liveMeta?.count, liveMeta?.updatedAtMs]);
+    const prevKey = JSON.stringify([meta?.title, meta?.startMs, meta?.endMs, meta?.resultRevealMs, meta?.revealMode, meta?.revealedRanks, meta?.durationMin, meta?.count, meta?.updatedAtMs]);
+    const nextKey = JSON.stringify([liveMeta?.title, liveMeta?.startMs, liveMeta?.endMs, liveMeta?.resultRevealMs, liveMeta?.revealMode, liveMeta?.revealedRanks, liveMeta?.durationMin, liveMeta?.count, liveMeta?.updatedAtMs]);
     if(prevKey !== nextKey){
       meta = liveMeta;
       applyLiveUpdate();
@@ -1872,6 +2005,17 @@ export async function dash(cx, hid, opts = {}){
     }
   }, () => {});
 
+  if(reg.teamMode === 'team'){
+    unsubReqs = C.watchLeaderTeamRequests(S.user.uid, list => {
+      if(cx.stale()) return;
+      const mine = (list || []).filter(rq => rq.hackathonId === hid && rq.status === 'pending');
+      if(JSON.stringify(mine.map(x => x.id)) !== JSON.stringify(pendingJoinReqs.map(x => x.id))){
+        pendingJoinReqs = mine;
+        if(!isEditingForm()) render();
+      }
+    });
+  }
+
   cx.S.cleanup = () => {
     stopTimer?.();
     clearTimeout(revealReloadTimer);
@@ -1882,6 +2026,7 @@ export async function dash(cx, hid, opts = {}){
     unsubCerts?.();
     unsubTest?.();
     unsubAtt?.();
+    unsubReqs?.();
     view.onclick = null;
     view.oninput = null;
   };

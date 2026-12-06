@@ -244,6 +244,53 @@ async function freshGetDocs(q){
   }
 }
 
+/* ---------------- Hashed Gmail Directory (no raw email/phone exposed) ---------------- */
+export async function hashEmail(email = ''){
+  const clean = String(email || '').trim().toLowerCase();
+  if(!clean || !clean.includes('@')) return '';
+  try {
+    if(globalThis.crypto?.subtle){
+      const buf = await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode(clean));
+      return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
+    }
+  } catch {}
+  let h1 = 0x811c9dc5, h2 = 0x9e3779b9;
+  for(let i = 0; i < clean.length; i++){
+    const c = clean.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 16777619);
+    h2 = Math.imul(h2 ^ (c + i), 2654435761);
+  }
+  return `fb_${(h1 >>> 0).toString(16).padStart(8, '0')}${(h2 >>> 0).toString(16).padStart(8, '0')}`;
+}
+
+export async function syncEmailDirectoryEntry(user, profile = {}){
+  const email = String(user?.email || profile?.email || '').trim().toLowerCase();
+  if(!user?.uid || !email || !email.includes('@')) return;
+  try {
+    const emailHash = await hashEmail(email);
+    if(!emailHash) return;
+    const payload = { emailHash, uid: user.uid, updatedAtMs: Date.now() };
+    const dn = String(profile?.displayName || user?.displayName || '').trim();
+    if(dn) payload.displayName = dn.slice(0, 80);
+    if(profile?.college != null && String(profile.college).trim()) payload.college = String(profile.college).trim().slice(0, 120);
+    if(profile?.course != null && String(profile.course).trim()) payload.course = String(profile.course).trim().slice(0, 60);
+    if(profile?.year != null && String(profile.year).trim()) payload.year = String(profile.year).trim().slice(0, 40);
+    if(profile?.city != null && String(profile.city).trim()) payload.city = String(profile.city).trim().slice(0, 60);
+    await FS.setDoc(FS.doc(db, 'hkEmailDirectory', emailHash), payload, { merge: true });
+  } catch {}
+}
+
+export async function lookupProfileByEmail(email){
+  const clean = String(email || '').trim().toLowerCase();
+  if(!/^\S+@\S+\.\S+$/.test(clean)) return null;
+  try {
+    const emailHash = await hashEmail(clean);
+    if(!emailHash) return null;
+    const snap = await FS.getDoc(FS.doc(db, 'hkEmailDirectory', emailHash));
+    return snap.exists() ? { id: snap.id, ...snap.data() } : null;
+  } catch { return null; }
+}
+
 // cb(user|null, { site, hk })  — site = main-site users/{uid} doc, hk = hkProfiles/{uid} doc
 export function watchUser(cb){
   return onAuthStateChanged(auth, async user => {
@@ -251,6 +298,7 @@ export function watchUser(cb){
     let site = null, hk = null;
     try { site = await ensureProfile(user); } catch(e){ console.warn('site profile', e); }
     try { const s = await safeGetDoc(FS.doc(db, 'hkProfiles', user.uid)); hk = s.exists() ? { uid: user.uid, ...s.data() } : null; } catch(e){ console.warn('hk profile', e); }
+    if(user && (hk || site)) syncEmailDirectoryEntry(user, { ...(site || {}), ...(hk || {}) });
     cb(user, { site, hk });
   });
 }
@@ -296,14 +344,20 @@ export async function ensureHkProfile(user, site, role, extra = {}){
       createdAtMs: Date.now(), createdAt: FS.serverTimestamp(), updatedAt: FS.serverTimestamp()
     };
     await FS.setDoc(rf, data);
+    syncEmailDirectoryEntry(user, data);
     return data;
   }
   const cur = snap.data();
   const roles = [...new Set([...(cur.roles || []), role])];
   await FS.updateDoc(rf, { roles, activeRole: role, updatedAt: FS.serverTimestamp() });
-  return { uid: user.uid, ...cur, roles, activeRole: role };
+  const merged = { uid: user.uid, ...cur, roles, activeRole: role };
+  syncEmailDirectoryEntry(user, merged);
+  return merged;
 }
-export const updateHkProfile = (uid, patch) => FS.updateDoc(FS.doc(db, 'hkProfiles', uid), { ...patch, updatedAt: FS.serverTimestamp() });
+export async function updateHkProfile(uid, patch){
+  await FS.updateDoc(FS.doc(db, 'hkProfiles', uid), { ...patch, updatedAt: FS.serverTimestamp() });
+  if(auth.currentUser?.uid === uid) syncEmailDirectoryEntry(auth.currentUser, patch);
+}
 export async function fetchParticipantProfile(uid){
   if(!uid) return null;
   try {
@@ -853,6 +907,35 @@ export async function allRegistrations(){ return mapDocs(await FS.getDocs(FS.que
 export async function allSubmissions(){ return mapDocs(await FS.getDocs(FS.query(FS.collection(db, 'hkSubmissions'), FS.limit(1500)))); }
 export async function allAttempts(){ return mapDocs(await FS.getDocs(FS.query(FS.collection(db, 'hkAttempts'), FS.limit(1500)))); }
 
+export const regRootUid = (reg, fallback = '') => (reg && reg.uid) || fallback || '';
+export const regLeaderUid = (reg, fallback = '') => (reg && (reg.leaderUid || reg.uid)) || fallback || '';
+export const isRegLeader = (reg, uid) => !!(reg && uid && regLeaderUid(reg) === uid);
+
+export async function transferTeamLeader(reg, h, targetUid){
+  if(!reg?.id || !targetUid) throw new Error('Select a valid team member.');
+  if(reg.teamMode !== 'team') throw new Error('Leadership transfer is only for teams.');
+  const allowed = targetUid === reg.uid || (Array.isArray(reg.memberUids) && reg.memberUids.includes(targetUid));
+  if(!allowed) throw new Error('Leadership can only be transferred to a verified joined teammate.');
+  if(regLeaderUid(reg) === targetUid) return reg;
+  const now = Date.now();
+  await FS.updateDoc(FS.doc(db, 'hkRegistrations', reg.id), { leaderUid: targetUid, updatedAtMs: now });
+  if(reg.teamCode){
+    FS.updateDoc(FS.doc(db, 'hkTeamCodes', reg.teamCode), { leaderUid: targetUid, updatedAtMs: now }).catch(() => {});
+  }
+  const next = { ...reg, leaderUid: targetUid, updatedAtMs: now };
+  if(targetUid !== reg.uid){
+    notify({
+      toUid: targetUid,
+      fromUid: regLeaderUid(reg),
+      hackathonId: reg.hackathonId || h?.id || '',
+      type: 'status',
+      title: 'You are now Team Leader',
+      body: `Team leadership for "${reg.teamName || 'your team'}" (${h?.title || reg.hackathonTitle || 'Hackathon'}) was transferred to you.`
+    }).catch(() => {});
+  }
+  return next;
+}
+
 export async function registerFor(h, user, d){
   const rid = `${h.id}_${user.uid}`, rr = FS.doc(db, 'hkRegistrations', rid), hr = FS.doc(db, 'hkHackathons', h.id);
   try {
@@ -868,25 +951,51 @@ export async function registerFor(h, user, d){
     const bannedHits = await Promise.all([...new Set(emailsToCheck)].map(em => checkBannedEmail(em)));
     if(bannedHits.some(Boolean)) throw new Error('One or more email addresses are restricted from registering.');
   }
+  const membersArr = d?.teamMode === 'team' && Array.isArray(d.members) ? d.members : [];
+  const teamSize = d?.teamMode === 'team' ? Math.max(1, Number(d.teamSize) || (membersArr.length + 1)) : 1;
+  let createdReg = null;
   await FS.runTransaction(db, async tx => {
     const hs = await tx.get(hr);
     const cur = hs.data();
     if(!cur || cur.status !== 'approved') throw new Error('This hackathon is not open.');
     if(!canRegister({ ...cur, id: h.id })) throw new Error('Registration is closed for this hackathon.');
-    tx.set(rr, { ...d, hackathonId: h.id, hackathonTitle: cur.title, hostUid: cur.hostUid, uid: user.uid, status: 'registered', stage: 0, createdAtMs: Date.now(), createdAt: FS.serverTimestamp() });
+    createdReg = {
+      ...d,
+      members: membersArr,
+      memberUids: [],
+      teamSize,
+      hackathonId: h.id,
+      hackathonTitle: cur.title,
+      hostUid: cur.hostUid,
+      uid: user.uid,
+      leaderUid: user.uid,
+      status: 'registered',
+      stage: 0,
+      createdAtMs: Date.now(),
+      createdAt: FS.serverTimestamp()
+    };
+    tx.set(rr, createdReg);
     tx.update(hr, { regCount: (cur.regCount || 0) + 1 });
   });
+  syncEmailDirectoryEntry(user, { displayName: d.name, college: d.college, course: d.course, year: d.year, city: d.city });
+  if(d?.teamMode === 'team'){
+    await ensureTeamInviteCode({ id: rid, ...createdReg }, h, false, true).catch(() => {});
+  }
   notify({ toUid: h.hostUid, fromUid: user.uid, hackathonId: h.id, type: 'registration', title: 'New registration', body: `${d.name} registered for ${h.title}.` }).catch(() => {});
+  return { id: rid, ...createdReg };
 }
 export async function cancelRegistration(h, user){
   const rr = FS.doc(db, 'hkRegistrations', `${h.id}_${user.uid}`), hr = FS.doc(db, 'hkHackathons', h.id);
+  let oldCode = '';
   await FS.runTransaction(db, async tx => {
     const [rs, hs] = await Promise.all([tx.get(rr), tx.get(hr)]);
     if(!rs.exists()) return;
+    oldCode = rs.data()?.teamCode || '';
     tx.delete(rr);
     const c = hs.exists() ? (hs.data().regCount || 0) : 0;
     if(hs.exists() && c > 0) tx.update(hr, { regCount: c - 1 });
   });
+  if(oldCode) FS.deleteDoc(FS.doc(db, 'hkTeamCodes', oldCode)).catch(() => {});
 }
 
 export async function notify({ toUid, fromUid, hackathonId = '', type = 'info', title, body }){
@@ -1090,24 +1199,26 @@ export async function hackathonMailLogs(hid, hostUid){
 export const publicStats = () => callFn('hkPublicStats');
 
 /* ---------------- project submissions ---------------- */
-export async function getSubmission(hid, uid, { fresh = false } = {}){
-  const rf = FS.doc(db, 'hkSubmissions', `${hid}_${uid}`);
+export async function getSubmission(hid, rootUid, { fresh = false } = {}){
+  const rf = FS.doc(db, 'hkSubmissions', `${hid}_${rootUid}`);
   const s = await (fresh ? freshGetDoc(rf) : safeGetDoc(rf));
   return s.exists() ? { id: s.id, ...s.data() } : null;
 }
 export async function saveSubmission(h, user, reg, d){
   const hid = h?.id || reg?.hackathonId;
   if(!hid || !user?.uid) throw new Error('Missing hackathon or user session.');
-  const id = `${hid}_${user.uid}`, rf = FS.doc(db, 'hkSubmissions', id);
-  const [freshH, freshReg, ex] = await Promise.all([
+  const [freshH, freshReg] = await Promise.all([
     fetchOne(hid, { fresh: true }).catch(() => h),
-    getRegistration(hid, user.uid, { fresh: true }).catch(() => reg),
-    freshGetDoc(rf)
+    getRegistration(hid, user.uid, { fresh: true }).catch(() => reg)
   ]);
   const activeH = freshH || h;
   const activeReg = freshReg || reg;
   if(!activeReg) throw new Error('No active registration found for this hackathon. Please register first.');
+  if(!isRegLeader(activeReg, user.uid)) throw new Error('Only the current Team Leader can submit or edit the team project.');
   if(activeReg.status === 'rejected') throw new Error('Submissions are not available because your registration was not selected.');
+  const rootUid = regRootUid(activeReg, user.uid);
+  const id = `${hid}_${rootUid}`, rf = FS.doc(db, 'hkSubmissions', id);
+  const ex = await freshGetDoc(rf);
   const subCfg = normalizeSubmissionConfig(activeH?.submission);
   if(subCfg.open === false) throw new Error('The organiser has turned off project submissions for this hackathon.');
   if(subCfg.deadlineMs > 0 && Date.now() > subCfg.deadlineMs){
@@ -1153,9 +1264,9 @@ export async function saveSubmission(h, user, reg, d){
         hackathonId: hid,
         hackathonTitle: activeH?.title || activeReg.hackathonTitle || '',
         hostUid: activeH?.hostUid || activeReg.hostUid || '',
-        uid: user.uid,
+        uid: rootUid,
         teamName: activeReg.teamName || '',
-        leaderName: activeReg.name || '',
+        leaderName: (activeReg.members || []).find(m => m?.uid === user.uid)?.name || activeReg.name || '',
         createdAtMs: Date.now(),
         updatedAtMs: Date.now(),
         score: null,
@@ -1199,16 +1310,18 @@ export function getPrototypeSubmission(sub){
 export async function savePrototypeSubmission(h, user, reg, d){
   const hid = h?.id || reg?.hackathonId;
   if(!hid || !user?.uid) throw new Error('Missing hackathon or user session.');
-  const id = `${hid}_${user.uid}`, rf = FS.doc(db, 'hkSubmissions', id);
-  const [freshH, freshReg, ex] = await Promise.all([
+  const [freshH, freshReg] = await Promise.all([
     fetchOne(hid, { fresh: true }).catch(() => h),
-    getRegistration(hid, user.uid, { fresh: true }).catch(() => reg),
-    freshGetDoc(rf)
+    getRegistration(hid, user.uid, { fresh: true }).catch(() => reg)
   ]);
   const activeH = freshH || h;
   const activeReg = freshReg || reg;
   if(!activeReg) throw new Error('No active registration found for this hackathon.');
+  if(!isRegLeader(activeReg, user.uid)) throw new Error('Only the current Team Leader can submit or edit the team prototype.');
   if(activeReg.status === 'rejected') throw new Error('Prototype submission is unavailable for this registration.');
+  const rootUid = regRootUid(activeReg, user.uid);
+  const id = `${hid}_${rootUid}`, rf = FS.doc(db, 'hkSubmissions', id);
+  const ex = await freshGetDoc(rf);
   const protoCfg = activeH?.submission?.prototype || {};
   if(!protoCfg.open) throw new Error('Prototype submissions are not open right now.');
   if(protoCfg.startMs > 0 && Date.now() < protoCfg.startMs){
@@ -1252,9 +1365,9 @@ export async function savePrototypeSubmission(h, user, reg, d){
         hackathonId: hid,
         hackathonTitle: activeH?.title || activeReg.hackathonTitle || '',
         hostUid: activeH?.hostUid || activeReg.hostUid || '',
-        uid: user.uid,
+        uid: rootUid,
         teamName: activeReg.teamName || '',
-        leaderName: activeReg.name || '',
+        leaderName: (activeReg.members || []).find(m => m?.uid === user.uid)?.name || activeReg.name || '',
         createdAtMs: Date.now(),
         updatedAtMs: Date.now(),
         score: null,
@@ -1273,7 +1386,7 @@ export async function savePrototypeSubmission(h, user, reg, d){
   } catch(err){
     const msg = String(err?.message || '');
     if(err?.code === 'permission-denied' || /permission|insufficient/i.test(msg)){
-      throw new Error('Could not save prototype right now. Make sure the main submission deadline covers the prototype window.');
+      throw new Error('Could not save prototype right now. Ask the organiser to deploy the updated firestore.rules or check window deadlines.');
     }
     throw err;
   }
@@ -1564,6 +1677,8 @@ export async function saveTest(h, user, meta, questions){
   });
   const total = qs.reduce((s, q) => s + q.marks, 0);
   const now = Date.now();
+  const prevMeta = await getTestMeta(h.id).catch(() => null);
+  const revealMode = (meta.revealMode || prevMeta?.revealMode) === 'ranks_only' ? 'ranks_only' : 'ranks_and_marks';
   await FS.setDoc(FS.doc(db, 'hkTestKeys', h.id), { hostUid: ownerUid, questions: qs, answers });
   await FS.setDoc(FS.doc(db, 'hkTests', h.id), {
     hostUid: ownerUid,
@@ -1573,6 +1688,8 @@ export async function saveTest(h, user, meta, questions){
     startMs: meta.startMs || 0,
     endMs: meta.endMs || 0,
     resultRevealMs: +meta.resultRevealMs || 0,
+    revealMode,
+    ...(prevMeta?.revealedRanks ? { revealedRanks: prevMeta.revealedRanks } : {}),
     count: qs.length,
     total,
     updatedAtMs: now
@@ -1583,6 +1700,64 @@ export async function saveTest(h, user, meta, questions){
     questions: qs,
     updatedAtMs: now
   });
+}
+
+export function computeTeamTestMetrics(reg, atts = [], meta = null){
+  const uidSet = new Set([reg?.uid, ...(Array.isArray(reg?.memberUids) ? reg.memberUids : [])].filter(Boolean));
+  const latestByUid = new Map();
+  (atts || []).forEach(a => {
+    if(!a || !uidSet.has(a.uid) || !a.submittedAtMs) return;
+    const prev = latestByUid.get(a.uid);
+    if(!prev || (a.submittedAtMs || 0) > (prev.submittedAtMs || 0)) latestByUid.set(a.uid, a);
+  });
+  const memberAtts = [...latestByUid.values()];
+  const declaredMembers = 1 + (Array.isArray(reg?.members) ? reg.members.length : 0);
+  const teamSize = Math.max(1, Number(reg?.teamSize) || declaredMembers, memberAtts.length);
+  const perMemberMax = Math.max(1, Number(meta?.total) || Number(memberAtts[0]?.total) || 100);
+  const poolMax = teamSize * perMemberMax;
+  const gradedAtts = memberAtts.filter(a => a.score != null && !a.pendingGrade);
+  const earned = gradedAtts.reduce((s, a) => s + Number(a.score || 0), 0);
+  const pendingCount = memberAtts.length - gradedAtts.length;
+  const hasAnyScore = gradedAtts.length > 0;
+  const equalizedPct = hasAnyScore ? Math.round((earned / poolMax) * 100) : null;
+  const latestSubmittedAtMs = memberAtts.reduce((mx, a) => Math.max(mx, a.submittedAtMs || 0), 0);
+  return {
+    teamSize,
+    perMemberMax,
+    poolMax,
+    earned,
+    attemptedCount: memberAtts.length,
+    gradedCount: gradedAtts.length,
+    pendingCount,
+    memberAtts,
+    equalizedPct,
+    latestSubmittedAtMs
+  };
+}
+
+export async function publishTestSettings(hid, meta, regs = [], atts = [], opts = {}){
+  if(!hid || !meta) return null;
+  const activeRegs = (regs || []).filter(r => r && r.status !== 'rejected');
+  const ranked = activeRegs.map(r => {
+    const m = computeTeamTestMetrics(r, atts, meta);
+    return { uid: r.uid, attemptedCount: m.attemptedCount, equalizedPct: m.equalizedPct, earned: m.earned, poolMax: m.poolMax, teamSize: m.teamSize };
+  }).filter(x => x.equalizedPct != null)
+    .sort((a, b) => (b.equalizedPct - a.equalizedPct) || (b.earned - a.earned));
+  const totalTeams = ranked.length;
+  const revealedRanks = {};
+  ranked.forEach((x, idx) => {
+    revealedRanks[x.uid] = { rank: idx + 1, totalTeams, equalizedPct: x.equalizedPct, earned: x.earned, poolMax: x.poolMax, teamSize: x.teamSize };
+  });
+  const revealMode = (opts.revealMode || meta.revealMode) === 'ranks_only' ? 'ranks_only' : 'ranks_and_marks';
+  const resultRevealMs = opts.resultRevealMs !== undefined ? (+opts.resultRevealMs || 0) : (+meta.resultRevealMs || 0);
+  await FS.updateDoc(FS.doc(db, 'hkTests', hid), {
+    hostUid: meta.hostUid,
+    revealMode,
+    resultRevealMs,
+    revealedRanks,
+    updatedAtMs: Date.now()
+  });
+  return { revealMode, resultRevealMs, revealedRanks };
 }
 export async function syncTestPublicQuestions(hid, questions){
   if(!hid || !Array.isArray(questions) || !questions.length) return;
@@ -2153,30 +2328,55 @@ export function generateTeamCode(){
 export const teamInviteUrl = (hid, code) =>
   `${location.origin}/hackthons-portal.html?team=${encodeURIComponent(String(code || '').trim().toUpperCase())}#/h/${encodeURIComponent(hid)}`;
 
-export async function ensureTeamInviteCode(reg, h, rotate = false){
+export async function ensureTeamInviteCode(reg, h, rotate = false, forceSync = false){
   if(!reg?.id || !reg?.hackathonId) throw new Error('Registration not found.');
-  if(reg.teamCode && !rotate) return reg.teamCode;
+  if(reg.teamCode && !rotate && !forceSync) return reg.teamCode;
   const oldCode = reg.teamCode || '';
-  let code = '';
-  for(let attempt = 0; attempt < 5; attempt++){
-    const cand = generateTeamCode();
-    const cRef = FS.doc(db, 'hkTeamCodes', cand);
-    const snap = await freshGetDoc(cRef).catch(() => null);
-    if(!snap || !snap.exists()){ code = cand; break; }
+  let code = (!rotate && reg.teamCode) ? reg.teamCode : '';
+  if(!code){
+    for(let attempt = 0; attempt < 5; attempt++){
+      const cand = generateTeamCode();
+      const cRef = FS.doc(db, 'hkTeamCodes', cand);
+      const snap = await freshGetDoc(cRef).catch(() => null);
+      if(!snap || !snap.exists()){ code = cand; break; }
+    }
+    if(!code) code = generateTeamCode() + String(Date.now()).slice(-2);
   }
-  if(!code) code = generateTeamCode() + String(Date.now()).slice(-2);
+  const preApprovedHashes = [...new Set(
+    (await Promise.all((Array.isArray(reg.members) ? reg.members : [])
+      .filter(m => m && !m.uid && (m.email || m.emailHash))
+      .map(m => m.emailHash ? Promise.resolve(m.emailHash) : hashEmail(m.email))))
+      .filter(Boolean)
+  )];
+  const claimedHashes = [...new Set(
+    (await Promise.all((Array.isArray(reg.members) ? reg.members : [])
+      .filter(m => m && m.uid && (m.email || m.emailHash))
+      .map(m => m.emailHash ? Promise.resolve(m.emailHash) : hashEmail(m.email))))
+      .filter(Boolean)
+  )];
+  const now = Date.now();
   await FS.setDoc(FS.doc(db, 'hkTeamCodes', code), {
     code,
     regId: reg.id,
     hackathonId: reg.hackathonId,
-    leaderUid: reg.uid,
+    rootUid: regRootUid(reg),
+    leaderUid: regLeaderUid(reg),
     teamName: reg.teamName || reg.name || '',
-    updatedAtMs: Date.now()
-  });
-  await FS.updateDoc(FS.doc(db, 'hkRegistrations', reg.id), {
-    teamCode: code,
-    updatedAtMs: Date.now()
-  });
+    leaderName: reg.name || '',
+    college: reg.college || '',
+    teamMax: +h?.teamMax || Math.max(1, Number(reg.teamSize) || 4),
+    teamSize: Math.max(1, Number(reg.teamSize) || ((reg.members || []).length + 1)),
+    posterURL: h?.bannerURL || h?.thumbURL || '',
+    preApprovedHashes,
+    claimedHashes,
+    updatedAtMs: now
+  }, { merge: true });
+  if(code !== oldCode){
+    await FS.updateDoc(FS.doc(db, 'hkRegistrations', reg.id), {
+      teamCode: code,
+      updatedAtMs: now
+    });
+  }
   if(oldCode && oldCode !== code){
     FS.deleteDoc(FS.doc(db, 'hkTeamCodes', oldCode)).catch(() => {});
   }
@@ -2189,22 +2389,18 @@ export async function lookupTeamCode(rawCode){
   const cs = await freshGetDoc(FS.doc(db, 'hkTeamCodes', code));
   if(!cs.exists()) throw new Error('Team code not found or expired.');
   const c = cs.data();
-  const [rs, h] = await Promise.all([
-    freshGetDoc(FS.doc(db, 'hkRegistrations', c.regId)),
-    fetchOne(c.hackathonId, { fresh: true })
-  ]);
-  if(!rs.exists()) throw new Error('The team registration no longer exists.');
-  return { code, codeDoc: c, reg: { id: rs.id, ...rs.data() }, h };
+  const h = await fetchOne(c.hackathonId, { fresh: true }).catch(() => null);
+  return { code, codeDoc: c, reg: null, h };
 }
 
-export async function joinTeamByCode(h, user, hk, site, rawCode){
+export async function joinTeamByCodeOrRequest(h, user, hk, site, rawCode, overrides = {}){
   if(!user?.uid) throw new Error('Sign in required.');
   const code = String(rawCode || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
   if(!code) throw new Error('Enter a team invite code.');
   const existingForMe = await getRegistration(h.id, user.uid, { fresh: true });
   if(existingForMe) throw new Error('You are already part of a registration for this hackathon.');
 
-  const em = (hk?.email || user.email || '').trim().toLowerCase();
+  const em = String(overrides?.email || hk?.email || user.email || '').trim().toLowerCase();
   if(em && await checkBannedEmail(em)){
     throw new Error('This account is restricted from registering.');
   }
@@ -2213,56 +2409,236 @@ export async function joinTeamByCode(h, user, hk, site, rawCode){
   if(!cs.exists()) throw new Error('Invalid or expired team invite code.');
   const c = cs.data();
   if(c.hackathonId !== h.id) throw new Error('This team code belongs to a different hackathon.');
+  if(c.rootUid === user.uid || c.leaderUid === user.uid){
+    throw new Error('You are already the leader of this team.');
+  }
 
-  const regRef = FS.doc(db, 'hkRegistrations', c.regId);
-  const tmRef = FS.doc(db, 'hkTeamMembers', `${h.id}_${user.uid}`);
-  const memberInfo = {
-    uid: user.uid,
-    name: hk?.displayName || site?.displayName || user.displayName || 'Teammate',
+  const name = String(overrides?.name || hk?.displayName || site?.displayName || user.displayName || 'Teammate').trim();
+  const phone = String(overrides?.phone || hk?.phone || '').replace(/\D/g, '').slice(-10);
+  const college = String(overrides?.college || hk?.college || site?.college || '').trim();
+  const course = String(overrides?.course || hk?.course || site?.course || '').trim();
+  const year = String(overrides?.year || hk?.year || site?.year || '').trim();
+  const myHash = em ? await hashEmail(em) : '';
+  const preApproved = !!(myHash && Array.isArray(c.preApprovedHashes) && c.preApprovedHashes.includes(myHash));
+
+  if(preApproved){
+    const regRef = FS.doc(db, 'hkRegistrations', c.regId);
+    const tmRef = FS.doc(db, 'hkTeamMembers', `${h.id}_${user.uid}`);
+    const codeRef = FS.doc(db, 'hkTeamCodes', code);
+    let joinedReg = null;
+    await FS.runTransaction(db, async tx => {
+      const [rs, hs] = await Promise.all([tx.get(regRef), tx.get(FS.doc(db, 'hkHackathons', h.id))]);
+      if(!rs.exists()) throw new Error('Team registration no longer exists.');
+      const curReg = rs.data();
+      const curH = hs.exists() ? hs.data() : h;
+      if(curReg.status === 'rejected') throw new Error('This team registration is no longer active.');
+      if((curReg.teamMode || 'solo') !== 'team') throw new Error('This registration is solo-only.');
+      if(curReg.uid === user.uid) throw new Error('You are already part of this team.');
+      const prevMems = Array.isArray(curReg.members) ? curReg.members : [];
+      const prevUids = Array.isArray(curReg.memberUids) ? curReg.memberUids : [];
+      if(prevUids.includes(user.uid)) throw new Error('You have already joined this team.');
+      const maxSize = +curH.teamMax || 1;
+      const curSize = +curReg.teamSize || (1 + prevMems.length);
+
+      let matchedIdx = prevMems.findIndex(m => m && !m.uid && String(m.email || '').trim().toLowerCase() === em);
+      let nextMems, nextSize;
+      if(matchedIdx >= 0){
+        nextMems = prevMems.map((m, idx) => idx === matchedIdx ? {
+          ...m,
+          uid: user.uid,
+          verified: true,
+          joinedAtMs: Date.now(),
+          name: m.name || name,
+          phone: m.phone || phone,
+          college: m.college || college,
+          course: m.course || course,
+          year: m.year || year
+        } : m);
+        nextSize = Math.max(curSize, 1 + nextMems.length);
+      } else {
+        if(curSize >= maxSize) throw new Error(`This team is already full (${curSize}/${maxSize} members).`);
+        nextMems = [...prevMems, { uid: user.uid, verified: true, joinedAtMs: Date.now(), name, email: em, phone, college, course, year, role: 'Member' }];
+        nextSize = curSize + 1;
+      }
+      if(nextSize > maxSize) throw new Error(`This team is already full (${curSize}/${maxSize} members).`);
+
+      const nextUids = [...prevUids, user.uid];
+      tx.update(regRef, {
+        members: nextMems,
+        memberUids: nextUids,
+        teamSize: nextSize,
+        updatedAtMs: Date.now()
+      });
+      tx.set(tmRef, {
+        hackathonId: h.id,
+        regId: c.regId,
+        leaderUid: curReg.uid,
+        uid: user.uid,
+        teamCode: code,
+        joinedAtMs: Date.now()
+      });
+      const prevClaimed = Array.isArray(c.claimedHashes) ? c.claimedHashes : [];
+      const nextClaimed = myHash && !prevClaimed.includes(myHash) ? [...prevClaimed, myHash] : prevClaimed;
+      tx.update(codeRef, {
+        teamSize: nextSize,
+        claimedHashes: nextClaimed,
+        updatedAtMs: Date.now()
+      });
+      joinedReg = { id: rs.id, ...curReg, members: nextMems, memberUids: nextUids, teamSize: nextSize };
+    });
+    syncEmailDirectoryEntry(user, { displayName: name, college, course, year });
+    return { mode: 'joined', reg: joinedReg };
+  }
+
+  const maxSlots = +h?.teamMax || +c.teamMax || 1;
+  if((+c.teamSize || 1) >= maxSlots){
+    throw new Error(`This team is already full (${c.teamSize}/${maxSlots} members).`);
+  }
+
+  const reqId = `${h.id}_${user.uid}`;
+  const reqDoc = {
+    id: reqId,
+    hackathonId: h.id,
+    regId: c.regId,
+    teamCode: code,
+    teamName: c.teamName || '',
+    leaderUid: c.leaderUid,
+    rootUid: c.rootUid || c.leaderUid,
+    requesterUid: user.uid,
+    name,
     email: em,
-    college: hk?.college || site?.college || '',
-    role: 'Joined Member'
+    phone,
+    college,
+    course,
+    year,
+    status: 'pending',
+    approvalSeenAtMs: 0,
+    createdAtMs: Date.now(),
+    updatedAtMs: Date.now()
   };
-
-  let joinedReg = null;
-  await FS.runTransaction(db, async tx => {
-    const [rs, hs] = await Promise.all([tx.get(regRef), tx.get(FS.doc(db, 'hkHackathons', h.id))]);
-    if(!rs.exists()) throw new Error('Team registration no longer exists.');
-    const curReg = rs.data();
-    const curH = hs.exists() ? hs.data() : h;
-    if(curReg.status === 'rejected') throw new Error('This team registration is no longer active.');
-    if((curReg.teamMode || 'solo') !== 'team') throw new Error('This registration is solo-only.');
-    if(curReg.uid === user.uid) throw new Error('You are already the leader of this team.');
-    const prevMems = Array.isArray(curReg.members) ? curReg.members : [];
-    const prevUids = Array.isArray(curReg.memberUids) ? curReg.memberUids : [];
-    if(prevUids.includes(user.uid)) throw new Error('You have already joined this team.');
-    const maxSize = +curH.teamMax || 1;
-    const curSize = +curReg.teamSize || (1 + prevMems.length);
-    if(curSize >= maxSize) throw new Error(`This team is already full (${curSize}/${maxSize} members).`);
-
-    const nextMems = [...prevMems, memberInfo];
-    const nextUids = [...prevUids, user.uid];
-    const nextSize = curSize + 1;
-    tx.update(regRef, {
-      members: nextMems,
-      memberUids: nextUids,
-      teamSize: nextSize,
-      updatedAtMs: Date.now()
-    });
-    tx.set(tmRef, {
-      hackathonId: h.id,
-      regId: c.regId,
-      leaderUid: curReg.uid,
-      uid: user.uid,
-      teamCode: code,
-      joinedAtMs: Date.now()
-    });
-    joinedReg = { id: rs.id, ...curReg, members: nextMems, memberUids: nextUids, teamSize: nextSize };
-  });
-  return joinedReg;
+  await FS.setDoc(FS.doc(db, 'hkTeamRequests', reqId), reqDoc);
+  syncEmailDirectoryEntry(user, { displayName: name, college, course, year });
+  notify({
+    toUid: c.leaderUid,
+    fromUid: user.uid,
+    hackathonId: h.id,
+    type: 'registration',
+    title: 'Team join request received',
+    body: `${name} requested to join Team ${c.teamName || code} for ${h.title}.`
+  }).catch(() => {});
+  return { mode: 'requested', request: reqDoc };
 }
 
-/* ---------------- Feature 4: Find Teammates Board (No Email/Phone Public) ---------------- */
+export async function joinTeamByCode(h, user, hk, site, rawCode, overrides = {}){
+  return joinTeamByCodeOrRequest(h, user, hk, site, rawCode, overrides);
+}
+
+export function watchLeaderTeamRequests(uid, cb){
+  if(!uid){ cb([]); return () => {}; }
+  let byLeader = [], byRoot = [];
+  const emit = () => {
+    const map = new Map();
+    [...byLeader, ...byRoot].forEach(r => { if(r && r.status === 'pending' && !map.has(r.id)) map.set(r.id, r); });
+    cb([...map.values()].sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0)));
+  };
+  const u1 = FS.onSnapshot(FS.query(FS.collection(db, 'hkTeamRequests'), FS.where('leaderUid', '==', uid), FS.limit(100)),
+    s => { byLeader = mapDocs(s); emit(); }, () => { byLeader = []; emit(); });
+  const u2 = FS.onSnapshot(FS.query(FS.collection(db, 'hkTeamRequests'), FS.where('rootUid', '==', uid), FS.limit(100)),
+    s => { byRoot = mapDocs(s); emit(); }, () => { byRoot = []; emit(); });
+  return () => { u1?.(); u2?.(); };
+}
+
+export function watchMyTeamRequests(uid, cb){
+  if(!uid){ cb([]); return () => {}; }
+  return FS.onSnapshot(FS.query(FS.collection(db, 'hkTeamRequests'), FS.where('requesterUid', '==', uid), FS.limit(100)),
+    s => cb(mapDocs(s).sort((a, b) => (b.updatedAtMs || b.createdAtMs || 0) - (a.updatedAtMs || a.createdAtMs || 0))),
+    () => cb([]));
+}
+
+export async function markTeamRequestApprovalSeen(reqId){
+  if(!reqId) return;
+  try { await FS.updateDoc(FS.doc(db, 'hkTeamRequests', reqId), { approvalSeenAtMs: Date.now(), updatedAtMs: Date.now() }); } catch {}
+}
+
+export async function approveTeamRequest(req, h){
+  if(!req?.id || !req?.regId || !req?.requesterUid) throw new Error('Invalid team request.');
+  const regRef = FS.doc(db, 'hkRegistrations', req.regId);
+  const reqRef = FS.doc(db, 'hkTeamRequests', req.id);
+  const tmRef = FS.doc(db, 'hkTeamMembers', `${req.hackathonId}_${req.requesterUid}`);
+  const hackRef = FS.doc(db, 'hkHackathons', req.hackathonId);
+  const now = Date.now();
+  let nextReg = null;
+  await FS.runTransaction(db, async tx => {
+    const [rs, reqSnap, hs] = await Promise.all([tx.get(regRef), tx.get(reqRef), tx.get(hackRef)]);
+    if(!rs.exists()) throw new Error('Team registration not found.');
+    const curReg = rs.data();
+    const curH = hs.exists() ? hs.data() : (h || {});
+    if(curReg.status === 'rejected') throw new Error('Cannot add members to a rejected team.');
+    const prevMems = Array.isArray(curReg.members) ? curReg.members : [];
+    const prevUids = Array.isArray(curReg.memberUids) ? curReg.memberUids : [];
+    if(prevUids.includes(req.requesterUid) || curReg.uid === req.requesterUid){
+      tx.update(reqRef, { status: 'approved', updatedAtMs: now });
+      nextReg = { id: rs.id, ...curReg };
+      return;
+    }
+    const maxSize = +curH.teamMax || 1;
+    const curSize = +curReg.teamSize || (1 + prevMems.length);
+    const reqEm = String(req.email || '').trim().toLowerCase();
+    const matchedIdx = prevMems.findIndex(m => m && !m.uid && String(m.email || '').trim().toLowerCase() === reqEm);
+    let nextMems, nextSize;
+    if(matchedIdx >= 0){
+      nextMems = prevMems.map((m, i) => i === matchedIdx ? {
+        ...m, uid: req.requesterUid, verified: true, joinedAtMs: now,
+        name: req.name || m.name, phone: req.phone || m.phone, college: req.college || m.college,
+        course: req.course || m.course, year: req.year || m.year
+      } : m);
+      nextSize = Math.max(curSize, 1 + nextMems.length);
+    } else {
+      if(curSize >= maxSize) throw new Error(`Team is already at max capacity (${curSize}/${maxSize}).`);
+      nextMems = [...prevMems, {
+        uid: req.requesterUid, verified: true, joinedAtMs: now,
+        name: req.name || 'Teammate', email: reqEm, phone: req.phone || '',
+        college: req.college || '', course: req.course || '', year: req.year || '', role: 'Member'
+      }];
+      nextSize = curSize + 1;
+    }
+    if(nextSize > maxSize) throw new Error(`Team capacity exceeded (${nextSize}/${maxSize}).`);
+    const nextUids = [...prevUids, req.requesterUid];
+    tx.update(regRef, { members: nextMems, memberUids: nextUids, teamSize: nextSize, updatedAtMs: now });
+    if(reqSnap.exists()) tx.update(reqRef, { status: 'approved', leaderUid: regLeaderUid(curReg), updatedAtMs: now });
+    tx.set(tmRef, {
+      hackathonId: req.hackathonId,
+      regId: req.regId,
+      leaderUid: curReg.uid,
+      uid: req.requesterUid,
+      teamCode: req.teamCode || curReg.teamCode || '',
+      joinedAtMs: now
+    });
+    nextReg = { id: rs.id, ...curReg, members: nextMems, memberUids: nextUids, teamSize: nextSize };
+  });
+  if(nextReg?.teamCode || req.teamCode){
+    FS.updateDoc(FS.doc(db, 'hkTeamCodes', nextReg?.teamCode || req.teamCode), {
+      teamSize: nextReg?.teamSize || 1,
+      updatedAtMs: now
+    }).catch(() => {});
+  }
+  notify({
+    toUid: req.requesterUid,
+    fromUid: regLeaderUid(nextReg) || req.leaderUid,
+    hackathonId: req.hackathonId,
+    type: 'approved',
+    title: 'Team join request approved!',
+    body: `You are now verified on Team ${nextReg?.teamName || req.teamName || ''} for ${h?.title || 'Hackathon'}.`
+  }).catch(() => {});
+  return nextReg;
+}
+
+export async function rejectTeamRequest(req){
+  if(!req?.id) throw new Error('Invalid team request.');
+  await FS.updateDoc(FS.doc(db, 'hkTeamRequests', req.id), { status: 'rejected', updatedAtMs: Date.now() });
+}
+
+/* ---------------- Feature 4: Find Teammates Board (No Email/Phone/Code Public) ---------------- */
 export async function fetchTeammatePosts(hid){
   if(!hid) return [];
   try {
@@ -2287,7 +2663,6 @@ export async function saveTeammatePost(hid, user, data){
     note: String(data.note || '').trim().slice(0, 320),
     mode: data.mode === 'has_team' ? 'has_team' : 'looking_for_team',
     teamName: data.mode === 'has_team' ? String(data.teamName || '').trim().slice(0, 80) : '',
-    teamCode: data.mode === 'has_team' ? String(data.teamCode || '').trim().toUpperCase().slice(0, 12) : '',
     openSlots: data.mode === 'has_team' ? Math.max(1, Math.min(10, Number(data.openSlots) || 1)) : 1,
     updatedAtMs: Date.now()
   };
@@ -2298,7 +2673,7 @@ export async function deleteTeammatePost(hid, uid){
   if(!hid || !uid) return;
   await FS.deleteDoc(FS.doc(db, 'hkTeammatePosts', `${hid}_${uid}`));
 }
-export async function sendTeammatePing(hid, toUid, fromUser, fromHk, message, teamCode = ''){
+export async function sendTeammatePing(hid, toUid, fromUser, fromHk, message){
   if(!hid || !toUid || !fromUser?.uid) throw new Error('Sign in required.');
   if(toUid === fromUser.uid) throw new Error('You cannot ping yourself.');
   const msg = String(message || '').trim().slice(0, 400);
@@ -2311,7 +2686,6 @@ export async function sendTeammatePing(hid, toUid, fromUser, fromHk, message, te
     fromCollege: String(fromHk?.college || '').trim().slice(0, 100),
     fromGithub: String(fromHk?.github || '').trim().slice(0, 140),
     fromLinkedin: String(fromHk?.linkedin || '').trim().slice(0, 140),
-    teamCode: String(teamCode || '').trim().toUpperCase().slice(0, 12),
     message: msg,
     createdAtMs: Date.now()
   });
@@ -2403,21 +2777,38 @@ export function memberAttendanceKey(m, idx = 0){
 
 export function regMembersList(reg){
   if(!reg) return [];
+  const activeLeader = regLeaderUid(reg);
+  const memberUids = Array.isArray(reg.memberUids) ? reg.memberUids : [];
+  const creatorIsLeader = activeLeader === reg.uid;
   const out = [{
     key: 'leader',
     name: String(reg.name || 'Team Leader').trim(),
     email: String(reg.email || '').trim().toLowerCase(),
-    role: reg.teamMode === 'solo' ? 'Solo Participant' : 'Team Leader',
+    college: String(reg.college || '').trim(),
+    course: String(reg.course || '').trim(),
+    year: String(reg.year || '').trim(),
+    role: reg.teamMode === 'solo' ? 'Solo Participant' : (creatorIsLeader ? 'Team Leader' : 'Founder · Member'),
+    isLeader: creatorIsLeader,
+    isCreator: true,
+    verified: true,
     uid: reg.uid || ''
   }];
   const mems = Array.isArray(reg.members) ? reg.members : [];
   mems.forEach((m, idx) => {
     if(!m) return;
+    const isVerified = !!(m.uid && (memberUids.includes(m.uid) || m.verified));
+    const isLeaderMem = !!(m.uid && m.uid === activeLeader);
     out.push({
       key: memberAttendanceKey(m, idx),
       name: String(m.name || `Member ${idx + 2}`).trim(),
       email: String(m.email || '').trim().toLowerCase(),
-      role: String(m.role || 'Member').trim(),
+      college: String(m.college || '').trim(),
+      course: String(m.course || '').trim(),
+      year: String(m.year || '').trim(),
+      role: isLeaderMem ? 'Team Leader' : String(m.role || 'Member').trim(),
+      isLeader: isLeaderMem,
+      isCreator: false,
+      verified: isVerified,
       uid: m.uid || ''
     });
   });
@@ -3061,9 +3452,9 @@ export async function myJudgeScores(hid, judgeUid){
 }
 
 /* ---------------- Feature 8: Public Project Gallery ---------------- */
-export async function setGalleryConsent(hid, leaderUid, consent){
-  if(!hid || !leaderUid) throw new Error('Missing submission.');
-  await FS.updateDoc(FS.doc(db, 'hkSubmissions', `${hid}_${leaderUid}`), {
+export async function setGalleryConsent(hid, rootUid, consent){
+  if(!hid || !rootUid) throw new Error('Missing submission.');
+  await FS.updateDoc(FS.doc(db, 'hkSubmissions', `${hid}_${rootUid}`), {
     galleryConsent: !!consent,
     updatedAtMs: Date.now()
   });
@@ -3188,13 +3579,12 @@ export function getHackathonStagePlan(h, meta = null, subs = []){
   const rounds = roundsOf(h);
   const subCfg = normalizeSubmissionConfig(h?.submission);
   const protoCfg = subCfg.prototype && typeof subCfg.prototype === 'object' ? subCfg.prototype : {};
-  const logi = subCfg.logistics && typeof subCfg.logistics === 'object' ? subCfg.logistics : {};
   const hasProtoInSubs = Array.isArray(subs) && subs.some(s => !!getPrototypeSubmission(s));
   const hasProtoInRounds = rounds.some(r => /proto|develop|offline|final\s*build|hackathon\s*round/i.test(String(r.name || '')));
 
   const hasSubs = subCfg.open !== false || (Array.isArray(subs) && subs.length > 0) || rounds.some(r => /sub|idea|ppt|project|review/i.test(String(r.name || '')));
   const hasTest = !!meta || rounds.some(r => /test|quiz|screen|mcq|aptitude|assessment/i.test(String(r.name || '')));
-  const hasProto = !!(protoCfg.open || protoCfg.deadlineMs || protoCfg.title || hasProtoInSubs || hasProtoInRounds || (logi && logi.mode) || rounds.length >= 3);
+  const hasProto = !!(protoCfg.open || protoCfg.deadlineMs || protoCfg.title || hasProtoInSubs || hasProtoInRounds || rounds.length >= 3);
 
   const ordered = [];
   const pushUnique = key => { if(!ordered.includes(key)) ordered.push(key); };
@@ -3211,7 +3601,11 @@ export function getHackathonStagePlan(h, meta = null, subs = []){
 
   if(hasSubs) pushUnique('subs');
   if(hasTest) pushUnique('test');
-  if(hasProto) pushUnique('proto');
+  if(hasProto){
+    const pi = ordered.indexOf('proto');
+    if(pi !== -1) ordered.splice(pi, 1);
+    ordered.push('proto');
+  }
 
   const lastRoundKey = ordered[ordered.length - 1] || (hasProto ? 'proto' : hasSubs ? 'subs' : 'test');
   const finalCriteria = (hasProto && lastRoundKey === 'proto')

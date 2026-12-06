@@ -454,7 +454,7 @@ function filteredTeams(){
     if(S.filterAtt === 'checked' && !isChecked) return false;
     if(!needle) return true;
     const memBlob = (r.members || []).map(m => `${m.name || ''} ${m.email || ''}`).join(' ');
-    return [r.teamName, r.name, r.email, r.teamCode, r.college, memBlob].join(' ').toLowerCase().includes(needle);
+    return [r.teamName, r.name, r.email, r.college, memBlob].join(' ').toLowerCase().includes(needle);
   });
 }
 
@@ -475,7 +475,7 @@ function renderTeamCard(r){
           </span>
         </div>
         <div class="hk-xs hk-muted" style="margin-top:3px">
-          Leader: ${esc(r.name)} · ${esc(r.college || '—')}${r.teamCode ? ` · Code <b>${esc(r.teamCode)}</b>` : ''}
+          Leader: ${esc(r.name)} · ${esc(r.college || '—')}
         </div>
       </div>
       ${S.isHost && doneCnt < members.length && !closed

@@ -304,7 +304,7 @@ export function openBulkGenerateModal({
     categoryMap.set(c.uid, c.defaultCategory);
     rankMap.set(c.uid, c.defaultRankTitle);
     if (Array.isArray(preselectedUids) && preselectedUids.length) {
-      if (preselectedUids.includes(c.uid)) selected.add(c.uid);
+      if (preselectedUids.includes(c.uid) || (c.rootUid && preselectedUids.includes(c.rootUid))) selected.add(c.uid);
     } else if (!c.hasIssuedDefault) {
       selected.add(c.uid);
     }
@@ -344,6 +344,11 @@ export function openBulkGenerateModal({
           const cat = c.isWinner ? 'winner' : (categoryMap.get(c.uid) || c.defaultCategory);
           list.push({
             uid: c.uid,
+            rootUid: c.rootUid,
+            name: c.name,
+            email: c.email,
+            teamName: c.teamName,
+            college: c.college,
             reg: c.reg,
             isWinner: c.isWinner,
             category: cat,
@@ -619,7 +624,7 @@ export function openBulkGenerateModal({
             const rTitle = cat === 'winner' ? (rankMap.get(targetCand.uid) || targetCand.defaultRankTitle) : 'Participant';
             openLiveCertPreviewModal({
               h,
-              reg: targetCand.reg,
+              reg: { ...(targetCand.reg || {}), uid: targetCand.uid, rootUid: targetCand.rootUid || targetCand.reg?.uid, name: targetCand.name, email: targetCand.email },
               regs,
               ownerProfile,
               subs,
@@ -1264,13 +1269,18 @@ export function openLiveCertPreviewModal({
       : (sig.title || ownerProfile?.designation || (h.brandName ? `Organiser, ${h.brandName}` : 'Hackathon Organiser'));
     const fakeReg = {
       ...(c?.reg || {}),
+      rootUid: c?.rootUid || c?.reg?.uid || activeUid,
       uid: activeUid,
       name: state.name.trim() || c?.name || 'Participant',
+      email: c?.email || c?.reg?.email || '',
       teamName: state.teamName.trim()
     };
     const rec = CC.buildCertificateRecord({
       h,
       reg: fakeReg,
+      recipientUid: activeUid,
+      recipientName: fakeReg.name,
+      recipientEmail: fakeReg.email,
       category: state.category,
       rankTitle: state.category === 'winner' ? (state.rankTitle.trim() || c?.defaultRankTitle || 'Hackathon Winner') : 'Participant',
       prize: state.category === 'winner' ? (c?.prize || issued?.prize || '') : '',

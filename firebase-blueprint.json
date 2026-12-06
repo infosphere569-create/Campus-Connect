@@ -25,16 +25,19 @@
     },
     "hkRegistration": {
       "title": "Hackathon Team / Solo Registration",
-      "description": "Team or solo registration for a hackathon with member list, status progression, and member-level single-use venue QR attendance state.",
+      "description": "Team or solo registration for a hackathon with active leaderUid transfer support, member list, status progression, and member-level single-use venue QR attendance state.",
       "type": "object",
       "properties": {
         "hackathonId": { "type": "string" },
         "uid": { "type": "string" },
+        "leaderUid": { "type": "string" },
         "hostUid": { "type": "string" },
         "name": { "type": "string" },
         "email": { "type": "string" },
         "teamName": { "type": "string" },
         "teamMode": { "type": "string", "enum": ["solo", "team"] },
+        "teamCode": { "type": "string" },
+        "teamSize": { "type": "integer" },
         "members": { "type": "array" },
         "memberUids": { "type": "array", "items": { "type": "string" } },
         "status": { "type": "string", "enum": ["registered", "shortlisted", "selected", "waitlisted", "rejected"] },
@@ -48,6 +51,70 @@
         "usedQrTokens": { "type": "array", "items": { "type": "string" } }
       },
       "required": ["hackathonId", "uid", "hostUid", "status", "stage"]
+    },
+    "hkEmailDirectory": {
+      "title": "Hashed Student Gmail Directory",
+      "description": "Privacy-preserving SHA-256 email hash directory for auto-filling registered student registration details without exposing raw email addresses or phone numbers.",
+      "type": "object",
+      "properties": {
+        "emailHash": { "type": "string" },
+        "uid": { "type": "string" },
+        "displayName": { "type": "string" },
+        "college": { "type": "string" },
+        "course": { "type": "string" },
+        "year": { "type": "string" },
+        "city": { "type": "string" },
+        "updatedAtMs": { "type": "integer" }
+      },
+      "required": ["emailHash", "uid", "displayName"]
+    },
+    "hkTeamCode": {
+      "title": "Team Invite Code Summary",
+      "description": "Non-PII team summary mapped by short invite code so invitees can preview team details and pre-approved hashed emails without direct hkRegistrations read access.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string" },
+        "regId": { "type": "string" },
+        "hackathonId": { "type": "string" },
+        "rootUid": { "type": "string" },
+        "leaderUid": { "type": "string" },
+        "teamName": { "type": "string" },
+        "leaderName": { "type": "string" },
+        "college": { "type": "string" },
+        "teamMax": { "type": "integer" },
+        "teamSize": { "type": "integer" },
+        "posterURL": { "type": "string" },
+        "preApprovedHashes": { "type": "array", "items": { "type": "string" } },
+        "claimedHashes": { "type": "array", "items": { "type": "string" } },
+        "updatedAtMs": { "type": "integer" }
+      },
+      "required": ["code", "regId", "hackathonId", "leaderUid"]
+    },
+    "hkTeamRequest": {
+      "title": "Team Join Request",
+      "description": "Join-via-code request sent to a Team Leader when the requester email was not pre-added to the team roster.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "hackathonId": { "type": "string" },
+        "regId": { "type": "string" },
+        "teamCode": { "type": "string" },
+        "teamName": { "type": "string" },
+        "leaderUid": { "type": "string" },
+        "rootUid": { "type": "string" },
+        "requesterUid": { "type": "string" },
+        "name": { "type": "string" },
+        "email": { "type": "string" },
+        "phone": { "type": "string" },
+        "college": { "type": "string" },
+        "course": { "type": "string" },
+        "year": { "type": "string" },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "approvalSeenAtMs": { "type": "integer" },
+        "createdAtMs": { "type": "integer" },
+        "updatedAtMs": { "type": "integer" }
+      },
+      "required": ["hackathonId", "regId", "teamCode", "leaderUid", "requesterUid", "status"]
     },
     "hkJudgeScore": {
       "title": "Judge Rubric Evaluation",
@@ -100,6 +167,18 @@
     "/hkRegistrations/{rid}": {
       "schema": { "$ref": "#/entities/hkRegistration" },
       "description": "Participant/team registrations and venue attendance status."
+    },
+    "/hkEmailDirectory/{emailHash}": {
+      "schema": { "$ref": "#/entities/hkEmailDirectory" },
+      "description": "Hashed student email directory for safe registration auto-fill."
+    },
+    "/hkTeamCodes/{code}": {
+      "schema": { "$ref": "#/entities/hkTeamCode" },
+      "description": "Non-PII team invite summaries indexed by team code."
+    },
+    "/hkTeamRequests/{reqId}": {
+      "schema": { "$ref": "#/entities/hkTeamRequest" },
+      "description": "External team join requests awaiting Team Leader approval."
     },
     "/hkJudgeScores/{sid}": {
       "schema": { "$ref": "#/entities/hkJudgeScore" },

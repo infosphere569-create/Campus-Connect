@@ -2,7 +2,7 @@
 // Host views (dashboard, create wizard, manage) live in hk-host.js.
 import { initBg } from './hk-bg.js';
 import * as C from './hk-core.js';
-import { card, spot, empty, skeletonCards, detailHeader, detailBody, factsCard, bindTabs, statusBadge, countdownHtml, startCountdowns, mediaStyle, applicationStepperHtml, computeApplicationStatus, calendarButtonsHtml, isWinnerRevealOpen } from './hk-ui.js';
+import { card, spot, empty, skeletonCards, detailHeader, detailBody, factsCard, bindTabs, statusBadge, countdownHtml, startCountdowns, mediaStyle, applicationStepperHtml, computeApplicationStatus, calendarButtonsHtml, isWinnerRevealOpen, MODE, showApprovalCheckModal } from './hk-ui.js';
 import { hostDash, wizard } from './hk-host.js';
 import { manage } from './hk-manage.js';
 import { dash } from './hk-dash.js';
@@ -146,7 +146,7 @@ function locModal(){
 /* ---------- router ---------- */
 const ROUTES = [
   [/^\/home$/, home], [/^\/explore$/, explore], [/^\/h\/([\w-]+)$/, detail], [/^\/my$/, myHacks],
-  [/^\/my\/([\w-]+)(?:\/(cert|result)(?:\/([\w-]+))?)?$/, (t, id, focusSection, focusCertId) => guardPart(t, () => dash(ctx(t), id, { focusSection: focusSection || '', focusCertId: focusCertId || '' }))],
+  [/^\/my\/([\w-]+)(?:\/(cert|result|sub)(?:\/([\w-]+))?)?$/, (t, id, focusSection, focusCertId) => guardPart(t, () => dash(ctx(t), id, { focusSection: focusSection || '', focusCertId: focusCertId || '' }))],
   [/^\/host$/, (t) => guardHost(t, () => hostDash(ctx(t)))], [/^\/host\/new$/, (t) => guardHost(t, () => wizard(ctx(t), null))],
   [/^\/host\/edit\/([\w-]+)$/, (t, id) => guardHost(t, () => wizard(ctx(t), id))], [/^\/host\/manage\/([\w-]+)(?:\/([\w-]+))?$/, (t, id, initTab) => guardHost(t, () => manage({ ...ctx(t), initialTab: initTab || 'overview' }, id))],
   [/^\/judge\/([\w-]+)$/, (t, id) => {
@@ -183,7 +183,7 @@ async function route(){
     const m = path.match(re); if(!m) continue;
     view.innerHTML = `<div class="hk-view">${skeletonCards(3)}</div>`;
     try { await fn(t, ...m.slice(1)); } catch(e){ if(!stale(t)){ view.innerHTML = fail(e); icons(); } }
-    if(!stale(t)){ icons(); if(!/\/(cert|result)(?:\/|$)/.test(path)) scrollTo({ top: 0 }); }
+    if(!stale(t)){ icons(); if(!/\/(cert|result|sub)(?:\/|$)/.test(path)) scrollTo({ top: 0 }); }
     return;
   }
   nav(S.role === 'host' ? '#/host' : '#/home');
@@ -226,6 +226,27 @@ async function home(t){
     registered: { cls: 'registered', ic: 'clock', label: 'Registered · Pending' }
   };
 
+  let pendingReqMap = new Map();
+  let homeReqUnsub = null;
+  if(S.role !== 'host' && activeRegs.some(r => C.isRegLeader(r, S.user.uid) && r.teamMode === 'team')){
+    homeReqUnsub = C.watchLeaderTeamRequests(S.user.uid, list => {
+      pendingReqMap = new Map();
+      (list || []).forEach(rq => {
+        if(!rq?.hackathonId) return;
+        pendingReqMap.set(rq.hackathonId, (pendingReqMap.get(rq.hackathonId) || 0) + 1);
+      });
+      if(curPath() === '/home' && !stale(t)){
+        $$('[data-home-req]', view).forEach(el => {
+          const cnt = pendingReqMap.get(el.dataset.homeReq) || 0;
+          el.classList.toggle('hk-hidden', !cnt);
+          el.textContent = `${cnt} Join Request${cnt === 1 ? '' : 's'}`;
+        });
+      }
+    });
+    const prevClean = S.cleanup;
+    S.cleanup = () => { homeReqUnsub?.(); prevClean?.(); };
+  }
+
   const renderYourHacks = () => {
     if(!activeRegs.length) return '';
     return `<div style="margin-bottom:28px">
@@ -234,9 +255,9 @@ async function home(t){
         ${activeRegs.map(r => {
           const h = hMap.get(r.hackathonId) || { id: r.hackathonId, title: r.hackathonTitle || 'Hackathon' };
           const st = ST_MAP[r.status] || ST_MAP.registered;
-          const rounds = C.roundsOf(h);
           const stepper = applicationStepperHtml({ reg: r, hasSubmission: h.submission?.open !== false, compact: true });
           const isRejected = r.status === 'rejected';
+          const reqCount = C.isRegLeader(r, S.user.uid) ? (pendingReqMap.get(h.id) || 0) : 0;
           const actionBtn = isRejected
             ? ''
             : `<a class="hk-btn sm primary" href="#/my/${esc(h.id)}"><i data-lucide="layout-dashboard"></i>Open dashboard</a>`;
@@ -249,7 +270,8 @@ async function home(t){
                   <div class="hk-xs hk-muted">${esc(h.brandName || h.hostName || 'Organiser')} · ${r.teamMode === 'solo' ? 'Solo' : 'Team ' + esc(r.teamName || '')}</div>
                 </div>
               </div>
-              <div style="display:flex;align-items:center;gap:8px">
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                <a class="hk-chip warn ${reqCount ? '' : 'hk-hidden'}" href="#/my/${esc(h.id)}" data-home-req="${esc(h.id)}">${reqCount} Join Request${reqCount === 1 ? '' : 's'}</a>
                 <span class="hk-chip ${st.cls}"><i data-lucide="${st.ic}"></i>${st.label}</span>
                 ${actionBtn}
               </div>
@@ -262,7 +284,7 @@ async function home(t){
   };
 
   const renderHorizontalCard = (h, i) => {
-    const [ml, mi] = C.MODE[h.mode] || C.MODE.offline;
+    const [ml, mi] = MODE[h.mode] || MODE.offline || ['In-person', 'map-pin'];
     const hasImg = !!C.safeUrl(h.thumbURL || h.bannerURL);
     return `<a class="hk-card-h" href="hackathon.html?id=${esc(h.id)}" data-open="${esc(h.id)}" style="animation-delay:${Math.min(i, 12) * 40}ms">
       <div class="hk-card-media ${hasImg ? '' : 'hk-ph'}" style="${mediaStyle(h)}">${hasImg ? '' : esc(C.initials(h.title))}
@@ -474,20 +496,20 @@ function registerModal(h, initJoinCode = ''){
   const cleanInitCode = String(initJoinCode || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
   const initMode = (!soloOnly && cleanInitCode) ? 'join' : (teamOnly ? 'team' : 'solo');
   const rf = h.regFields || {};
-  const courseOpts = C.COURSES.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
-  const yearOpts = C.YEARS.map(y => `<option value="${esc(y)}">${esc(y)}</option>`).join('');
+  const optList = (arr, sel = '') => arr.map(v => `<option value="${esc(v)}" ${v === sel ? 'selected' : ''}>${esc(v)}</option>`).join('');
   const memRow = (i, m = {}) => `<div class="hk-mem-card hk-mem" data-i="${i}">
     <div class="hk-mem-head"><span>Member #${i + 2}</span><button type="button" class="hk-btn icon sm ghost" data-rm aria-label="Remove member"><i data-lucide="x"></i></button></div>
     <div class="hk-grid3">
-      <input class="hk-input" name="mn" placeholder="Full name *" required value="${esc(m.name || '')}" maxlength="80">
-      <input class="hk-input" name="me" type="email" placeholder="Gmail / Email *" required value="${esc(m.email || '')}">
-      <input class="hk-input" name="mp" inputmode="tel" placeholder="Contact no. (optional)" value="${esc(m.phone || '')}">
+      <div class="hk-field"><label>Full name *</label><input class="hk-input" name="mn" placeholder="Full name *" required value="${esc(m.name || '')}" maxlength="80"></div>
+      <div class="hk-field"><label>Gmail / Email *</label><input class="hk-input" name="me" type="email" placeholder="Gmail / Email *" required value="${esc(m.email || '')}"></div>
+      <div class="hk-field"><label>Contact no.</label><input class="hk-input" name="mp" inputmode="tel" placeholder="Optional phone" value="${esc(m.phone || '')}"></div>
     </div>
     <div class="hk-grid3">
-      <input class="hk-input" name="mcol" placeholder="College / University *" required value="${esc(m.college || '')}" maxlength="120">
-      <select class="hk-select" name="mc" required aria-label="Course"><option value="">Select course *</option>${courseOpts}</select>
-      <select class="hk-select" name="my" required aria-label="Year"><option value="">Select year *</option>${yearOpts}</select>
+      <div class="hk-field"><label>College / University *</label><input class="hk-input" name="mcol" placeholder="College / University *" required value="${esc(m.college || '')}" maxlength="120"></div>
+      <div class="hk-field"><label>Course *</label><select class="hk-select" name="mc" required aria-label="Course"><option value="">Select course *</option>${optList(C.COURSES, m.course || '')}</select></div>
+      <div class="hk-field"><label>Year *</label><select class="hk-select" name="my" required aria-label="Year"><option value="">Select year *</option>${optList(C.YEARS, m.year || '')}</select></div>
     </div>
+    <div class="hk-xs hk-muted hk-hidden" data-mem-lookup></div>
     <div class="hk-field-err hk-hidden" data-mem-err></div>
   </div>`;
 
@@ -555,18 +577,66 @@ function registerModal(h, initJoinCode = ''){
       errEl.innerHTML = '';
       return false;
     };
+    const profileCache = new Map();
+    const lookupTimers = new WeakMap();
+    const runMemberEmailLookup = async (cardEl) => {
+      const emailEl = $('[name="me"]', cardEl), lookEl = $('[data-mem-lookup]', cardEl);
+      if(!emailEl || !lookEl) return;
+      const em = emailEl.value.trim().toLowerCase();
+      if(!em || !/^\S+@\S+\.\S+$/.test(em)){
+        lookEl.classList.add('hk-hidden');
+        lookEl.textContent = '';
+        return;
+      }
+      lookEl.classList.remove('hk-hidden');
+      lookEl.style.color = 'var(--hk-muted)';
+      lookEl.textContent = 'Checking registered profile…';
+      let prof = profileCache.has(em) ? profileCache.get(em) : await C.lookupProfileByEmail(em).catch(() => null);
+      profileCache.set(em, prof || null);
+      if(emailEl.value.trim().toLowerCase() !== em) return;
+      if(prof){
+        const fillField = (sel, val) => {
+          const inp = $(sel, cardEl);
+          if(!inp || !val) return;
+          if(!inp.value.trim() || inp.dataset.autofill === '1'){
+            inp.value = val;
+            inp.dataset.autofill = '1';
+          }
+        };
+        fillField('[name="mn"]', prof.displayName || prof.name || '');
+        fillField('[name="mcol"]', prof.college || '');
+        fillField('[name="mc"]', prof.course || '');
+        fillField('[name="my"]', prof.year || '');
+        lookEl.style.color = 'var(--hk-p)';
+        lookEl.textContent = '✓ Found registered student profile — prefilled (you can edit)';
+      } else {
+        lookEl.style.color = 'var(--hk-muted)';
+        lookEl.textContent = 'Not registered on Campus Connect One yet — enter details manually.';
+      }
+    };
     const add = () => { if(count() >= max - 1) return toast(`Maximum team size is ${max}.`, 'error'); mems.insertAdjacentHTML('beforeend', memRow(count())); icons(); };
     if(mems){
       for(let i = 0; i < Math.max(0, min - 1); i++) mems.insertAdjacentHTML('beforeend', memRow(i));
       $('#addMem', b).onclick = add;
       mems.onclick = e => { const r = e.target.closest('[data-rm]'); if(r) r.closest('.hk-mem').remove(); };
-      mems.addEventListener('change', e => { if(e.target.name === 'me') checkMemberBan(e.target.closest('.hk-mem')); });
-      mems.addEventListener('focusout', e => { if(e.target.name === 'me') checkMemberBan(e.target.closest('.hk-mem')); });
+      mems.addEventListener('change', e => {
+        const cardEl = e.target.closest('.hk-mem');
+        if(e.target.name === 'me' && cardEl){ checkMemberBan(cardEl); runMemberEmailLookup(cardEl); }
+        else if(['mn', 'mcol', 'mc', 'my'].includes(e.target.name)){ delete e.target.dataset.autofill; }
+      });
+      mems.addEventListener('focusout', e => {
+        const cardEl = e.target.closest('.hk-mem');
+        if(e.target.name === 'me' && cardEl) checkMemberBan(cardEl);
+      });
       mems.addEventListener('input', e => {
-        if(e.target.name === 'me'){
-          const cardEl = e.target.closest('.hk-mem');
+        const cardEl = e.target.closest('.hk-mem');
+        if(e.target.name === 'me' && cardEl){
           $('[data-mem-err]', cardEl)?.classList.add('hk-hidden');
           e.target.classList.remove('err');
+          clearTimeout(lookupTimers.get(cardEl));
+          lookupTimers.set(cardEl, setTimeout(() => runMemberEmailLookup(cardEl), 320));
+        } else if(['mn', 'mcol', 'mc', 'my'].includes(e.target.name)){
+          delete e.target.dataset.autofill;
         }
       });
     }
@@ -575,7 +645,7 @@ function registerModal(h, initJoinCode = ''){
       $('#joinBox', b)?.classList.toggle('hk-hidden', mode !== 'join');
       $('#leaderFs', b)?.classList.toggle('hk-hidden', mode === 'join');
       const sb = $('#regSubmitBtn', b);
-      if(sb) sb.textContent = mode === 'join' ? 'Join Team Now' : 'Confirm registration';
+      if(sb) sb.textContent = mode === 'join' ? 'Join / Request Team' : 'Confirm registration';
     };
     const runJoinLookup = async () => {
       const code = ($('#joinCodeIn', b)?.value || '').trim().toUpperCase();
@@ -585,12 +655,17 @@ function registerModal(h, initJoinCode = ''){
       prev.innerHTML = '<span class="hk-spin"></span> Checking team code…';
       try {
         const res = await C.lookupTeamCode(code);
-        if(res.reg.hackathonId !== h.id){
+        const cd = res.codeDoc || {};
+        if(cd.hackathonId !== h.id){
           prev.innerHTML = `<span style="color:var(--hk-bad)">Code <b>${esc(res.code)}</b> belongs to "${esc(res.h?.title || 'another hackathon')}".</span>`;
           return;
         }
-        const slotsLeft = Math.max(0, (+h.teamMax || 1) - (+res.reg.teamSize || 1));
-        prev.innerHTML = `<div class="hk-msg ok" style="padding:8px 10px"><i data-lucide="users"></i><span>Team <b>${esc(res.reg.teamName || res.reg.name)}</b> · Leader: ${esc(res.reg.name)} · ${slotsLeft > 0 ? `${slotsLeft} open spot${slotsLeft === 1 ? '' : 's'}` : 'Team is currently full'}</span></div>`;
+        const slotsLeft = Math.max(0, (+h.teamMax || +cd.teamMax || 1) - (+cd.teamSize || 1));
+        const posterThumb = C.safeUrl(cd.posterURL || h.thumbURL || h.bannerURL);
+        prev.innerHTML = `<div class="hk-msg ok" style="padding:10px 12px;align-items:center">
+          ${posterThumb ? `<img src="${esc(posterThumb)}" alt="" style="width:42px;height:42px;border-radius:8px;object-fit:cover;flex:none">` : `<i data-lucide="users"></i>`}
+          <span>Team <b>${esc(cd.teamName || cd.leaderName || 'Team')}</b> · Leader: ${esc(cd.leaderName || 'Organiser')}${cd.college ? ' · ' + esc(cd.college) : ''} · ${slotsLeft > 0 ? `${slotsLeft} open spot${slotsLeft === 1 ? '' : 's'}` : 'Team is currently full'}</span>
+        </div>`;
         icons(prev);
       } catch(e){
         prev.innerHTML = `<span style="color:var(--hk-bad)">${esc(e?.message || 'Team code not found.')}</span>`;
@@ -614,15 +689,23 @@ function registerModal(h, initJoinCode = ''){
         const code = ($('#joinCodeIn', b)?.value || '').trim().toUpperCase();
         if(!code) return err('Enter a team invite code.');
         const btn = $('#regSubmitBtn', b);
-        btn.disabled = true; btn.innerHTML = '<span class="hk-spin"></span> Joining team…';
+        btn.disabled = true; btn.innerHTML = '<span class="hk-spin"></span> Sending request…';
         try {
-          await C.joinTeamByCode(h, S.user, S.hk, S.site, code);
+          const res = await C.joinTeamByCodeOrRequest(h, S.user, S.hk, S.site, code);
           S.regs = null; S.all = null; close();
-          toast('Joined team! Opening your dashboard.');
-          nav('#/my/' + h.id);
+          if(res?.mode === 'joined'){
+            showApprovalCheckModal({
+              title: 'Joined Team!',
+              subtitle: `You claimed your pre-approved slot on Team ${res.reg?.teamName || ''}. Opening your dashboard.`,
+              onDone: () => nav('#/my/' + h.id)
+            });
+          } else {
+            toast('Join request sent to the Team Leader for approval!', 'info');
+            nav('#/h/' + h.id);
+          }
         } catch(e){
           err(e?.message || 'Could not join team.');
-          btn.disabled = false; btn.textContent = 'Join Team Now';
+          btn.disabled = false; btn.textContent = 'Join / Request Team';
         }
         return;
       }
@@ -695,7 +778,11 @@ function registerModal(h, initJoinCode = ''){
           photoURL: hk.photoURL || S.site?.photoURL || S.user?.photoURL || '',
           teamMode: d.teamMode, teamName: d.teamMode === 'team' ? d.teamName.trim() : '', members, teamSize: members.length + 1
         });
-        S.regs = null; S.all = null; close(); toast('You are registered! Check your email.'); nav('#/my/' + h.id);
+        S.regs = null; S.all = null; close(); toast('You are registered! Check your email.');
+        const subCfg = C.normalizeSubmissionConfig(h.submission);
+        const dl = +(subCfg.ideaDeadlineMs || subCfg.deadlineMs || 0);
+        const subOpenNow = subCfg.open !== false && (!dl || Date.now() <= dl);
+        nav(subOpenNow ? ('#/my/' + h.id + '/sub') : ('#/my/' + h.id));
       } catch(e){
         console.error('[Registration]', e);
         const isPerm = e?.code === 'permission-denied' || /permission|insufficient/i.test(e?.message || '');
@@ -810,7 +897,7 @@ async function myHacks(t){
           <div class="hk-my-top">
             <div class="th" style="${mediaStyle(h)}"></div>
             <div class="info">
-              <h3>${esc(h.title || r.hackathonTitle || 'Hackathon')}${r.uid !== S.user.uid ? ' <span class="hk-chip sky">Teammate</span>' : ''}</h3>
+              <h3>${esc(h.title || r.hackathonTitle || 'Hackathon')}${!C.isRegLeader(r, S.user.uid) ? ' <span class="hk-chip sky">Teammate</span>' : ''}</h3>
               <div class="hk-sm hk-muted">${esc(h.brandName || h.hostName || 'Organiser')}${h.city ? ' · ' + esc(h.city) : ''} · ${r.teamMode === 'solo' ? 'Solo' : 'Team ' + esc(r.teamName || '')} · ${C.ago(r.createdAtMs)}</div>
               ${roundLine}
             </div>
@@ -1282,6 +1369,25 @@ C.watchUser(async (user, { site, hk }) => {
   paintHeader(); paintNav();
   S.unsubBookmarks = C.watchBookmarks(user.uid, ids => { S.bookmarks = ids; });
   C.watchNotifications(user.uid, list => { S.notifs = list; paintNav(); S.redrawAlerts?.(); });
+  if(role !== 'host'){
+    let showingApprovalModal = false;
+    C.watchMyTeamRequests(user.uid, list => {
+      const newlyApproved = (list || []).find(rq => rq.status === 'approved' && !rq.approvalSeenAtMs);
+      if(newlyApproved && !showingApprovalModal){
+        showingApprovalModal = true;
+        C.markTeamRequestApprovalSeen(newlyApproved.id);
+        S.regs = null;
+        showApprovalCheckModal({
+          title: 'Team Request Approved!',
+          subtitle: `You have officially joined Team ${newlyApproved.teamName || ''}.`,
+          onDone: () => {
+            showingApprovalModal = false;
+            nav('#/my/' + newlyApproved.hackathonId);
+          }
+        });
+      }
+    });
+  }
   const gate = role === 'host' ? !C.hostComplete(hk) : !C.participantComplete(hk);
   if(gate){
     // post-login intake form: builds the dashboard (participant) / organiser identity (host)

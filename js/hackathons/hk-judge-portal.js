@@ -254,7 +254,7 @@ function getFilteredSubs(){
     if(S.filterStatus === 'pending' && hasMyScore) return false;
     if(!needle) return true;
     const memNames = Array.isArray(reg?.members) ? reg.members.map(m => `${m.name || ''} ${m.email || ''}`).join(' ') : '';
-    const blob = [sub.title, sub.teamName, sub.leaderName, sub.idea, reg?.college, reg?.email, reg?.teamCode, memNames].join(' ').toLowerCase();
+    const blob = [sub.title, sub.teamName, sub.leaderName, sub.idea, reg?.college, reg?.email, memNames].join(' ').toLowerCase();
     return blob.includes(needle);
   });
 }
@@ -369,7 +369,6 @@ function renderSubCard(sub){
           <b>${esc(sub.teamName || reg?.teamName || sub.leaderName || 'Team')}</b>
           · Leader: ${esc(sub.leaderName || reg?.name || '—')}
           ${reg?.college ? ` · ${esc(reg.college)}` : ''}
-          ${reg?.teamCode ? ` · Code ${esc(reg.teamCode)}` : ''}
         </div>
         ${memberLine}
       </div>

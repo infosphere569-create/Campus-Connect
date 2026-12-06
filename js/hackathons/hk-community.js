@@ -227,7 +227,6 @@ export async function mountTeammatesPanel(panelEl, { h, user = null, hk = null, 
             <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">
               ${gh ? `<a class="hk-chip btn" href="${esc(gh)}" target="_blank" rel="noopener noreferrer"><i data-lucide="github"></i>GitHub</a>` : ''}
               ${li ? `<a class="hk-chip btn" href="${esc(li)}" target="_blank" rel="noopener noreferrer"><i data-lucide="linkedin"></i>LinkedIn</a>` : ''}
-              ${pg.teamCode && !reg ? `<button type="button" class="hk-btn sm primary" data-tm-join="${esc(pg.teamCode)}"><i data-lucide="user-plus"></i>Join Team (${esc(pg.teamCode)})</button>` : ''}
             </div>
           </div>
           <button type="button" class="hk-btn icon sm ghost" data-tm-ping-del="${esc(pg.id)}" aria-label="Dismiss request"><i data-lucide="x"></i></button>
@@ -372,11 +371,9 @@ export async function mountTeammatesPanel(panelEl, { h, user = null, hk = null, 
     if(pb){
       const toUid = pb.dataset.tmPing;
       const toName = pb.dataset.tmName || 'Teammate';
-      const canShareCode = !!(reg && reg.uid === user.uid && reg.teamMode === 'team' && reg.teamCode);
       modal(`Connect with ${toName}`, `<form class="hk-form" id="tmPingForm">
         <p class="hk-sm hk-muted">Introduce yourself and share what you'd like to build together. Your GitHub &amp; LinkedIn profile links are included if configured.</p>
         <div class="hk-field"><label>Message</label><textarea class="hk-textarea" name="msg" required minlength="4" maxlength="400" style="min-height:92px" placeholder="Hey! I build React + Node apps and would love to team up for this hackathon."></textarea></div>
-        ${canShareCode ? `<label class="hk-check"><input type="checkbox" name="includeCode"><span>Include my team invite code (<b>${esc(reg.teamCode)}</b>) so they can join directly</span></label>` : ''}
         <button type="submit" class="hk-btn primary block"><i data-lucide="send"></i>Send Connection Request</button>
       </form>`, {
         onMount(b, close){
@@ -384,11 +381,10 @@ export async function mountTeammatesPanel(panelEl, { h, user = null, hk = null, 
             ev.preventDefault();
             const fd = new FormData(ev.target);
             const msg = String(fd.get('msg') || '').trim();
-            const code = fd.get('includeCode') ? reg.teamCode : '';
             const btn = $('button[type=submit]', b);
             btn.disabled = true; btn.innerHTML = '<span class="hk-spin"></span> Sending…';
             try {
-              await C.sendTeammatePing(h.id, toUid, user, hk, msg, code);
+              await C.sendTeammatePing(h.id, toUid, user, hk, msg);
               close();
               toast(`Connection request sent to ${toName}!`);
             } catch(err){

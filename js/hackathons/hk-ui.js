@@ -544,4 +544,37 @@ export function applicationStepperHtml({
   </section>`;
 }
 
+export function showApprovalCheckModal({
+  title = 'Approved! Welcome to the Team',
+  subtitle = 'Your team slot is confirmed and verified.',
+  ctaLabel = 'Open Team Dashboard',
+  onDone = null
+} = {}){
+  document.querySelector('.hk-approve-modal-b')?.remove();
+  const wrap = document.createElement('div');
+  wrap.className = 'hk-approve-modal-b';
+  wrap.setAttribute('role', 'dialog');
+  wrap.setAttribute('aria-modal', 'true');
+  wrap.innerHTML = `<div class="hk-approve-modal">
+    <div class="hk-approve-circle" aria-hidden="true">
+      <svg class="hk-approve-svg" viewBox="0 0 64 64" fill="none">
+        <circle class="hk-approve-ring" cx="32" cy="32" r="28" stroke="#16a34a" stroke-width="4"/>
+        <path class="hk-approve-tick" d="M20 33.5L28.5 42L45 23.5" stroke="#16a34a" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+    </div>
+    <h3>${esc(title)}</h3>
+    <p>${esc(subtitle)}</p>
+    <button type="button" class="hk-btn primary block" data-approve-ok>${esc(ctaLabel)}</button>
+  </div>`;
+  document.body.appendChild(wrap);
+  const close = runCb => {
+    wrap.remove();
+    if(runCb && typeof onDone === 'function') onDone();
+  };
+  wrap.querySelector('[data-approve-ok]').onclick = () => close(true);
+  wrap.onclick = e => { if(e.target === wrap) close(true); };
+  setTimeout(() => { if(document.body.contains(wrap)) wrap.classList.add('in'); }, 15);
+  return close;
+}
+
 export { ago };
