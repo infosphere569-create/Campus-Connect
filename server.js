@@ -466,7 +466,95 @@ async function sendChatWithRetry(ai, lastMessage, history) {
   throw lastErr;
 }
 
+const FIREBASE_CERTS_URL = 'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com';
+const FIREBASE_PROJECT_ID = 'campus-connect-2985d';
+let fbCertCache = { certs: {}, expiresAt: 0 };
+const chatRateLimitMap = new Map();
+
+function decodeBase64UrlJson(seg) {
+  const pad = '='.repeat((4 - (seg.length % 4)) % 4);
+  const raw = Buffer.from((seg + pad).replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8');
+  return JSON.parse(raw);
+}
+
+async function getFirebaseCerts() {
+  if (Object.keys(fbCertCache.certs).length && Date.now() < fbCertCache.expiresAt) {
+    return fbCertCache.certs;
+  }
+  const resp = await fetch(FIREBASE_CERTS_URL);
+  if (!resp.ok) throw new Error('Unable to load Firebase public certificates.');
+  const certs = await resp.json();
+  const cc = String(resp.headers.get('cache-control') || '');
+  const maxAgeMatch = cc.match(/max-age=(\d+)/i);
+  const ttlMs = (maxAgeMatch ? Number(maxAgeMatch[1]) : 3600) * 1000;
+  fbCertCache = { certs, expiresAt: Date.now() + ttlMs };
+  return certs;
+}
+
+async function verifyChatIdToken(token) {
+  const parts = String(token || '').split('.');
+  if (parts.length !== 3) throw new Error('Malformed token.');
+  const [headerB64, payloadB64, sigB64] = parts;
+  const header = decodeBase64UrlJson(headerB64);
+  const payload = decodeBase64UrlJson(payloadB64);
+
+  if (header.alg !== 'RS256' || !header.kid) throw new Error('Invalid token header.');
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (payload.aud !== FIREBASE_PROJECT_ID) throw new Error('Invalid token audience.');
+  if (payload.iss !== `https://securetoken.google.com/${FIREBASE_PROJECT_ID}`) throw new Error('Invalid token issuer.');
+  if (!payload.sub || typeof payload.sub !== 'string') throw new Error('Missing subject.');
+  if (!payload.exp || Number(payload.exp) <= nowSec) throw new Error('Session expired.');
+
+  const certs = await getFirebaseCerts();
+  const pem = certs[header.kid];
+  if (!pem) throw new Error('Signing certificate not found.');
+
+  const verifier = crypto.createVerify('RSA-SHA256');
+  verifier.update(`${headerB64}.${payloadB64}`);
+  const pad = '='.repeat((4 - (sigB64.length % 4)) % 4);
+  const sigBuf = Buffer.from((sigB64 + pad).replace(/-/g, '+').replace(/_/g, '/'), 'base64');
+  if (!verifier.verify(pem, sigBuf)) throw new Error('Invalid signature.');
+  return payload;
+}
+
+function checkChatRateLimit(uid) {
+  const now = Date.now();
+  if (chatRateLimitMap.size > 1000) chatRateLimitMap.clear();
+  const entry = chatRateLimitMap.get(uid);
+  if (!entry || entry.resetAt <= now) {
+    chatRateLimitMap.set(uid, { count: 1, resetAt: now + 60 * 1000 });
+    return true;
+  }
+  if (entry.count >= 15) return false;
+  entry.count += 1;
+  return true;
+}
+
 app.post('/api/chat', async (req, res) => {
+  if (!isSameOriginProxyReq(req)) {
+    return res.status(403).json({ error: 'Cross-origin request denied.' });
+  }
+
+  const authHeader = String(req.get('authorization') || '').trim();
+  const tokenMatch = authHeader.match(/^Bearer\s+([A-Za-z0-9\-_.=]{20,})$/i);
+  if (!tokenMatch) {
+    return res.status(401).json({ error: 'Please sign in to use the Campus Assistant.' });
+  }
+
+  let claims;
+  try {
+    claims = await verifyChatIdToken(tokenMatch[1]);
+  } catch {
+    return res.status(401).json({ error: 'Session expired. Please refresh and sign in again.' });
+  }
+
+  if (!checkChatRateLimit(claims.sub)) {
+    return res.status(429).json({
+      code: 'RATE_LIMITED',
+      error: 'Too many messages sent. Please wait a minute before trying again.'
+    });
+  }
+
   const body = req.body && typeof req.body === 'object' ? req.body : {};
   const messages = Array.isArray(body.messages) ? body.messages : [];
   const history = Array.isArray(body.history) ? body.history.slice(-20) : [];
@@ -476,7 +564,7 @@ app.post('/api/chat', async (req, res) => {
   }
 
   const rawLast = messages[messages.length - 1]?.content;
-  const lastMessage = typeof rawLast === 'string' ? rawLast.trim() : '';
+  const lastMessage = typeof rawLast === 'string' ? rawLast.trim().slice(0, 1500) : '';
   if (!lastMessage) {
     return res.status(400).json({ error: "Message cannot be empty." });
   }

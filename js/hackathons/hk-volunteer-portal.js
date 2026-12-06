@@ -3,6 +3,7 @@ import { initBg } from './hk-bg.js';
 import * as C from './hk-core.js';
 import * as HC from './hk-cert.js';
 import { googleLogin, ensureProfile } from '../auth.js';
+import { initPush, removePushTokenOnLogout } from '../push.js';
 import { onAuthStateChanged, signOut } from 'https://www.gstatic.com/firebasejs/12.2.1/firebase-auth.js';
 
 const { $, $$, esc, icons, toast } = C;
@@ -859,6 +860,7 @@ function bindWorkspaceEvents(){
       clearActivity();
       stopScanner();
       cleanupLive();
+      await removePushTokenOnLogout('hk', S.user?.uid);
       await signOut(C.auth);
     }
   });
@@ -870,6 +872,7 @@ function cleanupLive(){
 
 async function startLivePortal(){
   cleanupLive();
+  initPush({ app: 'hk', uid: S.user?.uid }).catch(() => {});
   const [regsRes, logsRes] = await Promise.all([
     C.hackathonRegistrations(hid).catch(() => []),
     C.fetchAttendanceLogs(hid).catch(() => [])

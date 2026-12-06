@@ -187,6 +187,48 @@
     "/hkAttendanceLogs/{lid}": {
       "schema": { "$ref": "#/entities/hkAttendanceLog" },
       "description": "Immutable volunteer attendance scan audit logs."
+    },
+    "/users/{uid}": {
+      "description": "Student user profiles, notification settings, and role metadata."
+    },
+    "/users/{uid}/pushTokens/{tokenId}": {
+      "description": "FCM Web Push device tokens indexed by SHA-256 hash."
+    },
+    "/posts/{postId}": {
+      "description": "Campus feed and group posts with server-maintained counters."
+    },
+    "/postPreviews/{postId}": {
+      "description": "Minimal public OpenGraph preview mirror for social crawlers."
+    },
+    "/groups/{groupId}": {
+      "description": "Campus clubs, societies, and communities."
+    },
+    "/groupMembers/{memberId}": {
+      "description": "Group membership records managed by Cloud Functions."
+    },
+    "/groupRequests/{requestId}": {
+      "description": "Group membership requests routed to group leaders and moderators."
+    },
+    "/events/{eventId}": {
+      "description": "Campus events requiring staff approval."
+    },
+    "/issues/{issueId}": {
+      "description": "Anonymous campus issues with server-maintained support counts."
+    },
+    "/issuePrivate/{issueId}": {
+      "description": "Server-only private reporter attribution for issue status notifications."
+    },
+    "/notifications/{notificationId}": {
+      "description": "User notifications written by Cloud Functions."
+    },
+    "/mailTemplates/{templateId}": {
+      "description": "Custom Mail Studio block templates."
+    },
+    "/emailNotificationLogs/{logId}": {
+      "description": "Mail Studio send history and per-recipient delivery status."
+    },
+    "/publicStats/daily/days/{dateKey}": {
+      "description": "Daily aggregated platform activity stats."
     }
   }
 }

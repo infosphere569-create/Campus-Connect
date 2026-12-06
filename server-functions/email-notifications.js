@@ -245,7 +245,7 @@ const EVENT_TYPES = {
       { key: "recipientName", label: "Reporter Name (Private)", required: true, example: "Student" },
       { key: "recipientEmail", label: "Reporter Email (Private)", required: true, example: "student@campus.edu" },
       { key: "issueTitle", label: "Issue Title", required: true, example: "Water cooler broken in Block C" },
-      { label: "issueStatus", label: "Status", required: false, example: "Resolved" },
+      { key: "issueStatus", label: "Status", required: false, example: "Resolved" },
       { key: "issueCategory", label: "Category", required: false, example: "Infrastructure" },
       { key: "issueLocation", label: "Location", required: false, example: "Block C, 2nd Floor" },
       { key: "adminResponse", label: "Resolution Summary", required: false, example: "Compressor replaced and unit sanitized." },
@@ -429,6 +429,125 @@ const EVENT_TYPES = {
       { key: "moderatorNote", label: "Moderator Note", required: false, example: "Flagged for manual content check." },
       { key: "actionUrl", label: "Admin Console URL", required: false, example: "https://campusconnectone.online/admin.html" }
     ]
+  },
+
+  announcement: {
+    key: "announcement",
+    label: "Campus Announcement",
+    category: "Announcements",
+    accent: "#5b5cf0",
+    accentSoft: "#eef2ff",
+    badgeText: "ANNOUNCEMENT",
+    supportsUnsubscribe: true,
+    defaultSubject: "{{announcementTitle}} — Campus Connect One",
+    defaultHeadline: "{{announcementTitle}}",
+    defaultGreeting: "Hi {{recipientName}},",
+    defaultIntro: "{{announcementBody}}",
+    defaultNoteLabel: "Important Notice",
+    defaultNoteKey: "customNote",
+    defaultCtaLabel: "Open Campus Connect One",
+    defaultClosing: "Stay connected with your campus community on Campus Connect One.",
+    details: [
+      { label: "Audience", value: "{{audienceLabel}}" },
+      { label: "Posted By", value: "{{senderName}}" }
+    ],
+    placeholders: [
+      { key: "recipientName", label: "Recipient Name", required: true, example: "Student" },
+      { key: "recipientEmail", label: "Recipient Email", required: true, example: "student@campus.edu" },
+      { key: "announcementTitle", label: "Headline", required: true, example: "Semester Fest Schedule Released" },
+      { key: "announcementBody", label: "Message", required: true, example: "Check the events calendar for venue timings and registrations." },
+      { key: "audienceLabel", label: "Audience", required: false, example: "All Students" },
+      { key: "senderName", label: "Sender Name", required: false, example: "Campus Administration" },
+      { key: "customNote", label: "Additional Note", required: false, example: "" },
+      { key: "actionUrl", label: "Action URL", required: false, example: "https://campusconnectone.online/home.html" }
+    ]
+  },
+
+  welcome: {
+    key: "welcome",
+    label: "Welcome Email",
+    category: "Onboarding",
+    accent: "#5b5cf0",
+    accentSoft: "#eef2ff",
+    badgeText: "WELCOME",
+    defaultSubject: "Welcome to Campus Connect One, {{recipientName}}",
+    defaultHeadline: "Welcome to Campus Connect One",
+    defaultGreeting: "Hi {{recipientName}},",
+    defaultIntro: "Your student profile is ready. Discover campus communities, join upcoming events, and stay in sync with peers across your college.",
+    defaultNoteLabel: "Getting Started",
+    defaultNoteKey: "customNote",
+    defaultCtaLabel: "Open Your Home Feed",
+    defaultClosing: "Questions or feedback? Reply to support anytime.",
+    details: [
+      { label: "Campus", value: "{{collegeName}}" },
+      { label: "Account", value: "{{recipientEmail}}" }
+    ],
+    placeholders: [
+      { key: "recipientName", label: "Student Name", required: true, example: "Student" },
+      { key: "recipientEmail", label: "Student Email", required: true, example: "student@campus.edu" },
+      { key: "collegeName", label: "College / University", required: false, example: "Your Campus" },
+      { key: "customNote", label: "Personal Welcome Note", required: false, example: "Complete your profile and join your department group to get started." },
+      { key: "actionUrl", label: "App URL", required: false, example: "https://campusconnectone.online/home.html" }
+    ]
+  },
+
+  newsletter: {
+    key: "newsletter",
+    label: "Campus Newsletter",
+    category: "Newsletter",
+    accent: "#4f46e5",
+    accentSoft: "#eef2ff",
+    badgeText: "NEWSLETTER",
+    supportsUnsubscribe: true,
+    defaultSubject: "{{newsletterSubject}}",
+    defaultHeadline: "{{newsletterSubject}}",
+    defaultGreeting: "Hi {{recipientName}},",
+    defaultIntro: "{{newsletterBody}}",
+    defaultNoteLabel: "Highlights",
+    defaultNoteKey: "customNote",
+    defaultCtaLabel: "Explore Campus Connect One",
+    defaultClosing: "You are receiving this because you subscribed to Campus Connect One updates.",
+    details: [
+      { label: "Edition", value: "{{editionLabel}}" },
+      { label: "Sent By", value: "{{senderName}}" }
+    ],
+    placeholders: [
+      { key: "recipientName", label: "Subscriber Name", required: false, example: "Subscriber" },
+      { key: "recipientEmail", label: "Subscriber Email", required: true, example: "subscriber@campus.edu" },
+      { key: "newsletterSubject", label: "Subject / Headline", required: true, example: "Weekly Campus Digest" },
+      { key: "newsletterBody", label: "Newsletter Body", required: true, example: "Here is what happened on campus this week." },
+      { key: "editionLabel", label: "Edition", required: false, example: "Weekly Digest" },
+      { key: "senderName", label: "Sender Name", required: false, example: "Campus Connect One Editorial" },
+      { key: "customNote", label: "Featured Highlight", required: false, example: "" },
+      { key: "actionUrl", label: "Action URL", required: false, example: "https://campusconnectone.online/home.html" }
+    ]
+  },
+
+  plain_message: {
+    key: "plain_message",
+    label: "Plain Message",
+    category: "Direct Communication",
+    accent: "#5b5cf0",
+    accentSoft: "#f8fafc",
+    badgeText: "MESSAGE",
+    defaultSubject: "{{messageSubject}}",
+    defaultHeadline: "{{messageSubject}}",
+    defaultGreeting: "Hi {{recipientName}},",
+    defaultIntro: "{{messageBody}}",
+    defaultNoteLabel: "Note",
+    defaultNoteKey: "customNote",
+    defaultCtaLabel: "Visit Campus Connect One",
+    defaultClosing: "Regards,\n{{senderName}}",
+    details: [],
+    placeholders: [
+      { key: "recipientName", label: "Recipient Name", required: true, example: "Student" },
+      { key: "recipientEmail", label: "Recipient Email", required: true, example: "student@campus.edu" },
+      { key: "messageSubject", label: "Subject", required: true, example: "Regarding your Campus Connect One request" },
+      { key: "messageBody", label: "Message", required: true, example: "Thank you for reaching out to our team." },
+      { key: "senderName", label: "Sender Name", required: false, example: "Campus Connect One Team" },
+      { key: "customNote", label: "Follow-up Note", required: false, example: "" },
+      { key: "actionUrl", label: "Link URL", required: false, example: "https://campusconnectone.online/home.html" }
+    ]
   }
 };
 
@@ -465,7 +584,16 @@ const TYPE_ALIASES = {
   hk_registration: "hackathon_registration",
   moderation_report: "moderation_report",
   report_created: "moderation_report",
-  report_reviewed: "moderation_report"
+  report_reviewed: "moderation_report",
+  announcement: "announcement",
+  campus_announcement: "announcement",
+  welcome: "welcome",
+  user_welcome: "welcome",
+  newsletter: "newsletter",
+  digest: "newsletter",
+  plain_message: "plain_message",
+  plain: "plain_message",
+  direct_message: "plain_message"
 };
 
 /**
@@ -839,6 +967,18 @@ function extractPlaceholders(eventType, rawInput = {}) {
     reportStatus: String(reportStatus),
     targetId: String(targetId),
     moderatorNote: String(moderatorNote),
+    announcementTitle: String(data.announcementTitle || data.title || "Campus Update"),
+    announcementBody: String(data.announcementBody || data.body || data.message || ""),
+    audienceLabel: String(data.audienceLabel || "Campus Community"),
+    senderName: String(data.senderName || "Campus Connect One Team"),
+    collegeName: String(data.collegeName || data.college || user.college || "Your Campus"),
+    newsletterSubject: String(data.newsletterSubject || data.subject || "Campus Connect One Newsletter"),
+    newsletterBody: String(data.newsletterBody || data.message || data.body || ""),
+    editionLabel: String(data.editionLabel || "Campus Digest"),
+    messageSubject: String(data.messageSubject || data.subject || "Message from Campus Connect One"),
+    messageBody: String(data.messageBody || data.message || data.body || ""),
+    customNote: String(data.customNote || ""),
+    unsubscribeUrl: data.unsubscribeUrl ? safeUrl(data.unsubscribeUrl, "") : "",
     actionUrl: safeUrl(data.actionUrl || data.url, defaultUrl)
   };
 
@@ -988,7 +1128,7 @@ function generateNotificationEmail(input = {}, options = {}) {
               <p style="margin:0 0 20px;font-size:14.5px;line-height:1.65;color:#334155">${introRes.text}</p>
 
               <!-- Summary Details Card -->
-              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:4px 16px">
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="${rowsHtml ? 'background-color:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:4px 16px' : 'display:none'}">
                 <tr>
                   <td>
                     <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
@@ -1017,6 +1157,7 @@ function generateNotificationEmail(input = {}, options = {}) {
             <td style="padding:18px 28px;background-color:#f8fafc;border-top:1px solid #e2e8f0;font-size:12px;line-height:1.55;color:#64748b">
               Sent automatically by <strong style="color:#334155">${esc(vars.platformName)}</strong> · <a href="${BASE_URL}" style="color:${def.accent};text-decoration:none">${BASE_URL.replace(/^https?:\/\//, "")}</a><br>
               Need help? Contact <a href="mailto:${esc(vars.supportEmail)}" style="color:#475569;text-decoration:none">${esc(vars.supportEmail)}</a> · © ${esc(vars.year)} ${esc(vars.platformName)}
+              ${def.supportsUnsubscribe && vars.unsubscribeUrl ? `<br><a href="${esc(vars.unsubscribeUrl)}" style="color:#64748b;text-decoration:underline">Unsubscribe from these updates</a>` : ""}
             </td>
           </tr>
         </table>
@@ -1052,6 +1193,7 @@ function generateNotificationEmail(input = {}, options = {}) {
     `${plainCta}: ${keepPlaceholders ? "{{actionUrl}}" : vars.actionUrl}`,
     "",
     plainClosing,
+    def.supportsUnsubscribe && vars.unsubscribeUrl ? `\nUnsubscribe: ${vars.unsubscribeUrl}` : "",
     `-- ${vars.platformName} (${vars.supportEmail})`
   ].filter((line) => line !== null && line !== undefined);
 
@@ -1074,6 +1216,152 @@ function generateNotificationEmail(input = {}, options = {}) {
   };
 }
 
+function formatRichParagraphHtml(rawText, vars, keepPlaceholders) {
+  const step1 = interpolatePlaceholders(rawText, vars, { keepPlaceholders, escapeHtml: true }).text;
+  // Support minimal markdown-like formatting safely on already-escaped text: **bold**, *italic*, [label](https://...)
+  return step1
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/gi, (_, label, url) => {
+      const safe = safeUrl(url, "");
+      return safe ? `<a href="${esc(safe)}" target="_blank" rel="noopener" style="color:#5b5cf0;text-decoration:underline">${label}</a>` : label;
+    })
+    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/\*([^*]+)\*/g, "<em>$1</em>")
+    .replace(/\r?\n/g, "<br>");
+}
+
+function renderMailBlocksEmail({
+  subject = "Campus Connect One Update",
+  preheader = "",
+  blocks = [],
+  vars = {},
+  keepPlaceholders = false,
+  supportsUnsubscribe = false
+} = {}) {
+  const mergedVars = {
+    platformName: FROM_NAME,
+    supportEmail: SUPPORT_EMAIL,
+    year: String(new Date().getFullYear()),
+    recipientName: "Student",
+    actionUrl: BASE_URL,
+    ...vars
+  };
+  const used = new Set();
+  const missing = new Set();
+  const track = (res) => {
+    (res.placeholdersUsed || []).forEach((k) => used.add(k));
+    (res.missingPlaceholders || []).forEach((k) => missing.add(k));
+    return res.text;
+  };
+
+  const subjRendered = track(interpolatePlaceholders(subject, mergedVars, { keepPlaceholders, escapeHtml: false }));
+  const preRendered = preheader
+    ? track(interpolatePlaceholders(preheader, mergedVars, { keepPlaceholders, escapeHtml: true }))
+    : "";
+
+  const textLines = [];
+  let headerHtml = "";
+  let footerHtml = "";
+  const bodyChunks = [];
+
+  for (const blk of (Array.isArray(blocks) ? blocks : [])) {
+    if (!blk || !blk.type) continue;
+    const accent = /^#[0-9a-f]{3,6}$/i.test(String(blk.accent || "")) ? blk.accent : "#5b5cf0";
+    if (blk.type === "header") {
+      const brand = track(interpolatePlaceholders(blk.brand || "{{platformName}}", mergedVars, { keepPlaceholders, escapeHtml: true }));
+      const cat = track(interpolatePlaceholders(blk.category || "Campus Update", mergedVars, { keepPlaceholders, escapeHtml: true }));
+      const badge = track(interpolatePlaceholders(blk.badge || "", mergedVars, { keepPlaceholders, escapeHtml: true }));
+      const headline = track(interpolatePlaceholders(blk.headline || "", mergedVars, { keepPlaceholders, escapeHtml: true }));
+      headerHtml = `<tr><td style="background-color:${accent};padding:24px 28px;color:#ffffff">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr>
+          <td style="font-size:11px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;opacity:.9">${brand}${cat ? ` · ${cat}` : ""}</td>
+          <td align="right" style="font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;opacity:.92">${badge}</td>
+        </tr></table>
+        ${headline ? `<h1 style="margin:10px 0 0;font-size:21px;line-height:1.3;font-weight:700;color:#ffffff">${headline}</h1>` : ""}
+      </td></tr>`;
+      textLines.push(`${blk.headline || ""}`);
+    } else if (blk.type === "heading") {
+      const h = track(interpolatePlaceholders(blk.text || "", mergedVars, { keepPlaceholders, escapeHtml: true }));
+      bodyChunks.push(`<h2 style="margin:0 0 12px;font-size:18px;line-height:1.35;font-weight:700;color:#0f172a">${h}</h2>`);
+      textLines.push(interpolatePlaceholders(blk.text || "", mergedVars, { keepPlaceholders, escapeHtml: false }).text);
+    } else if (blk.type === "paragraph") {
+      const rawRes = interpolatePlaceholders(blk.text || "", mergedVars, { keepPlaceholders, escapeHtml: false });
+      track(rawRes);
+      bodyChunks.push(`<p style="margin:0 0 16px;font-size:14.5px;line-height:1.65;color:#334155">${formatRichParagraphHtml(blk.text || "", mergedVars, keepPlaceholders)}</p>`);
+      textLines.push(rawRes.text);
+    } else if (blk.type === "details") {
+      const rows = (Array.isArray(blk.rows) ? blk.rows : []).map((r) => {
+        const lbl = esc(r.label || "");
+        const val = track(interpolatePlaceholders(r.value || "", mergedVars, { keepPlaceholders, escapeHtml: true }));
+        if (!keepPlaceholders && !val.trim()) return "";
+        textLines.push(`- ${r.label || ""}: ${interpolatePlaceholders(r.value || "", mergedVars, { keepPlaceholders, escapeHtml: false }).text}`);
+        return `<tr><td style="padding:9px 0;border-bottom:1px solid #e2e8f0;font-size:13px;color:#64748b;font-weight:600;width:36%;vertical-align:top">${lbl}</td><td style="padding:9px 0;border-bottom:1px solid #e2e8f0;font-size:13.5px;color:#0f172a;font-weight:600;vertical-align:top">${val}</td></tr>`;
+      }).filter(Boolean).join("");
+      if (rows) {
+        bodyChunks.push(`<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:14px 0;background-color:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:4px 16px"><tr><td><table role="presentation" width="100%" cellspacing="0" cellpadding="0">${rows}</table></td></tr></table>`);
+      }
+    } else if (blk.type === "button") {
+      const lbl = track(interpolatePlaceholders(blk.label || "Open", mergedVars, { keepPlaceholders, escapeHtml: true }));
+      const rawUrl = track(interpolatePlaceholders(blk.url || "{{actionUrl}}", mergedVars, { keepPlaceholders, escapeHtml: false }));
+      const href = keepPlaceholders ? esc(rawUrl) : esc(safeUrl(rawUrl, BASE_URL));
+      bodyChunks.push(`<table role="presentation" cellspacing="0" cellpadding="0" style="margin:20px 0"><tr><td style="border-radius:9px;background-color:${accent}"><a href="${href}" target="_blank" rel="noopener" style="display:inline-block;padding:12px 24px;font-size:14px;font-weight:700;color:#ffffff;text-decoration:none;border-radius:9px">${lbl}</a></td></tr></table>`);
+      textLines.push(`${interpolatePlaceholders(blk.label || "Open", mergedVars, { keepPlaceholders, escapeHtml: false }).text}: ${rawUrl}`);
+    } else if (blk.type === "note") {
+      const title = track(interpolatePlaceholders(blk.title || "Note", mergedVars, { keepPlaceholders, escapeHtml: true }));
+      const rawNote = track(interpolatePlaceholders(blk.text || "", mergedVars, { keepPlaceholders, escapeHtml: false }));
+      if (keepPlaceholders || rawNote.trim()) {
+        bodyChunks.push(`<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:16px 0;background:#eef2ff;border:1px solid #e2e8f0;border-radius:10px"><tr><td style="padding:14px 16px"><div style="font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#5b5cf0;margin-bottom:6px">${title}</div><div style="font-size:14px;line-height:1.55;color:#1e293b">${nl2br(rawNote)}</div></td></tr></table>`);
+        textLines.push(`${blk.title || "Note"}: ${rawNote}`);
+      }
+    } else if (blk.type === "image") {
+      const imgUrl = keepPlaceholders ? "" : safeUrl(blk.url || "", "");
+      const alt = esc(blk.alt || "Campus Connect One");
+      if (imgUrl) {
+        bodyChunks.push(`<div style="margin:16px 0"><img src="${esc(imgUrl)}" alt="${alt}" style="max-width:100%;height:auto;border-radius:10px;display:block"></div>`);
+      }
+    } else if (blk.type === "divider") {
+      bodyChunks.push(`<hr style="border:0;border-top:1px solid #e2e8f0;margin:20px 0">`);
+      textLines.push("---");
+    } else if (blk.type === "footer") {
+      const ftext = track(interpolatePlaceholders(blk.text || "Sent by {{platformName}} · Need help? {{supportEmail}}", mergedVars, { keepPlaceholders, escapeHtml: true }));
+      const unsub = (supportsUnsubscribe && mergedVars.unsubscribeUrl)
+        ? `<br><a href="${esc(mergedVars.unsubscribeUrl)}" style="color:#64748b;text-decoration:underline">Unsubscribe</a>`
+        : "";
+      footerHtml = `<tr><td style="padding:18px 28px;background-color:#f8fafc;border-top:1px solid #e2e8f0;font-size:12px;line-height:1.55;color:#64748b">${ftext}${unsub}</td></tr>`;
+      textLines.push(interpolatePlaceholders(blk.text || "", mergedVars, { keepPlaceholders, escapeHtml: false }).text);
+    }
+  }
+
+  if (!footerHtml) {
+    const unsub = (supportsUnsubscribe && mergedVars.unsubscribeUrl)
+      ? `<br><a href="${esc(mergedVars.unsubscribeUrl)}" style="color:#64748b;text-decoration:underline">Unsubscribe from updates</a>`
+      : "";
+    footerHtml = `<tr><td style="padding:18px 28px;background-color:#f8fafc;border-top:1px solid #e2e8f0;font-size:12px;line-height:1.55;color:#64748b">Sent by <strong style="color:#334155">${esc(mergedVars.platformName)}</strong> · <a href="mailto:${esc(mergedVars.supportEmail)}" style="color:#475569;text-decoration:none">${esc(mergedVars.supportEmail)}</a>${unsub}</td></tr>`;
+  }
+  if (supportsUnsubscribe && mergedVars.unsubscribeUrl) {
+    textLines.push(`Unsubscribe: ${mergedVars.unsubscribeUrl}`);
+  }
+
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(subjRendered)}</title></head>
+<body style="margin:0;padding:0;background-color:#f1f5f9;font-family:'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;color:#0f172a">
+${preRendered ? `<div style="display:none;max-height:0;overflow:hidden;opacity:0">${preRendered}</div>` : ""}
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#f1f5f9;padding:28px 12px">
+<tr><td align="center">
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:600px;background-color:#ffffff;border:1px solid #e2e8f0;border-radius:14px;overflow:hidden">
+${headerHtml}
+<tr><td style="padding:28px 28px 24px">${bodyChunks.join("\n")}</td></tr>
+${footerHtml}
+</table></td></tr></table></body></html>`;
+
+  return {
+    subject: subjRendered,
+    preheader: preRendered,
+    html,
+    text: textLines.filter(Boolean).join("\n\n"),
+    placeholdersUsed: Array.from(used),
+    missingPlaceholders: Array.from(missing)
+  };
+}
+
 module.exports = {
   FROM_ADDRESS,
   FROM_NAME,
@@ -1082,9 +1370,11 @@ module.exports = {
   EVENT_TYPES,
   TYPE_ALIASES,
   esc,
+  safeUrl,
   fmtDate,
   detectEventType,
   extractPlaceholders,
   interpolatePlaceholders,
-  generateNotificationEmail
+  generateNotificationEmail,
+  renderMailBlocksEmail
 };

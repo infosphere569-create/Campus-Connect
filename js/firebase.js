@@ -25,6 +25,9 @@ export const firebaseConfig = {
 export const isFirebaseConfigured = Object.values(firebaseConfig)
   .every(v => v && !String(v).includes('YOUR_'));
 
+// TODO: Replace with your Firebase Console -> Project settings -> Cloud Messaging -> Web Push certificates public key
+export const VAPID_KEY = 'REPLACE_WITH_YOUR_FIREBASE_WEB_PUSH_VAPID_KEY';
+
 let app = null;
 export let auth = null;
 export let db = null;

@@ -1,5 +1,5 @@
-// Campus Connect One Hackathons Service Worker v18
-const CACHE_VERSION = 'hk-pwa-v18';
+// Campus Connect One Hackathons Service Worker v19
+const CACHE_VERSION = 'hk-pwa-v19';
 const SHELL_CACHE = `${CACHE_VERSION}-shell`;
 const RUNTIME_CACHE = `${CACHE_VERSION}-runtime`;
 
@@ -80,6 +80,79 @@ self.addEventListener('activate', (event) => {
       )
     ).then(() => self.clients.claim())
   );
+});
+
+function sameOriginHkUrl(rawUrl, fallback = '/hackthons-portal.html#/alerts') {
+  try {
+    const resolved = new URL(String(rawUrl || fallback), self.location.origin);
+    if (resolved.origin === self.location.origin) return resolved.href;
+  } catch {}
+  return new URL(fallback, self.location.origin).href;
+}
+
+self.addEventListener('push', (event) => {
+  event.waitUntil((async () => {
+    let payload = {};
+    try {
+      payload = event.data ? event.data.json() : {};
+    } catch {
+      payload = { title: 'Campus Connect One Hackathons', body: event.data?.text?.() || 'You have a hackathon update.' };
+    }
+    const data = payload.data && typeof payload.data === 'object' ? payload.data : payload;
+    const title = String(data.title || 'Campus Connect One Hackathons');
+    const body = String(data.body || 'You have a hackathon update.');
+    const targetUrl = sameOriginHkUrl(data.url || '/hackthons-portal.html#/alerts', '/hackthons-portal.html#/alerts');
+    const tag = String(data.tag || data.type || 'hk-general');
+    const badgeCount = Number(data.badgeCount || 0);
+
+    if (self.navigator?.setAppBadge && Number.isFinite(badgeCount)) {
+      try {
+        if (badgeCount > 0) await self.navigator.setAppBadge(badgeCount);
+        else if (self.navigator.clearAppBadge) await self.navigator.clearAppBadge();
+      } catch {}
+    }
+
+    const clientList = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    const focused = clientList.filter((c) => c.focused && c.visibilityState === 'visible');
+    if (focused.length > 0) {
+      focused.forEach((c) => {
+        c.postMessage({
+          type: 'CC_PUSH_FOREGROUND',
+          payload: { title, body, url: targetUrl, tag, notifId: data.notifId || '', app: 'hk', badgeCount }
+        });
+      });
+      return;
+    }
+
+    await self.registration.showNotification(title, {
+      body,
+      icon: data.icon || '/icon/icon-hackathons-192.png',
+      badge: '/icon/icon-hackathons-192.png',
+      tag,
+      renotify: false,
+      data: { url: targetUrl, notifId: data.notifId || '', app: 'hk' }
+    });
+  })());
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const targetUrl = sameOriginHkUrl(event.notification?.data?.url || '/hackthons-portal.html#/alerts', '/hackthons-portal.html#/alerts');
+  event.waitUntil((async () => {
+    const clientList = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    for (const client of clientList) {
+      if (client.url.startsWith(self.location.origin) && 'focus' in client) {
+        await client.focus();
+        if ('navigate' in client) {
+          try { await client.navigate(targetUrl); } catch {}
+        }
+        return;
+      }
+    }
+    if (self.clients.openWindow) {
+      await self.clients.openWindow(targetUrl);
+    }
+  })());
 });
 
 function isFirebaseOrApi(url) {

@@ -21,157 +21,196 @@ service cloud.firestore {
         : {};
     }
 
+    function notSuspended() {
+      return signedIn()
+        && currentUser().get('suspended', false) != true
+        && currentUser().get('isActive', true) != false;
+    }
+
     function roleIs(role) {
       return signedIn() && currentUser().get('role', '') == role;
     }
 
     function staff() {
-      return signedIn()
+      return notSuspended()
         && currentUser().get('role', '') in ['moderator', 'platformAdmin'];
     }
 
     function admin() {
-      return signedIn()
+      return notSuspended()
         && currentUser().get('role', '') == 'platformAdmin';
     }
 
     function isGroupLeader(groupId) {
       return signedIn() &&
+        exists(/databases/$(database)/documents/groups/$(groupId)) &&
         get(/databases/$(database)/documents/groups/$(groupId)).data.createdBy == request.auth.uid;
+    }
+
+    function isGroupMember(groupId) {
+      return signedIn() &&
+        exists(/databases/$(database)/documents/groupMembers/$(groupId + '_' + request.auth.uid));
+    }
+
+    function groupMemberRole(groupId) {
+      return isGroupMember(groupId)
+        ? get(/databases/$(database)/documents/groupMembers/$(groupId + '_' + request.auth.uid)).data.get('role', 'member')
+        : '';
+    }
+
+    function isGroupManager(groupId) {
+      return signedIn() && (
+        isGroupLeader(groupId) ||
+        groupMemberRole(groupId) in ['admin', 'moderator']
+      );
+    }
+
+    function canReadPostDoc(postId) {
+      return exists(/databases/$(database)/documents/posts/$(postId)) && (
+        get(/databases/$(database)/documents/posts/$(postId)).data.get('groupId', null) == null ||
+        isGroupMember(get(/databases/$(database)/documents/posts/$(postId)).data.groupId) ||
+        staff()
+      );
     }
 
 
     // =========================================================
-    // USERS
+    // USERS & PUSH TOKENS
     // =========================================================
 
     match /users/{uid} {
       allow read: if self(uid) || staff() || isHkSubAdmin();
       allow create: if self(uid)
-        && (!('role' in request.resource.data)
-            || !(request.resource.data.role in ['moderator', 'platformAdmin']));
-      allow update: if (self(uid)
-          && request.resource.data.get('role', resource.data.get('role', 'student'))
-             == resource.data.get('role', 'student'))
-        || admin();
+        && (!('role' in request.resource.data) || request.resource.data.role == 'student')
+        && (!('suspended' in request.resource.data) || request.resource.data.suspended == false);
+      allow update: if (
+        self(uid)
+        && notSuspended()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'displayName', 'name', 'searchName', 'bio', 'course', 'branch',
+          'year', 'section', 'college', 'collegeKey', 'collegeId',
+          'photoURL', 'githubURL', 'linkedinURL', 'websiteURL',
+          'privacy', 'notifications', 'updatedAt'
+        ])
+      ) || admin();
       allow delete: if admin();
-    }
 
-
-    // =========================================================
-    // POSTS
-    // =========================================================
-
-    match /posts/{postId} {
-      allow read: if signedIn();
-
-      allow create: if signedIn()
-        && request.resource.data.authorId == request.auth.uid;
-
-      allow update: if signedIn()
-        && (
-          resource.data.authorId == request.auth.uid
-          || staff()
-          || request.resource.data.diff(resource.data).affectedKeys()
-               .hasOnly(['likes','hearts','fires','reactions','comments','shares','saves','reportCount','reposts'])
-        );
-
-      allow delete: if signedIn()
-        && (
-          resource.data.authorId == request.auth.uid
-          || staff()
-        );
-
-      // COMMENTS
-      match /comments/{commentId} {
-        allow read: if signedIn();
-        allow create: if signedIn()
-          && request.resource.data.authorId == request.auth.uid;
-        allow update: if signedIn()
-          && resource.data.authorId == request.auth.uid;
-        allow delete: if signedIn()
-          && (
-            resource.data.authorId == request.auth.uid
-            || staff()
-          );
+      match /pushTokens/{tokenId} {
+        allow read, create, update, delete: if self(uid) && notSuspended();
       }
     }
 
 
     // =========================================================
-    // GROUPS
+    // POSTS & PUBLIC PREVIEWS
+    // =========================================================
+
+    match /posts/{postId} {
+      allow read: if notSuspended()
+        && (
+          resource.data.get('groupId', null) == null
+          || isGroupMember(resource.data.groupId)
+          || staff()
+        );
+
+      allow create: if notSuspended()
+        && request.resource.data.authorId == request.auth.uid
+        && (
+          request.resource.data.get('groupId', null) == null
+          || isGroupMember(request.resource.data.groupId)
+        );
+
+      allow update: if notSuspended()
+        && (
+          (
+            resource.data.authorId == request.auth.uid
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'text', 'imageURL', 'topic', 'branch', 'edited', 'updatedAt'
+            ])
+          )
+          || staff()
+        );
+
+      allow delete: if (notSuspended() && resource.data.authorId == request.auth.uid)
+        || staff();
+
+      // COMMENTS
+      match /comments/{commentId} {
+        allow read: if notSuspended() && canReadPostDoc(postId);
+        allow create: if notSuspended()
+          && request.resource.data.authorId == request.auth.uid
+          && canReadPostDoc(postId);
+        allow update: if notSuspended()
+          && resource.data.authorId == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text', 'updatedAt', 'edited']);
+        allow delete: if (notSuspended() && resource.data.authorId == request.auth.uid)
+          || staff();
+      }
+    }
+
+    match /postPreviews/{postId} {
+      allow read: if true;
+      allow write: if false;
+    }
+
+
+    // =========================================================
+    // GROUPS & MESSAGES
     // =========================================================
 
     match /groups/{groupId} {
-      allow read: if signedIn();
+      allow read: if notSuspended();
 
-      allow create: if signedIn()
-        && request.resource.data.createdBy == request.auth.uid;
+      allow create: if notSuspended()
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.get('status', 'pending') == 'pending';
 
-      allow update: if signedIn()
-        && (
-          resource.data.createdBy == request.auth.uid
-          || staff()
-          || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberCount'])
+      allow update: if staff()
+        || (
+          notSuspended()
+          && (resource.data.createdBy == request.auth.uid || isGroupManager(groupId))
+          && !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+            'status', 'createdBy', 'memberCount', 'approvedBy',
+            'moderatedBy', 'approvedAt', 'moderatedAt', 'rejectionReason',
+            'bannedBy', 'bannedAt', 'reportCount'
+          ])
         );
 
-      allow delete: if signedIn()
-        && (
-          resource.data.createdBy == request.auth.uid
-          || staff()
+      allow delete: if staff()
+        || (
+          notSuspended()
+          && resource.data.createdBy == request.auth.uid
+          && resource.data.get('status', 'pending') in ['pending', 'rejected']
         );
 
       // GROUP MESSAGES
       match /messages/{messageId} {
-        allow read: if signedIn();
+        allow read: if notSuspended()
+          && (isGroupMember(groupId) || staff());
 
-        allow create: if signedIn()
-          && request.resource.data.authorId == request.auth.uid;
+        allow create: if notSuspended()
+          && request.resource.data.authorId == request.auth.uid
+          && isGroupMember(groupId);
 
-        allow update: if signedIn()
-          && (
-            (resource.data.authorId == request.auth.uid)
-            || staff()
-            || (isGroupLeader(groupId) &&
-                request.resource.data.diff(resource.data).affectedKeys().hasOnly(['pinned']))
-          );
+        allow update: if staff()
+          || (notSuspended() && resource.data.authorId == request.auth.uid
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text', 'updatedAt']))
+          || (notSuspended() && isGroupManager(groupId)
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['pinned']));
 
-        allow delete: if signedIn()
-          && (
-            resource.data.authorId == request.auth.uid
-            || staff()
-            || isGroupLeader(groupId)
-          );
+        allow delete: if staff()
+          || (notSuspended() && (resource.data.authorId == request.auth.uid || isGroupManager(groupId)));
       }
     }
 
 
     // =========================================================
-    // GROUP MEMBERS
+    // GROUP MEMBERS (server-managed via callables)
     // =========================================================
 
     match /groupMembers/{memberId} {
-      allow read: if signedIn();
-
-      allow create: if signedIn()
-        && (
-          request.resource.data.uid == request.auth.uid
-          || staff()
-        );
-
-      allow update: if signedIn()
-        && (
-          resource.data.uid == request.auth.uid
-          || staff()
-          || isGroupLeader(resource.data.groupId)
-        );
-
-      allow delete: if signedIn()
-        && (
-          resource.data.uid == request.auth.uid
-          || staff()
-          || isGroupLeader(resource.data.groupId)
-        );
+      allow read: if notSuspended();
+      allow create, update, delete: if false;
     }
 
 
@@ -180,73 +219,54 @@ service cloud.firestore {
     // =========================================================
 
     match /groupRequests/{requestId} {
-      allow read: if signedIn()
+      allow read: if notSuspended()
         && (
           resource.data.uid == request.auth.uid
           || staff()
-          || isGroupLeader(resource.data.groupId)
+          || isGroupManager(resource.data.groupId)
         );
 
-      allow create: if signedIn()
-        && request.resource.data.uid == request.auth.uid;
+      allow create: if notSuspended()
+        && requestId == request.resource.data.groupId + '_' + request.auth.uid
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.status == 'pending';
 
-      allow update: if signedIn()
+      // Allow rejected requesters to resubmit after 7 days without mutating protected fields
+      allow update: if notSuspended()
+        && resource.data.uid == request.auth.uid
+        && resource.data.status == 'rejected'
+        && request.resource.data.status == 'pending'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'status', 'createdAt', 'displayName', 'photoURL'
+        ])
         && (
-          resource.data.uid == request.auth.uid
-          || staff()
-          || isGroupLeader(resource.data.groupId)
+          !('reviewedAt' in resource.data)
+          || !(resource.data.reviewedAt is timestamp)
+          || request.time >= resource.data.reviewedAt + duration.value(7, 'd')
         );
 
-      allow delete: if signedIn()
-        && (
-          resource.data.uid == request.auth.uid
-          || staff()
-          || isGroupLeader(resource.data.groupId)
-        );
+      allow delete: if staff()
+        || (notSuspended() && resource.data.uid == request.auth.uid && resource.data.status == 'pending')
+        || (notSuspended() && isGroupManager(resource.data.groupId));
     }
 
 
     // =========================================================
-    // ISSUES
+    // ISSUES (creation/updates server-only via callables)
     // =========================================================
 
     match /issues/{issueId} {
-      // Students can read public issues.
-      allow read: if signedIn();
-
-      // Allow signed-in students / users to submit issues
-      allow create: if signedIn();
-
-      // Staff can update everything.
-      // Students can only update supportCount + updatedAt.
-      allow update: if signedIn()
-        && (
-          staff()
-          ||
-          request.resource.data
-            .diff(resource.data)
-            .affectedKeys()
-            .hasOnly([
-              'supportCount',
-              'updatedAt'
-            ])
-        );
-
-      allow delete: if staff();
+      allow read: if notSuspended();
+      allow create, update, delete: if staff();
     }
 
 
     // =========================================================
-    // PRIVATE ISSUE DATA
+    // PRIVATE ISSUE DATA (Functions Admin SDK only)
     // =========================================================
 
     match /issuePrivate/{issueId} {
-      // Reporter identity/private data only for staff.
-      allow read: if staff();
-
-      // Allow signed-in users to attach private metadata to their own issue
-      allow create: if signedIn() && request.resource.data.authorUid == request.auth.uid;
-      allow update, delete: if staff();
+      allow read, write: if false;
     }
 
 
@@ -255,15 +275,11 @@ service cloud.firestore {
     // =========================================================
 
     match /issueVotes/{voteId} {
-      allow read: if signedIn();
-
-      // User can support only as themselves.
-      allow create: if signedIn()
+      allow read: if notSuspended();
+      allow create: if notSuspended()
         && request.resource.data.uid == request.auth.uid;
-
-      allow delete: if signedIn()
+      allow delete: if notSuspended()
         && resource.data.uid == request.auth.uid;
-
       allow update: if false;
     }
 
@@ -273,18 +289,24 @@ service cloud.firestore {
     // =========================================================
 
     match /events/{eventId} {
-      allow read: if signedIn();
+      allow read: if notSuspended();
 
-      allow create: if signedIn()
-        && request.resource.data.createdBy == request.auth.uid;
+      allow create: if notSuspended()
+        && request.resource.data.createdBy == request.auth.uid
+        && (request.resource.data.get('status', 'pending') == 'pending' || staff());
 
       allow update: if staff()
-        || (signedIn() && resource.data.createdBy == request.auth.uid)
-        || (signedIn() &&
-            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['interestedCount']));
+        || (
+          notSuspended()
+          && resource.data.createdBy == request.auth.uid
+          && !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+            'status', 'approvedBy', 'moderatedBy', 'rejectionReason',
+            'interestedCount', 'createdBy'
+          ])
+        );
 
       allow delete: if staff()
-        || (signedIn() && resource.data.createdBy == request.auth.uid);
+        || (notSuspended() && resource.data.createdBy == request.auth.uid);
     }
 
 
@@ -293,14 +315,11 @@ service cloud.firestore {
     // =========================================================
 
     match /eventInterest/{interestId} {
-      allow read: if signedIn();
-
-      allow create: if signedIn()
+      allow read: if notSuspended();
+      allow create: if notSuspended()
         && request.resource.data.uid == request.auth.uid;
-
-      allow delete: if signedIn()
+      allow delete: if notSuspended()
         && resource.data.uid == request.auth.uid;
-
       allow update: if false;
     }
 
@@ -315,7 +334,7 @@ service cloud.firestore {
 
       allow create: if staff();
 
-      allow update: if signedIn()
+      allow update: if notSuspended()
         && resource.data.uid == request.auth.uid
         && request.resource.data
           .diff(resource.data)
@@ -337,41 +356,32 @@ service cloud.firestore {
 
       match /items/{postId} {
         allow read: if self(uid);
-        allow create: if self(uid);
-        allow update: if self(uid);
-        allow delete: if self(uid);
+        allow create, update, delete: if self(uid) && notSuspended();
       }
     }
 
 
     // =========================================================
-    // POST LIKES
+    // POST LIKES & REACTIONS
     // =========================================================
 
     match /postLikes/{postId} {
-      allow read: if signedIn();
+      allow read: if notSuspended();
       allow create, update, delete: if false;
 
       match /users/{uid} {
-        allow read: if signedIn();
-        allow create: if self(uid);
-        allow delete: if self(uid);
+        allow read: if notSuspended();
+        allow create, delete: if self(uid) && notSuspended();
         allow update: if false;
       }
     }
 
-    // =========================================================
-    // POST REACTIONS (like, heart, fire)
-    // =========================================================
-
     match /postReactions/{reactionId} {
-      allow read: if signedIn();
-      allow create: if signedIn()
+      allow read: if notSuspended();
+      allow create: if notSuspended()
         && request.resource.data.uid == request.auth.uid;
-      allow update: if signedIn()
-        && resource.data.uid == request.auth.uid
-        && request.resource.data.uid == request.auth.uid;
-      allow delete: if signedIn()
+      allow update: if false;
+      allow delete: if notSuspended()
         && resource.data.uid == request.auth.uid;
     }
 
@@ -381,18 +391,18 @@ service cloud.firestore {
     // =========================================================
 
     match /reposts/{id} {
-      allow read: if signedIn();
-      allow create: if signedIn() && request.resource.data.uid == request.auth.uid;
-      allow delete: if signedIn() && resource.data.uid == request.auth.uid;
+      allow read: if notSuspended();
+      allow create: if notSuspended() && request.resource.data.uid == request.auth.uid;
+      allow delete: if notSuspended() && resource.data.uid == request.auth.uid;
       allow update: if false;
     }
 
     match /reports/{reportId} {
-      allow create: if signedIn()
-        && request.resource.data.reporterId == request.auth.uid;
+      allow create: if notSuspended()
+        && request.resource.data.reporterId == request.auth.uid
+        && request.resource.data.get('status', 'pending') == 'pending';
 
-      allow read: if staff();
-      allow update: if staff();
+      allow read, update: if staff();
       allow delete: if admin();
     }
 
@@ -413,34 +423,74 @@ service cloud.firestore {
     // =========================================================
 
     match /groupInvites/{inviteCode} {
-      allow read: if signedIn();
-      allow create: if signedIn()
-        && request.resource.data.createdBy == request.auth.uid;
-      allow delete: if signedIn()
-        && (resource.data.createdBy == request.auth.uid || staff());
+      allow read: if notSuspended();
+      allow create: if notSuspended()
+        && request.resource.data.createdBy == request.auth.uid
+        && (isGroupManager(request.resource.data.groupId) || staff());
+      allow delete: if staff()
+        || (notSuspended() && (resource.data.createdBy == request.auth.uid || isGroupManager(resource.data.groupId)));
       allow update: if false;
     }
 
 
     // =========================================================
-    // ANNOUNCEMENTS
+    // ANNOUNCEMENTS & ADMIN COMMUNICATIONS
     // =========================================================
 
     match /announcements/{announcementId} {
-      allow read: if signedIn();
-      allow create: if staff();
-      allow update: if staff();
-      allow delete: if staff();
+      allow read: if notSuspended();
+      allow create, update, delete: if staff();
+    }
+
+    match /mailTemplates/{templateId} {
+      allow read, write: if staff();
+    }
+
+    match /emailNotificationLogs/{logId} {
+      allow read: if staff();
+      allow write: if false;
+
+      match /recipients/{recId} {
+        allow read: if staff();
+        allow write: if false;
+      }
+    }
+
+    match /publicStats/{docPath=**} {
+      allow read: if notSuspended();
+      allow write: if false;
     }
 
 
     // =========================================================
-    // NEWSLETTER SUBSCRIBERS
+    // NEWSLETTER, SUPPORT & SERVER INTERNAL COLLECTIONS
     // =========================================================
 
     match /subscribers/{subId} {
-      allow create, update: if true;
-      allow read, delete: if staff();
+      allow read: if staff();
+      allow write: if false;
+    }
+
+    match /newsletterSubscribers/{subId} {
+      allow read: if staff();
+      allow write: if false;
+    }
+
+    match /supportMessages/{msgId} {
+      allow read: if staff();
+      allow write: if false;
+    }
+
+    match /rateLimits/{docId} {
+      allow read, write: if false;
+    }
+
+    match /mailDailyStats/{docId} {
+      allow read, write: if false;
+    }
+
+    match /eventInterestEmails/{docId} {
+      allow read, write: if false;
     }
 
 

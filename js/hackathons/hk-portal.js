@@ -9,6 +9,7 @@ import { dash } from './hk-dash.js';
 import * as HC from './hk-cert.js';
 import { participantForm, organiserForm } from './hk-forms.js';
 import { mountQaPanel, mountGalleryPanel, mountTeammatesPanel } from './hk-community.js';
+import { initPush, removePushTokenOnLogout } from '../push.js';
 import { signOut } from 'https://www.gstatic.com/firebasejs/12.2.1/firebase-auth.js';
 
 const { $, $$, esc, icons, toast, modal, FS } = C;
@@ -1281,7 +1282,7 @@ document.addEventListener('click', async e => {
   const a = e.target.closest('[data-act]'); if(!a) return; const act = a.dataset.act;
   if(act === 'loc') locModal();
   else if(act === 'theme') toggleTheme();
-  else if(act === 'logout'){ S.unsubBookmarks?.(); S.unsubBookmarks = null; await signOut(C.auth); sessionStorage.removeItem('hk-role'); const target = location.pathname.endsWith('.html') ? 'login-hackthons.html' : 'login-hackthons'; location.replace(target); }
+  else if(act === 'logout'){ S.unsubBookmarks?.(); S.unsubBookmarks = null; await removePushTokenOnLogout('hk', S.user?.uid); await signOut(C.auth); sessionStorage.removeItem('hk-role'); const target = location.pathname.endsWith('.html') ? 'login-hackthons.html' : 'login-hackthons'; location.replace(target); }
   else if(act === 'back') history.length > 1 ? history.back() : nav('#/home');
   else if(act === 'clear-filters'){ S.f = { q: '', mode: '', fee: '', when: '', sort: 'trending', tag: '', savedOnly: false }; route(); }
   else if(act === 'bookmark'){
@@ -1367,6 +1368,7 @@ C.watchUser(async (user, { site, hk }) => {
     try { history.replaceState(null, '', nextHash.startsWith('#') ? nextHash : '#' + nextHash); } catch {}
   }
   paintHeader(); paintNav();
+  initPush({ app: 'hk', uid: user.uid }).catch(() => {});
   S.unsubBookmarks = C.watchBookmarks(user.uid, ids => { S.bookmarks = ids; });
   C.watchNotifications(user.uid, list => { S.notifs = list; paintNav(); S.redrawAlerts?.(); });
   if(role !== 'host'){

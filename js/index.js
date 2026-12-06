@@ -327,7 +327,7 @@ if (nForm) {
       if (msgDiv) {
         msgDiv.hidden = false;
         msgDiv.style.color = 'var(--success, #1f9d69)';
-        msgDiv.textContent = '✓ Successfully subscribed to campus weekly updates!';
+        msgDiv.textContent = 'Successfully subscribed to campus weekly updates.';
       }
       toast('Subscribed to campus newsletter!', 'success');
       if (emailInput) {

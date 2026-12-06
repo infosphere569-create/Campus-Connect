@@ -43,7 +43,7 @@ export function initPWA() {
   // 3. Register service worker
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('sw.js').catch((err) => {
+      navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch((err) => {
         console.warn('[PWA] Service worker registration:', err);
       });
     });
@@ -74,14 +74,15 @@ export function showPWASplash(profile) {
   let subText = 'Your Campus. Your Community.';
 
   if (name) {
+    const first = name.split(' ')[0];
     const isNew = sessionStorage.getItem('cc-just-registered') === '1';
     if (isNew) {
       sessionStorage.removeItem('cc-just-registered');
-      titleText = `Welcome, ${name.split(' ')[0]}!`;
-      subText = 'Your campus profile is ready 🎉';
+      titleText = `Welcome, ${first}`;
+      subText = 'Your campus profile is ready.';
     } else {
-      titleText = `Welcome Back!`;
-      subText = `Glad to see you again, ${name.split(' ')[0]} 👋`;
+      titleText = 'Welcome back';
+      subText = `Good to see you again, ${first}.`;
     }
   }
 

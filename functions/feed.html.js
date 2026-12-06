@@ -1,12 +1,6 @@
 // Cloudflare Pages Function -- runs at the edge, BEFORE the static feed.html
-// is served. Real visitors get the normal app untouched (this just passes
-// through). Social-media crawlers (WhatsApp, Instagram/Facebook, Twitter/X,
-// Telegram, LinkedIn, Discord, Slack) requesting a link like
-// feed.html?post=ID get real Open Graph tags for THAT SPECIFIC post injected
-// into the HTML, so the shared link shows the post's actual text and image
-// instead of the generic site-wide preview -- and the link opens straight
-// into the SPA which then opens that exact post (feed.js already reads
-// ?post= from the URL).
+// is served. Social-media crawlers requesting feed.html?post=ID get real Open Graph
+// tags read from the public postPreviews/{id} mirror maintained by Cloud Functions.
 const FIREBASE_PROJECT_ID = "campus-connect-2985d";
 const CRAWLER_UA = /facebookexternalhit|Facebot|WhatsApp|Twitterbot|LinkedInBot|Slackbot|TelegramBot|Discordbot|Googlebot|Pinterest|redditbot|SkypeUriPreview/i;
 
@@ -14,26 +8,34 @@ function escapeAttr(s) {
   return String(s).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
+function safePublicUrl(u, fallback) {
+  try {
+    const parsed = new URL(String(u || "").trim());
+    return parsed.protocol === "https:" || parsed.protocol === "http:" ? parsed.href : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
 export async function onRequest(context) {
   const url = new URL(context.request.url);
   const postId = url.searchParams.get("post");
   const ua = context.request.headers.get("user-agent") || "";
 
-  // Not a crawler, or no specific post referenced: serve the normal app.
   if (!postId || !CRAWLER_UA.test(ua)) {
     return context.next();
   }
 
   try {
     const res = await fetch(
-      `https://firestore.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/databases/(default)/documents/posts/${encodeURIComponent(postId)}`
+      `https://firestore.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/databases/(default)/documents/postPreviews/${encodeURIComponent(postId)}`
     );
     if (!res.ok) return context.next();
     const doc = await res.json();
     const fields = doc.fields || {};
     const text = fields.text?.stringValue || "";
     const authorName = fields.authorName?.stringValue || "A student";
-    const imageURL = fields.imageURL?.stringValue || `${url.origin}/icon.png`;
+    const imageURL = safePublicUrl(fields.imageURL?.stringValue, `${url.origin}/icon.png`);
     const title = `${authorName} on Campus Connect One`;
     const description = (text || "Join the conversation on Campus Connect One.").slice(0, 200);
 
@@ -54,7 +56,7 @@ export async function onRequest(context) {
     const headers = new Headers(staticRes.headers);
     headers.set("content-type", "text/html;charset=UTF-8");
     return new Response(injected, { status: staticRes.status, headers });
-  } catch (e) {
+  } catch {
     return context.next();
   }
 }

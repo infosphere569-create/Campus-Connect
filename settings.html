@@ -1,18 +1,95 @@
 <!doctype html><html lang="en"><head>
 <meta charset="utf-8"><script>(function(){try{var v=localStorage.getItem("cc-theme")||"system";var r=v==="system"?(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light"):v;document.documentElement.dataset.theme=r;document.documentElement.dataset.themePreference=v;}catch(e){}})();</script><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow">
-<title>Settings · Campus Connect One</title><link rel="stylesheet" href="css/global.css"><link rel="stylesheet" href="css/components.css">
-<link rel="icon" type="image/png" href="icon.png"><link rel="apple-touch-icon" href="icon.png"><meta property="og:type" content="website"><meta property="og:site_name" content="Campus Connect One"><meta property="og:title" content="Settings · Campus Connect One"><meta property="og:description" content="Manage your Campus Connect One account and preferences."><meta property="og:image" content="https://campusconnectone.online/icon.png"><meta name="twitter:card" content="summary"><meta name="twitter:title" content="Settings · Campus Connect One"><meta name="twitter:description" content="Manage your Campus Connect One account and preferences."><meta name="twitter:image" content="https://campusconnectone.online/icon.png"><link rel="manifest" href="manifest.json"><link rel="apple-touch-icon" href="icons/icon-180.png"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="apple-mobile-web-app-title" content="Campus Connect One"></head><body><main class="page-shell"><section class="card settings-card"><div class="eyebrow">Campus Connect One</div><h1>Settings</h1>
-<form id="settingsForm" class="stack">
-<h3>Privacy</h3><label>Profile visibility<select id="profileVisibility"><option value="campus">Campus</option><option value="private">Private</option></select></label>
-<label class="check-row"><input type="checkbox" id="showEmail"> Show email on profile</label>
-<h3>Notifications</h3>
-<label class="check-row"><input type="checkbox" id="likes"> Likes</label><label class="check-row"><input type="checkbox" id="comments"> Comments</label>
-<label class="check-row"><input type="checkbox" id="groups"> Groups</label><label class="check-row"><input type="checkbox" id="events"> Events</label>
-<h3>Developer</h3>
-<div class="stack" style="gap:8px">
-  <p class="small muted">Troubleshoot app installation and notifications.</p>
-  <button type="button" class="btn sm" id="resetPWA">Reset Install Banner</button>
-</div>
-<br>
-<button class="btn primary">Save settings</button><p id="status" class="muted"></p>
-</form></section></main><script type="module" src="js/settings-page.js"></script><script type="module" src="js/performance.js"></script><script type="module" src="js/pwa-install.js"></script></body></html>
+<title>Settings · Campus Connect One</title><link rel="stylesheet" href="css/global.css"><link rel="stylesheet" href="css/components.css"><link rel="stylesheet" href="css/pages.css">
+<link rel="icon" type="image/png" href="icon.png"><link rel="apple-touch-icon" href="icon.png"><meta property="og:type" content="website"><meta property="og:site_name" content="Campus Connect One"><meta property="og:title" content="Settings · Campus Connect One"><meta property="og:description" content="Manage your Campus Connect One account and preferences."><meta property="og:image" content="https://campusconnectone.online/icon.png"><meta name="twitter:card" content="summary"><meta name="twitter:title" content="Settings · Campus Connect One"><meta name="twitter:description" content="Manage your Campus Connect One account and preferences."><meta name="twitter:image" content="https://campusconnectone.online/icon.png"><link rel="manifest" href="manifest.json"><link rel="apple-touch-icon" href="icons/icon-180.png"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="apple-mobile-web-app-title" content="Campus Connect One"></head>
+<body data-page="settings">
+  <div data-app-root></div>
+  <div data-app-main>
+    <div class="content-grid no-aside">
+      <section class="narrow-content">
+        <div class="page-head">
+          <div>
+            <div class="kicker">Preferences</div>
+            <h1>Settings</h1>
+            <p class="muted">Configure push notifications, quiet hours, privacy and app preferences.</p>
+          </div>
+        </div>
+
+        <div class="card" style="margin-bottom:16px">
+          <div class="split" style="align-items:flex-start;gap:12px">
+            <div>
+              <div class="kicker">Device alerts</div>
+              <h3 style="margin:2px 0 4px">Push notifications</h3>
+              <p class="small muted" id="pushStatusHelp" style="margin:0">Checking device notification status…</p>
+            </div>
+            <span class="badge" id="pushStatusBadge">Checking…</span>
+          </div>
+          <div class="toolbar" style="margin-top:14px">
+            <button type="button" class="btn primary sm" id="enablePushBtn" hidden><i data-lucide="bell-ring"></i>Enable push notifications</button>
+            <button type="button" class="btn sm" id="disablePushBtn" hidden><i data-lucide="bell-off"></i>Disable on this device</button>
+            <button type="button" class="btn sm ghost" id="testPushBtn" disabled><i data-lucide="send"></i>Send test notification</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <form id="settingsForm" class="stack" style="gap:16px">
+            <div>
+              <h3 style="margin:0 0 10px">Privacy</h3>
+              <div class="field">
+                <label for="profileVisibility">Profile visibility</label>
+                <select id="profileVisibility">
+                  <option value="campus">Campus</option>
+                  <option value="private">Private</option>
+                </select>
+              </div>
+              <label class="check-row" style="margin-top:10px"><input type="checkbox" id="showEmail"> Show email on profile</label>
+            </div>
+
+            <div>
+              <h3 style="margin:0 0 10px">Notification categories</h3>
+              <div class="stack" style="gap:8px">
+                <label class="check-row"><input type="checkbox" id="likes"> Post reactions</label>
+                <label class="check-row"><input type="checkbox" id="comments"> Comments &amp; replies</label>
+                <label class="check-row"><input type="checkbox" id="groups"> Groups &amp; announcements</label>
+                <label class="check-row"><input type="checkbox" id="events"> Campus events</label>
+                <label class="check-row"><input type="checkbox" id="system"> System &amp; platform alerts</label>
+                <label class="check-row"><input type="checkbox" id="notifSound"> Subtle chime while app is open</label>
+              </div>
+            </div>
+
+            <div>
+              <h3 style="margin:0 0 8px">Quiet hours</h3>
+              <label class="check-row"><input type="checkbox" id="quietHoursEnabled"> Pause non-urgent push notifications overnight</label>
+              <div class="grid grid-2" id="quietHoursFields" hidden style="margin-top:10px">
+                <div class="field">
+                  <label for="quietStart">Start time</label>
+                  <input type="time" id="quietStart" value="22:00">
+                </div>
+                <div class="field">
+                  <label for="quietEnd">End time</label>
+                  <input type="time" id="quietEnd" value="07:00">
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <h3 style="margin:0 0 6px">App &amp; install prompts</h3>
+              <p class="small muted" style="margin:0 0 8px">Reset install or notification prompts on this browser.</p>
+              <button type="button" class="btn sm" id="resetPWA">Reset prompts</button>
+            </div>
+
+            <div class="split" style="margin-top:4px">
+              <p id="status" class="small muted" style="margin:0"></p>
+              <button type="submit" class="btn primary">Save settings</button>
+            </div>
+          </form>
+        </div>
+      </section>
+    </div>
+  </div>
+  <script src="https://unpkg.com/lucide@0.468.0/dist/umd/lucide.min.js"></script>
+  <script type="module" src="js/app.js"></script>
+  <script type="module" src="js/settings-page.js"></script>
+  <script type="module" src="js/performance.js"></script>
+  <script type="module" src="js/pwa-install.js"></script>
+</body></html>

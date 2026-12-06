@@ -38,18 +38,18 @@
             <h1>Campus Feed</h1>
             <p class="muted">What students are talking about right now.</p>
           </div>
-          <button class="btn primary" data-create-post><i data-lucide="pen-line"></i>Create post</button>
+          <button type="button" class="btn primary" data-create-post><i data-lucide="pen-line"></i>Create post</button>
         </div>
-        
+
         <div class="card feed-toolbar" style="display:flex;justify-content:space-between;align-items:center;padding:12px 16px;margin-bottom:14px">
           <div class="tabs" style="display:flex;gap:8px">
-            <button class="tab active">For You</button>
-            <button class="tab">Following</button>
-            <button class="tab">Latest</button>
+            <button type="button" class="tab active" data-feed-tab="For You">For You</button>
+            <button type="button" class="tab" data-feed-tab="My campus">My campus</button>
+            <button type="button" class="tab" data-feed-tab="Latest">Latest</button>
           </div>
           <div style="display:flex;align-items:center;gap:12px">
             <span class="small muted hide-mobile"><i data-lucide="sparkles"></i> Personalized</span>
-            <button class="btn icon ghost sm" id="refreshFeedBtn" title="Refresh Feed"><i data-lucide="refresh-cw"></i></button>
+            <button type="button" class="btn icon ghost sm" id="refreshFeedBtn" title="Refresh Feed" aria-label="Refresh Feed"><i data-lucide="refresh-cw"></i></button>
           </div>
         </div>
 
@@ -60,13 +60,12 @@
             <div class="btn-spinner"></div>
             <h3>Loading campus feed…</h3>
             <p class="muted">Connecting to Campus Connect One network</p>
-            <button class="btn sm" style="margin-top:12px" onclick="location.reload()">Refresh now</button>
           </div>
         </div>
-        
-        <button class="btn" id="loadMoreFeed" style="width:100%;margin-top:14px">Load more</button>
+
+        <button type="button" class="btn" id="loadMoreFeed" style="width:100%;margin-top:14px">Load more</button>
       </section>
-      
+
       <aside class="desktop-aside">
         <div class="card" style="margin-bottom:14px">
           <div class="section-title" style="margin-top:0">
@@ -85,9 +84,9 @@
           <div class="kicker">Discover</div>
           <h3>Trending communities</h3>
           <div class="link-grid">
-            <a href="grouplist.html">Campus Coders <span>→</span></a>
-            <a href="grouplist.html">Placement Prep <span>→</span></a>
-            <a href="grouplist.html">Music Society <span>→</span></a>
+            <a href="grouplist.html">Campus Coders <i data-lucide="arrow-right"></i></a>
+            <a href="grouplist.html">Placement Prep <i data-lucide="arrow-right"></i></a>
+            <a href="grouplist.html">Music Society <i data-lucide="arrow-right"></i></a>
           </div>
         </div>
         <div class="card" style="margin-top:14px">
@@ -98,15 +97,10 @@
       </aside>
     </div>
   </div>
-  
+
   <script src="https://unpkg.com/lucide@0.468.0/dist/umd/lucide.min.js"></script>
   <script type="module" src="js/app.js"></script>
   <script type="module" src="js/feed.js"></script>
-  <script type="module">
-    import {loadMoreFeed} from "./js/feed.js";
-    document.querySelector("#loadMoreFeed")?.addEventListener("click",loadMoreFeed);
-    document.querySelector("#refreshFeedBtn")?.addEventListener("click",()=>location.reload());
-  </script>
   <script type="module" src="js/performance.js"></script>
   <script type="module" src="js/pwa-install.js"></script>
 </body>

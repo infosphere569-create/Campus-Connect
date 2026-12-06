@@ -1,7 +1,4 @@
-// Campus Connect One - Contact Us Logic
-import { db } from './firebase.js';
-import { collection, addDoc, serverTimestamp } from 'https://www.gstatic.com/firebasejs/12.2.1/firebase-firestore.js';
-import { toast, escapeHtml } from './utils.js';
+import { toast } from './utils.js';
 import { currentUser, currentProfile } from './auth.js';
 
 let isSubmitting = false;
@@ -10,7 +7,6 @@ export function initContactForm() {
   const form = document.getElementById('contactForm');
   if (!form) return;
 
-  // Prefill user details if available
   const nameInput = document.getElementById('contactName');
   const emailInput = document.getElementById('contactEmail');
   const messageInput = document.getElementById('contactMessage');
@@ -25,7 +21,6 @@ export function initContactForm() {
     if (currentUser?.email) emailInput.value = currentUser.email;
   }
 
-  // Live character counter
   if (messageInput && charHint && !messageInput.dataset.counterAttached) {
     messageInput.dataset.counterAttached = 'true';
     const updateCount = () => {
@@ -55,7 +50,6 @@ export async function handleContactSubmit(form) {
   const category = categorySelect ? categorySelect.value : '';
   const message = messageInput ? messageInput.value.trim() : '';
 
-  // Validation
   if (!name) {
     toast('Please enter your full name.', 'warning');
     nameInput?.focus();
@@ -82,69 +76,46 @@ export async function handleContactSubmit(form) {
   }
 
   isSubmitting = true;
-
-  // 1. Button state changes to loading/animating with a spinner
   let originalBtnHtml = '';
   if (submitBtn) {
     originalBtnHtml = submitBtn.innerHTML;
     submitBtn.disabled = true;
-    submitBtn.innerHTML = '<span class="btn-spinner"></span> Sending...';
+    submitBtn.innerHTML = '<span class="btn-spinner"></span> Sending…';
   }
 
-  const supportData = {
-    name,
-    email,
-    category,
-    message,
-    status: 'unread',
-    targetEmail: 'support@campusconnectone.online'
-  };
+  const supportData = { name, email, category, message };
 
   try {
-    // 2. Submit to Firebase callable function for server-side email forwarding
     const { httpsCallable } = await import('https://www.gstatic.com/firebasejs/12.2.1/firebase-functions.js');
     const { functions } = await import('./firebase.js');
+    if (!functions) throw new Error('Service unavailable.');
     const submitContactForm = httpsCallable(functions, 'submitContactForm');
-    
     await submitContactForm(supportData);
 
-    // 3. Save message to Firestore collection supportMessages as backup
-    if (db) {
-      try {
-        await addDoc(collection(db, 'supportMessages'), {
-          ...supportData,
-          createdAt: serverTimestamp()
-        });
-      } catch (firestoreErr) {
-        console.warn('[Contact] Firestore save warning:', firestoreErr);
-      }
-    }
-
-    // 4. Smoothly fade out / animate away form
     form.style.transform = 'scale(0.95)';
     form.style.opacity = '0';
-    form.style.transition = 'all 0.35s ease';
+    form.style.transition = 'all 0.3s ease';
     form.style.pointerEvents = 'none';
 
-    // 5. Replace with sleek, animated green confirmation box
     setTimeout(() => {
       const container = document.getElementById('contactFormContainer') || form.parentElement;
       container.innerHTML = `
-        <div class="card contact-success-box" style="background: color-mix(in srgb, var(--success) 12%, var(--surface)); border: 2px solid var(--success); border-radius: 20px; padding: 32px; text-align: center; animation: slideUp .4s ease;">
-          <div style="width: 64px; height: 64px; border-radius: 50%; background: var(--success); color: white; display: grid; place-items: center; margin: 0 auto 16px; font-size: 28px;">✓</div>
-          <h2 style="color: var(--text); margin: 0 0 8px;">Message Sent Successfully!</h2>
+        <div class="card contact-success-box" style="background: color-mix(in srgb, var(--success) 12%, var(--surface)); border: 2px solid var(--success); border-radius: 20px; padding: 32px; text-align: center;">
+          <div style="width: 64px; height: 64px; border-radius: 50%; background: var(--success); color: white; display: grid; place-items: center; margin: 0 auto 16px;">
+            <i data-lucide="check" style="width:32px;height:32px"></i>
+          </div>
+          <h2 style="color: var(--text); margin: 0 0 8px;">Message sent</h2>
           <p style="color: var(--muted); max-width: 460px; margin: 0 auto 20px;">
-            Your message has been forwarded to <strong>support@campusconnectone.online</strong>. Our campus support team will review your query and reply to your email shortly.
+            Your message has been forwarded to <strong>support@campusconnectone.online</strong>. Our team will reply to your email shortly.
           </p>
           <div class="toolbar" style="justify-content: center;">
             <a href="home.html" class="btn primary">Return to Home</a>
-            <button class="btn ghost" onclick="location.reload()">Send Another Message</button>
+            <button type="button" class="btn ghost" onclick="location.reload()">Send another message</button>
           </div>
         </div>
       `;
-      window.lucide?.createIcons();
-    }, 350);
-
+      window.lucide?.createIcons({ root: container });
+    }, 300);
   } catch (err) {
     console.error('[Contact] Submission error:', err);
     toast(err.message || 'Something went wrong. Please try again.', 'error');
@@ -157,7 +128,6 @@ export async function handleContactSubmit(form) {
   }
 }
 
-// Global form submission listener via event delegation
 document.addEventListener('submit', (e) => {
   const form = e.target.closest('#contactForm');
   if (form) {
@@ -166,7 +136,6 @@ document.addEventListener('submit', (e) => {
   }
 });
 
-// Run initial prefill on DOM ready or direct load
 if (document.readyState === 'loading') {
   document.addEventListener('DOMContentLoaded', initContactForm);
 } else {

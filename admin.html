@@ -1,479 +1,767 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><script>(function(){try{var v=localStorage.getItem("cc-theme")||"system";var r=v==="system"?(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light"):v;document.documentElement.dataset.theme=r;document.documentElement.dataset.themePreference=v;}catch(e){}})();</script><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#5b5cf0"><meta name="robots" content="noindex,nofollow"><title>Admin Console — Campus Connect One</title><link rel="stylesheet" href="css/global.css"><link rel="stylesheet" href="css/components.css"><link rel="stylesheet" href="css/pages.css"><link rel="icon" type="image/png" href="icon.png"><link rel="apple-touch-icon" href="icon.png"><meta property="og:type" content="website"><meta property="og:site_name" content="Campus Connect One"><meta property="og:title" content="Admin Console — Campus Connect One"><meta property="og:description" content="Moderation, community health and platform operations."><meta property="og:image" content="https://ais-dev-qsrxr6k5xokl2reb7qsciv-841239368284.asia-southeast1.run.app/icon.png"><meta name="twitter:card" content="summary"><meta name="twitter:title" content="Admin Console — Campus Connect One"><meta name="twitter:description" content="Moderation, community health and platform operations."><meta name="twitter:image" content="https://ais-dev-qsrxr6k5xokl2reb7qsciv-841239368284.asia-southeast1.run.app/icon.png"><link rel="manifest" href="manifest.json"><link rel="apple-touch-icon" href="icons/icon-180.png"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="apple-mobile-web-app-title" content="Campus Connect One"><style>
-.admin-panel { display: none; }
-.admin-panel.active { display: block; animation: slideUp .2s ease; }
-.admin-metric-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 12px; margin-bottom: 20px; }
-.admin-metric-card { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 14px 16px; display: flex; flex-direction: column; gap: 4px; transition: transform .18s ease, border-color .18s ease; }
-.admin-metric-card:hover { transform: translateY(-2px); border-color: color-mix(in srgb, var(--primary) 40%, var(--border)); }
-.admin-metric-card strong { font-size: 1.6rem; letter-spacing: -.03em; color: var(--text); }
-.admin-metric-card span { font-size: .78rem; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
-.admin-nav-tabs { display: flex; gap: 6px; overflow-x: auto; padding: 6px; background: var(--surface); border: 1px solid var(--border); border-radius: 16px; margin-bottom: 22px; scrollbar-width: none; }
-.admin-nav-tabs::-webkit-scrollbar { display: none; }
-.admin-nav-tabs .tab { padding: 9px 15px; border-radius: 11px; background: transparent; color: var(--muted); font-weight: 700; font-size: .88rem; white-space: nowrap; border: 0; cursor: pointer; transition: all .18s ease; display: inline-flex; align-items: center; gap: 7px; }
-.admin-nav-tabs .tab:hover { background: var(--surface-2); color: var(--text); }
-.admin-nav-tabs .tab.active { background: var(--primary); color: #fff; box-shadow: 0 6px 18px rgba(91,92,240,.3); }
-.admin-nav-tabs .tab .tab-badge { padding: 2px 7px; border-radius: 999px; background: rgba(255,255,255,.2); font-size: .72rem; font-weight: 800; }
-.admin-nav-tabs .tab:not(.active) .tab-badge { background: var(--surface-2); color: var(--muted); }
-.admin-filter-bar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 14px; }
-.admin-filter-bar .search-card { flex: 1; min-width: 220px; margin: 0; }
-.auto-email-presets { display: flex; flex-wrap: wrap; gap: 8px; }
-.auto-email-preset-btn { padding: 7px 12px; border-radius: 9px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); font-size: .82rem; font-weight: 700; cursor: pointer; transition: border-color .15s ease, background .15s ease; }
-.auto-email-preset-btn:hover { border-color: var(--primary); }
-.auto-email-preset-btn.active { background: var(--primary); color: #fff; border-color: var(--primary); }
-.auto-email-studio { display: grid; grid-template-columns: minmax(300px, 1fr) minmax(340px, 1.25fr); gap: 20px; align-items: start; }
-@media (max-width: 980px) { .auto-email-studio { grid-template-columns: 1fr; } }
-.auto-email-token { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: .75rem; color: var(--primary); font-weight: 600; }
-.auto-email-detect-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-2); margin-bottom: 16px; }
-.auto-email-preview-tabs { display: inline-flex; gap: 4px; padding: 4px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; }
-.auto-email-preview-tabs button { border: 0; background: transparent; color: var(--muted); padding: 6px 11px; border-radius: 7px; font-size: .8rem; font-weight: 700; cursor: pointer; }
-.auto-email-preview-tabs button.active { background: var(--surface); color: var(--text); box-shadow: 0 1px 3px rgba(0,0,0,.08); }
-.auto-email-frame-wrap { border: 1px solid var(--border); border-radius: 12px; background: #f1f5f9; overflow: hidden; display: flex; justify-content: center; padding: 8px; }
-.auto-email-frame { width: 100%; height: 520px; border: 0; border-radius: 8px; background: #ffffff; transition: max-width .2s ease; }
-.auto-email-frame.mobile { max-width: 375px; }
-.auto-email-code { width: 100%; min-height: 460px; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: .78rem; line-height: 1.5; padding: 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); color: var(--text); resize: vertical; }
-.auto-email-logs-table td, .auto-email-logs-table th { font-variant-numeric: tabular-nums; }
-</style></head><body data-page="admin"><div id="globalProgressBar"></div><div data-app-root></div><div data-app-main><div class="content-grid no-aside"><section><div class="page-head" style="margin-bottom:16px"><div><div class="kicker">Platform operations</div><h1 style="display:flex;align-items:center;gap:10px">Admin Console</h1><p class="muted">Moderation, community health, user management and platform controls.</p></div><div class="toolbar"><button id="refreshAdminBtn" class="btn sm" title="Reload all live admin data"><i data-lucide="refresh-cw"></i>Refresh</button><span class="badge warning"><i data-lucide="shield"></i> Authorized Personnel</span></div></div>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <script>(function(){try{var v=localStorage.getItem("cc-theme")||"system";var r=v==="system"?(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light"):v;document.documentElement.dataset.theme=r;document.documentElement.dataset.themePreference=v;}catch(e){}})();</script>
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#5b5cf0">
+  <meta name="robots" content="noindex,nofollow">
+  <title>Admin Console · Campus Connect One</title>
+  <link rel="stylesheet" href="css/global.css">
+  <link rel="stylesheet" href="css/components.css">
+  <link rel="stylesheet" href="css/pages.css">
+  <link rel="icon" type="image/png" href="icon.png">
+  <link rel="apple-touch-icon" href="icons/icon-180.png">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Campus Connect One">
+  <meta property="og:title" content="Admin Console · Campus Connect One">
+  <meta property="og:description" content="Moderation, community operations, and Mail Studio for Campus Connect One.">
+  <meta property="og:image" content="https://campusconnectone.online/icon.png">
+  <link rel="manifest" href="manifest.json">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Campus Connect One">
+</head>
+<body data-page="admin">
+  <div id="globalProgressBar"></div>
+  <div data-app-root></div>
 
-<div class="admin-metric-grid" data-admin-metrics>
-  <div class="admin-metric-card"><span>Users</span><strong data-stat="users">—</strong></div>
-  <div class="admin-metric-card"><span>Posts</span><strong data-stat="posts">—</strong></div>
-  <div class="admin-metric-card"><span>Comments</span><strong data-stat="comments">—</strong></div>
-  <div class="admin-metric-card"><span>Groups</span><strong data-stat="groups">—</strong></div>
-  <div class="admin-metric-card"><span>Pending Requests</span><strong data-stat="groupRequests">—</strong></div>
-  <div class="admin-metric-card"><span>Open Issues</span><strong data-stat="issues">—</strong></div>
-  <div class="admin-metric-card"><span>Reports</span><strong data-stat="reports">—</strong></div>
-  <div class="admin-metric-card"><span>Events</span><strong data-stat="events">—</strong></div>
-</div>
+  <div data-app-main>
+    <div class="content-grid no-aside">
+      <section class="cc-admin-workspace">
 
-<div class="admin-nav-tabs" data-admin-tabs role="tablist">
-  <button class="tab active" data-tab="overview"><i data-lucide="layout-dashboard"></i>Overview</button>
-  <button class="tab" data-tab="users"><i data-lucide="users"></i>Users</button>
-  <button class="tab" data-tab="posts"><i data-lucide="file-text"></i>Posts</button>
-  <button class="tab" data-tab="groups"><i data-lucide="users-round"></i>Groups <span class="tab-badge" id="badgePendingGroups" hidden>0</span></button>
-  <button class="tab" data-tab="requests"><i data-lucide="user-plus"></i>Requests <span class="tab-badge" id="badgePendingRequests" hidden>0</span></button>
-  <button class="tab" data-tab="issues"><i data-lucide="circle-alert"></i>Issues</button>
-  <button class="tab" data-tab="events"><i data-lucide="calendar"></i>Events</button>
-  <button class="tab" data-tab="newsletter"><i data-lucide="mail"></i>Newsletter <span class="tab-badge" id="badgeNewsletterSubs" hidden>0</span></button>
-  <button class="tab" data-tab="auto-emails"><i data-lucide="mails"></i>Auto Emails</button>
-  <button class="tab" data-tab="audit"><i data-lucide="history"></i>Audit Log</button>
-</div>
-
-<!-- Overview Panel -->
-<div id="admin-overview" data-admin-panel="overview" class="admin-panel active">
-  <div class="admin-section">
-    <div class="section-title" style="margin-top:0">
-      <div><div class="kicker">Trust &amp; safety</div><h2>Moderation Queue</h2></div>
-      <div class="chips" id="reportFilterChips">
-        <button class="chip active" data-report-filter="all">All</button>
-        <button class="chip" data-report-filter="pending">Pending</button>
-        <button class="chip" data-report-filter="resolved">Resolved</button>
-        <button class="chip" data-report-filter="dismissed">Dismissed</button>
-      </div>
-    </div>
-    <div class="card">
-      <div class="table-wrap">
-        <table class="table">
-          <thead>
-            <tr><th>Type</th><th>Reason</th><th>Status</th><th>Submitted</th><th>Actions</th></tr>
-          </thead>
-          <tbody data-report-rows>
-            <tr><td colspan="5" class="muted">Loading moderation queue…</td></tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
-  </div>
-</div>
-
-<!-- Users Panel -->
-<div id="admin-users" data-admin-panel="users" class="admin-panel">
-  <div class="admin-section">
-    <div class="section-title" style="margin-top:0">
-      <div><div class="kicker">Community management</div><h2>User Directory</h2></div>
-    </div>
-    <div class="card">
-      <div class="admin-filter-bar">
-        <div class="search-card">
-          <i data-lucide="search"></i>
-          <input id="userSearch" autocomplete="off" placeholder="Search users by name, email or branch...">
-        </div>
-        <select id="userRoleFilter" class="btn sm">
-          <option value="all">All Roles</option>
-          <option value="student">Student</option>
-          <option value="moderator">Moderator</option>
-          <option value="platformAdmin">Platform Admin</option>
-        </select>
-        <select id="userStatusFilter" class="btn sm">
-          <option value="all">All Status</option>
-          <option value="active">Active</option>
-          <option value="suspended">Suspended</option>
-        </select>
-      </div>
-      <div class="table-wrap">
-        <table class="table">
-          <thead>
-            <tr><th>Student</th><th>Academic Details</th><th>College</th><th>Role</th><th>Status</th><th>Joined</th><th>Actions</th></tr>
-          </thead>
-          <tbody data-user-rows>
-            <tr><td colspan="7" class="muted">Loading user directory…</td></tr>
-          </tbody>
-        </table>
-      </div>
-      <button class="btn" id="loadMoreUsers" style="width:100%;margin-top:14px">Load More Users</button>
-    </div>
-  </div>
-</div>
-
-<!-- Posts Panel -->
-<div id="admin-posts" data-admin-panel="posts" class="admin-panel">
-  <div class="admin-section">
-    <div class="section-title" style="margin-top:0">
-      <div><div class="kicker">Content moderation</div><h2>Post Moderation</h2></div>
-      <div class="chips" id="postFilterChips">
-        <button class="chip active" data-post-filter="all">All Posts</button>
-        <button class="chip" data-post-filter="reported">Reported Posts</button>
-      </div>
-    </div>
-    <div class="card stack" data-admin-posts>
-      <div class="skeleton" style="height:110px"></div>
-      <div class="skeleton" style="height:110px"></div>
-    </div>
-  </div>
-</div>
-
-<!-- Groups Panel -->
-<div id="admin-groups" data-admin-panel="groups" class="admin-panel">
-  <div class="admin-section">
-    <div class="section-title" style="margin-top:0">
-      <div><div class="kicker">Approval queue</div><h2>Groups Awaiting Approval</h2></div>
-    </div>
-    <div class="card stack" data-pending-groups>
-      <div class="skeleton" style="height:100px"></div>
-    </div>
-  </div>
-  <div class="admin-section">
-    <div class="section-title">
-      <div><div class="kicker">All Communities</div><h2>Group Directory</h2></div>
-      <div class="search-card" style="width:240px">
-        <i data-lucide="search"></i>
-        <input id="groupSearchInput" autocomplete="off" placeholder="Filter groups...">
-      </div>
-    </div>
-    <div class="card">
-      <div class="table-wrap">
-        <table class="table">
-          <thead>
-            <tr><th>Name</th><th>Category</th><th>Members</th><th>Status</th><th>Created</th><th>Actions</th></tr>
-          </thead>
-          <tbody data-group-rows>
-            <tr><td colspan="6" class="muted">Loading group directory…</td></tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
-  </div>
-</div>
-
-<!-- Requests Panel -->
-<div id="admin-requests" data-admin-panel="requests" class="admin-panel">
-  <div class="admin-section">
-    <div class="section-title" style="margin-top:0">
-      <div><div class="kicker">Membership</div><h2>Pending Group Join Requests</h2></div>
-    </div>
-    <div class="card stack" data-group-requests>
-      <div class="skeleton" style="height:90px"></div>
-    </div>
-  </div>
-</div>
-
-<!-- Issues Panel -->
-<div id="admin-issues" data-admin-panel="issues" class="admin-panel">
-  <div class="admin-section">
-    <div class="section-title" style="margin-top:0">
-      <div><div class="kicker">Campus support</div><h2>Anonymous Campus Issues</h2></div>
-      <select id="issueStatusFilter" class="btn sm">
-        <option value="all">All Status</option>
-        <option value="Open">Open</option>
-        <option value="Under Review">Under Review</option>
-        <option value="In Progress">In Progress</option>
-        <option value="Resolved">Resolved</option>
-        <option value="Closed">Closed</option>
-      </select>
-    </div>
-    <div class="card stack" data-admin-issues>
-      <div class="skeleton" style="height:90px"></div>
-    </div>
-  </div>
-</div>
-
-<!-- Events Panel -->
-<div id="admin-events" data-admin-panel="events" class="admin-panel">
-  <div class="admin-section">
-    <div class="section-title" style="margin-top:0">
-      <div><div class="kicker">Campus calendar</div><h2>Create Official Campus Event</h2></div>
-    </div>
-    <div class="card">
-      <form class="form" id="adminEventForm">
-        <div class="grid grid-2">
-          <div class="field">
-            <label>Event Title</label>
-            <input name="title" required maxlength="140" placeholder="e.g. Annual Campus Tech Fest">
+        <!-- Section Header -->
+        <header class="cc-admin-page-head">
+          <div>
+            <div class="kicker" id="adminSectionKicker">OVERVIEW</div>
+            <h1 id="adminSectionTitle">Dashboard</h1>
+            <p class="small muted" id="adminSectionSubtitle">Platform health, items needing review, and recent activity.</p>
           </div>
-          <div class="field">
-            <label>Organizer / Club</label>
-            <input name="organizer" maxlength="100" placeholder="e.g. Coding Community">
+          <div class="toolbar" id="adminSectionActions">
+            <button type="button" class="btn sm" id="refreshAdminSectionBtn">
+              <i data-lucide="refresh-cw"></i><span>Refresh</span>
+            </button>
           </div>
-        </div>
-        <div class="grid grid-2">
-          <div class="field">
-            <label>Date &amp; Time</label>
-            <input name="date" type="datetime-local" required>
-          </div>
-          <div class="field">
-            <label>Venue / Location</label>
-            <input name="venue" maxlength="120" placeholder="e.g. Main Auditorium, Block A">
-          </div>
-        </div>
-        <div class="field">
-          <label>Event Description</label>
-          <textarea name="description" maxlength="1000" placeholder="Describe schedule, registration info, or guidelines..."></textarea>
-        </div>
-        <div style="text-align:right">
-          <button class="btn primary" type="submit"><i data-lucide="calendar-plus"></i>Publish Campus Event</button>
-        </div>
-      </form>
-    </div>
-  </div>
-  <div class="admin-section">
-    <div class="section-title">
-      <div><div class="kicker">Campus calendar</div><h2>Events Awaiting Approval</h2></div>
-    </div>
-    <div class="card stack" data-pending-events>
-      <div class="skeleton" style="height:90px"></div>
-    </div>
-  </div>
-  <div class="admin-section">
-    <div class="section-title">
-      <div><div class="kicker">Campus calendar</div><h2>All Events</h2></div>
-    </div>
-    <div class="card stack" data-admin-events>
-      <div class="skeleton" style="height:90px"></div>
-    </div>
-  </div>
-</div>
+        </header>
 
-<!-- Audit Log Panel -->
-<div id="admin-audit" data-admin-panel="audit" class="admin-panel">
-  <div class="admin-section">
-    <div class="section-title" style="margin-top:0">
-      <div><div class="kicker">Accountability</div><h2>Admin Audit Log</h2></div>
-    </div>
-    <div class="card">
-      <div class="table-wrap">
-        <table class="table">
-          <thead>
-            <tr><th>Action</th><th>Admin UID</th><th>Target / Resource</th><th>Timestamp</th></tr>
-          </thead>
-          <tbody data-audit-rows>
-            <tr><td colspan="4" class="muted">Loading audit log…</td></tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
-  </div>
-</div>
-
-<!-- Newsletter Broadcast Panel -->
-<div id="admin-newsletter" data-admin-panel="newsletter" class="admin-panel">
-  <div class="admin-section">
-    <div class="section-title" style="margin-top:0">
-      <div><div class="kicker">Campus Updates</div><h2>Newsletter &amp; Campus Broadcasts</h2></div>
-      <span class="badge primary"><i data-lucide="mail"></i> Subscriber Network Active</span>
-    </div>
-    <div class="grid grid-2" style="gap:20px">
-      <div class="card stack">
-        <h3>Compose Newsletter Broadcast</h3>
-        <form id="broadcastNewsletterForm" class="form">
-          <div class="field">
-            <label for="newsletterSubject">Subject / Title</label>
-            <input id="newsletterSubject" required placeholder="e.g. Campus Connect Monthly Digest &amp; Academic Updates">
-          </div>
-          <div class="field">
-            <label for="newsletterBody">Announcement Body</label>
-            <textarea id="newsletterBody" required placeholder="Type the announcement or digest message content here..."></textarea>
-          </div>
-          <button type="submit" class="btn primary">
-            <i data-lucide="send"></i>
-            <span>Send Broadcast to All Subscribers</span>
-          </button>
-          <div id="broadcastStatus" class="small muted"></div>
-        </form>
-      </div>
-
-      <div class="card stack">
-        <h3>Subscribed Campus Emails</h3>
-        <div class="table-wrap" style="max-height:380px;overflow:auto">
-          <table class="table">
-            <thead>
-              <tr><th>Email</th><th>Status</th><th>Joined</th></tr>
-            </thead>
-            <tbody data-newsletter-rows>
-              <tr><td colspan="3" class="muted">Loading subscriber list…</td></tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </div>
-  </div>
-</div>
-
-<!-- Automated Email Notifications Studio Panel -->
-<div id="admin-auto-emails" data-admin-panel="auto-emails" class="admin-panel">
-  <div class="admin-section">
-    <div class="section-title" style="margin-top:0">
-      <div>
-        <div class="kicker">Automated Notifications</div>
-        <h2>Event-Driven Email Engine &amp; Template Studio</h2>
-      </div>
-      <div class="toolbar">
-        <select id="autoEmailLiveSource" class="btn sm" aria-label="Load live campus event">
-          <option value="">Load Live Campus Record…</option>
-        </select>
-        <button type="button" class="btn sm" id="autoEmailToggleJsonBtn"><i data-lucide="braces"></i>Paste Event JSON</button>
-      </div>
-    </div>
-
-    <div class="card stack" style="margin-bottom:16px">
-      <div class="split" style="flex-wrap:wrap;gap:10px">
-        <div class="small muted">Choose a trigger preset or paste any raw event payload below to auto-detect the event type and generate its personalized HTML email.</div>
-        <div class="toolbar">
-          <label class="check-row small" style="margin:0;cursor:pointer">
-            <input type="checkbox" id="autoEmailKeepPlaceholders">
-            <span>Show raw <code class="auto-email-token">{{placeholders}}</code></span>
-          </label>
-        </div>
-      </div>
-
-      <div class="auto-email-presets" id="autoEmailPresets" role="group" aria-label="Event Type Presets"></div>
-
-      <div id="autoEmailJsonDrawer" hidden style="border-top:1px solid var(--border);padding-top:12px">
-        <div class="field">
-          <label for="autoEmailRawJson">Raw Event Payload JSON (auto-detects event type from keys, collection, or status)</label>
-          <textarea id="autoEmailRawJson" rows="4" class="auto-email-code" style="min-height:110px" placeholder='{"collection":"groupRequests","communityName":"Campus Coders","requesterName":"Ananya","status":"approved"}'></textarea>
-        </div>
-        <div class="toolbar" style="justify-content:flex-end">
-          <button type="button" class="btn sm" id="autoEmailResetJsonBtn">Reset Sample JSON</button>
-          <button type="button" class="btn sm primary" id="autoEmailDetectBtn"><i data-lucide="scan-search"></i>Auto-Detect Event &amp; Render</button>
-        </div>
-      </div>
-    </div>
-
-    <div class="auto-email-detect-bar" id="autoEmailDetectSummary">
-      <div>
-        <strong id="detectedTypeLabel">Event Registration Confirmation</strong>
-        <div class="small muted" id="detectedTypeReason">Matched explicit eventType</div>
-      </div>
-      <div class="toolbar small">
-        <span class="auto-email-token" id="detectedTypeKey">event_registration</span>
-        <span class="muted">·</span>
-        <span id="detectedConfidence" class="muted">Confidence: high</span>
-      </div>
-    </div>
-
-    <div class="auto-email-studio">
-      <!-- Left Column: Placeholder Values & Overrides -->
-      <div class="card stack">
-        <div class="split">
-          <h3>Dynamic Placeholders</h3>
-          <span class="small muted" id="placeholderCountLabel">0 fields</span>
-        </div>
-        <form id="autoEmailFieldsForm" class="form" autocomplete="off">
-          <div id="autoEmailDynamicFields" class="stack" style="gap:10px"></div>
-
-          <div style="border-top:1px solid var(--border);padding-top:12px;margin-top:4px" class="stack">
-            <div class="small" style="font-weight:700">Template Customization (supports <code class="auto-email-token">{{placeholder}}</code> tokens)</div>
-            <div class="field">
-              <label for="autoEmailSubjectOverride">Subject Pattern</label>
-              <input id="autoEmailSubjectOverride" placeholder="Subject with {{placeholders}}">
+        <!-- DASHBOARD -->
+        <div class="admin-panel active" data-admin-section="dashboard">
+          <div class="card cc-admin-block" id="needsAttentionBlock">
+            <div class="split" style="margin-bottom:12px">
+              <h2>Needs attention</h2>
+              <span class="small muted" id="attentionTotalLabel">Checking queues…</span>
             </div>
-            <div class="grid grid-2">
-              <div class="field">
-                <label for="autoEmailCtaOverride">CTA Button Label</label>
-                <input id="autoEmailCtaOverride" placeholder="Button label">
+            <div class="cc-attention-grid" id="needsAttentionGrid">
+              <div class="skeleton" style="height:82px"></div>
+              <div class="skeleton" style="height:82px"></div>
+              <div class="skeleton" style="height:82px"></div>
+              <div class="skeleton" style="height:82px"></div>
+            </div>
+          </div>
+
+          <div class="cc-kpi-grid" id="adminKpiGrid">
+            <div class="cc-kpi-card" data-kpi="users">
+              <span class="cc-kpi-lbl">Users</span>
+              <strong class="cc-kpi-val" data-stat="users">—</strong>
+              <span class="cc-kpi-delta" data-delta="users"></span>
+            </div>
+            <div class="cc-kpi-card" data-kpi="posts">
+              <span class="cc-kpi-lbl">Posts</span>
+              <strong class="cc-kpi-val" data-stat="posts">—</strong>
+              <span class="cc-kpi-delta" data-delta="posts"></span>
+            </div>
+            <div class="cc-kpi-card" data-kpi="groups">
+              <span class="cc-kpi-lbl">Groups</span>
+              <strong class="cc-kpi-val" data-stat="groups">—</strong>
+              <span class="cc-kpi-delta" data-delta="groups"></span>
+            </div>
+            <div class="cc-kpi-card" data-kpi="events">
+              <span class="cc-kpi-lbl">Events</span>
+              <strong class="cc-kpi-val" data-stat="events">—</strong>
+              <span class="cc-kpi-delta" data-delta="events"></span>
+            </div>
+            <div class="cc-kpi-card" data-kpi="reports">
+              <span class="cc-kpi-lbl">Open Reports</span>
+              <strong class="cc-kpi-val" data-stat="reports">—</strong>
+              <span class="cc-kpi-delta" data-delta="reports"></span>
+            </div>
+            <div class="cc-kpi-card" data-kpi="issues">
+              <span class="cc-kpi-lbl">Active Issues</span>
+              <strong class="cc-kpi-val" data-stat="issues">—</strong>
+              <span class="cc-kpi-delta" data-delta="issues"></span>
+            </div>
+          </div>
+
+          <div class="grid grid-2 cc-admin-dash-split">
+            <div class="card stack">
+              <div class="split">
+                <h3>7-day activity</h3>
+                <span class="small muted">Posts &amp; campus issues</span>
               </div>
-              <div class="field">
-                <label for="autoEmailHeadlineOverride">Header Title</label>
-                <input id="autoEmailHeadlineOverride" placeholder="Headline">
+              <div id="campusPulseChart" style="height:220px;width:100%"></div>
+            </div>
+
+            <div class="card stack">
+              <div class="split">
+                <h3>Recent activity</h3>
+                <a class="btn sm ghost" href="#audit" data-admin-jump="audit">View all</a>
+              </div>
+              <div id="dashRecentAudit" class="stack">
+                <div class="skeleton" style="height:44px"></div>
+                <div class="skeleton" style="height:44px"></div>
+                <div class="skeleton" style="height:44px"></div>
               </div>
             </div>
-            <div class="field">
-              <label for="autoEmailNoteOverride">Custom Note / Admin Message</label>
-              <textarea id="autoEmailNoteOverride" rows="2" placeholder="Optional override for the highlight box..."></textarea>
+          </div>
+
+          <div class="card" style="margin-top:16px">
+            <div class="split" style="flex-wrap:wrap;gap:10px">
+              <strong class="small" style="text-transform:uppercase;letter-spacing:.05em;color:var(--muted)">System status</strong>
+              <div class="toolbar" id="dashSystemChips">
+                <span class="badge"><i data-lucide="server"></i> Functions: Checking…</span>
+                <span class="badge"><i data-lucide="mail"></i> SMTP: Checking…</span>
+                <span class="badge"><i data-lucide="bell"></i> Push VAPID: Checking…</span>
+                <span class="badge"><i data-lucide="bar-chart-3"></i> Stats: Checking…</span>
+              </div>
             </div>
           </div>
-        </form>
-      </div>
+        </div>
 
-      <!-- Right Column: Live Email Preview & Dispatch -->
-      <div class="card stack">
-        <div class="split" style="flex-wrap:wrap;gap:8px">
-          <div class="auto-email-preview-tabs" id="autoEmailViewTabs" role="tablist">
-            <button type="button" class="active" data-preview-mode="html">HTML Preview</button>
-            <button type="button" data-preview-mode="source">HTML Source</button>
-            <button type="button" data-preview-mode="text">Plain Text</button>
+        <!-- REPORTS -->
+        <div class="admin-panel" data-admin-section="reports">
+          <div class="cc-sticky-filters card">
+            <div class="admin-filter-bar">
+              <div class="chips" id="reportFilterChips">
+                <button type="button" class="chip active" data-report-filter="all">All</button>
+                <button type="button" class="chip" data-report-filter="pending">Pending</button>
+                <button type="button" class="chip" data-report-filter="reviewed">Reviewed</button>
+                <button type="button" class="chip" data-report-filter="resolved">Resolved</button>
+                <button type="button" class="chip" data-report-filter="dismissed">Dismissed</button>
+              </div>
+              <div class="search-card">
+                <i data-lucide="search"></i>
+                <input id="reportSearchInput" placeholder="Search reason or target ID…">
+              </div>
+            </div>
+            <div class="cc-bulk-bar" id="reportBulkBar" hidden>
+              <span class="small"><strong id="reportSelectedCount">0</strong> selected</span>
+              <div class="toolbar">
+                <button type="button" class="btn sm" data-bulk-report="dismissed">Dismiss selected</button>
+                <button type="button" class="btn sm primary" data-bulk-report="resolved">Resolve selected</button>
+              </div>
+            </div>
           </div>
-          <div class="toolbar">
-            <button type="button" class="btn sm" id="autoEmailWidthToggle" title="Toggle Desktop / Mobile email width"><i data-lucide="smartphone"></i><span>Mobile Width</span></button>
+
+          <div class="card">
+            <div class="table-wrap">
+              <table class="table cc-resp-table">
+                <thead>
+                  <tr>
+                    <th style="width:36px"><input type="checkbox" id="reportSelectAll" aria-label="Select all reports"></th>
+                    <th>Reported content</th>
+                    <th>Reason &amp; reporter</th>
+                    <th>Status</th>
+                    <th>Submitted</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody data-report-rows>
+                  <tr><td colspan="6" class="muted">Loading moderation queue…</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <button type="button" class="btn sm" id="loadMoreReportsBtn" hidden style="width:100%;margin-top:12px">Load more reports</button>
           </div>
         </div>
 
-        <div class="small" style="padding:10px 12px;border:1px solid var(--border);border-radius:10px;background:var(--surface-2)">
-          <div><span class="muted">To:</span> <strong id="previewToLine">—</strong></div>
-          <div style="margin-top:3px"><span class="muted">Subject:</span> <strong id="previewSubjectLine">—</strong></div>
-        </div>
-
-        <div id="previewHtmlPane" class="auto-email-frame-wrap">
-          <iframe id="autoEmailIframe" class="auto-email-frame" title="Email HTML preview" sandbox="allow-same-origin"></iframe>
-        </div>
-
-        <div id="previewSourcePane" hidden>
-          <textarea id="autoEmailSourceBox" class="auto-email-code" readonly></textarea>
-        </div>
-
-        <div id="previewTextPane" hidden>
-          <textarea id="autoEmailTextBox" class="auto-email-code" readonly></textarea>
-        </div>
-
-        <div class="split" style="flex-wrap:wrap;gap:8px">
-          <div class="toolbar">
-            <button type="button" class="btn sm" id="copyEmailHtmlBtn"><i data-lucide="copy"></i>Copy HTML</button>
-            <button type="button" class="btn sm" id="copyEmailTextBtn"><i data-lucide="file-text"></i>Copy Text</button>
-            <a class="btn sm" id="openGmailDraftBtn" target="_blank" rel="noopener"><i data-lucide="external-link"></i>Gmail Draft</a>
+        <!-- POSTS -->
+        <div class="admin-panel" data-admin-section="posts">
+          <div class="cc-sticky-filters card">
+            <div class="admin-filter-bar">
+              <div class="chips" id="postFilterChips">
+                <button type="button" class="chip active" data-post-filter="all">All Posts</button>
+                <button type="button" class="chip" data-post-filter="reported">Reported Only</button>
+              </div>
+              <div class="search-card">
+                <i data-lucide="search"></i>
+                <input id="postSearchInput" placeholder="Filter by text or author…">
+              </div>
+            </div>
+            <div class="cc-bulk-bar" id="postBulkBar" hidden>
+              <span class="small"><strong id="postSelectedCount">0</strong> selected</span>
+              <button type="button" class="btn sm danger" id="bulkRemovePostsBtn">
+                <i data-lucide="trash-2"></i><span>Remove selected</span>
+              </button>
+            </div>
           </div>
-          <button type="button" class="btn primary" id="sendAutoEmailBtn"><i data-lucide="send"></i><span>Send Automated Email</span></button>
+          <div class="stack" data-admin-posts>
+            <div class="skeleton" style="height:110px"></div>
+            <div class="skeleton" style="height:110px"></div>
+          </div>
+          <button type="button" class="btn" id="loadMorePostsBtn" hidden style="width:100%;margin-top:14px">Load more posts</button>
         </div>
-        <div id="autoEmailDispatchStatus" class="small muted"></div>
-      </div>
+
+        <!-- ISSUES -->
+        <div class="admin-panel" data-admin-section="issues">
+          <div class="cc-sticky-filters card">
+            <div class="admin-filter-bar">
+              <select id="issueStatusFilter" class="btn sm">
+                <option value="all">All Statuses</option>
+                <option value="Open">Open</option>
+                <option value="Under Review">Under Review</option>
+                <option value="In Progress">In Progress</option>
+                <option value="Resolved">Resolved</option>
+                <option value="Closed">Closed</option>
+              </select>
+              <div class="search-card">
+                <i data-lucide="search"></i>
+                <input id="issueSearchInput" placeholder="Search issue title, category or location…">
+              </div>
+            </div>
+          </div>
+          <div class="stack" data-admin-issues>
+            <div class="skeleton" style="height:100px"></div>
+            <div class="skeleton" style="height:100px"></div>
+          </div>
+        </div>
+
+        <!-- GROUPS -->
+        <div class="admin-panel" data-admin-section="groups">
+          <div class="stack" style="margin-bottom:20px">
+            <div class="split">
+              <h3>Awaiting approval</h3>
+              <span class="badge warning" id="badgePendingGroups" hidden>0</span>
+            </div>
+            <div class="card stack" data-pending-groups>
+              <div class="skeleton" style="height:90px"></div>
+            </div>
+          </div>
+
+          <div class="cc-sticky-filters card">
+            <div class="admin-filter-bar">
+              <div class="search-card">
+                <i data-lucide="search"></i>
+                <input id="groupSearchInput" placeholder="Search communities or leaders…">
+              </div>
+              <select id="groupStatusFilter" class="btn sm">
+                <option value="all">All Statuses</option>
+                <option value="approved">Approved</option>
+                <option value="pending">Pending</option>
+                <option value="rejected">Rejected</option>
+                <option value="banned">Banned</option>
+              </select>
+            </div>
+          </div>
+          <div class="card">
+            <div class="table-wrap">
+              <table class="table cc-resp-table">
+                <thead>
+                  <tr>
+                    <th>Community</th>
+                    <th>Leader</th>
+                    <th>Category</th>
+                    <th>Members</th>
+                    <th>Status</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody data-group-rows>
+                  <tr><td colspan="6" class="muted">Loading communities…</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- EVENTS -->
+        <div class="admin-panel" data-admin-section="events">
+          <div class="card stack" style="margin-bottom:18px">
+            <div class="split">
+              <h3>Create official campus event</h3>
+            </div>
+            <form class="form" id="adminEventForm">
+              <div class="grid grid-2">
+                <div class="field">
+                  <label>Event title</label>
+                  <input name="title" required maxlength="140" placeholder="e.g. Annual Tech Symposium">
+                </div>
+                <div class="field">
+                  <label>Organizer</label>
+                  <input name="organizer" maxlength="100" placeholder="e.g. Student Affairs">
+                </div>
+              </div>
+              <div class="grid grid-2">
+                <div class="field">
+                  <label>Date &amp; time</label>
+                  <input name="date" type="datetime-local" required>
+                </div>
+                <div class="field">
+                  <label>Venue</label>
+                  <input name="venue" maxlength="120" placeholder="Main Auditorium">
+                </div>
+              </div>
+              <div class="field">
+                <label>Description</label>
+                <textarea name="description" maxlength="1000" placeholder="Event details, speakers, and entry instructions…"></textarea>
+              </div>
+              <div style="text-align:right">
+                <button class="btn primary" type="submit"><i data-lucide="calendar-plus"></i><span>Publish event</span></button>
+              </div>
+            </form>
+          </div>
+
+          <div class="stack" style="margin-bottom:18px">
+            <h3>Awaiting approval</h3>
+            <div class="card stack" data-pending-events>
+              <div class="skeleton" style="height:80px"></div>
+            </div>
+          </div>
+
+          <div class="stack">
+            <h3>All events</h3>
+            <div class="card stack" data-admin-events>
+              <div class="skeleton" style="height:80px"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- JOIN REQUESTS (OVERSIGHT ONLY) -->
+        <div class="admin-panel" data-admin-section="requests">
+          <div class="notice small" style="margin-bottom:16px">
+            <i data-lucide="info"></i>
+            <span>Group leaders approve join requests directly from their group page. This oversight queue shows only requests pending longer than 48 hours or belonging to groups without an active leader.</span>
+          </div>
+          <div class="card stack" data-group-requests>
+            <div class="skeleton" style="height:90px"></div>
+          </div>
+        </div>
+
+        <!-- USERS -->
+        <div class="admin-panel" data-admin-section="users">
+          <div class="cc-sticky-filters card">
+            <div class="admin-filter-bar">
+              <div class="search-card">
+                <i data-lucide="search"></i>
+                <input id="userSearch" autocomplete="off" placeholder="Search by name, email, or college…">
+              </div>
+              <select id="userRoleFilter" class="btn sm">
+                <option value="all">All Roles</option>
+                <option value="student">Student</option>
+                <option value="moderator">Moderator</option>
+                <option value="platformAdmin">Platform Admin</option>
+              </select>
+              <select id="userStatusFilter" class="btn sm">
+                <option value="all">All Status</option>
+                <option value="active">Active</option>
+                <option value="suspended">Suspended</option>
+              </select>
+            </div>
+          </div>
+          <div class="card">
+            <div class="table-wrap">
+              <table class="table cc-resp-table">
+                <thead>
+                  <tr>
+                    <th>Member</th>
+                    <th>College</th>
+                    <th>Role</th>
+                    <th>Status</th>
+                    <th>Last active</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody data-user-rows>
+                  <tr><td colspan="6" class="muted">Loading users…</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <button type="button" class="btn sm" id="loadMoreUsers" style="width:100%;margin-top:12px">Load more users</button>
+          </div>
+        </div>
+
+        <!-- ROLES (PLATFORM ADMIN ONLY) -->
+        <div class="admin-panel" data-admin-section="roles">
+          <div class="cc-sticky-filters card">
+            <div class="admin-filter-bar">
+              <div class="search-card">
+                <i data-lucide="search"></i>
+                <input id="roleSearchInput" placeholder="Search staff or students to assign roles…">
+              </div>
+            </div>
+          </div>
+          <div class="card">
+            <div class="table-wrap">
+              <table class="table cc-resp-table">
+                <thead>
+                  <tr>
+                    <th>Account</th>
+                    <th>College</th>
+                    <th>Current Role</th>
+                    <th>Change Role</th>
+                  </tr>
+                </thead>
+                <tbody data-role-rows>
+                  <tr><td colspan="4" class="muted">Loading roles…</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- ANNOUNCEMENTS -->
+        <div class="admin-panel" data-admin-section="announcements">
+          <div class="grid grid-2" style="gap:18px;align-items:start">
+            <div class="card stack">
+              <h3>Send announcement</h3>
+              <form id="announcementForm" class="form">
+                <div class="field">
+                  <label>Title</label>
+                  <input name="title" required maxlength="140" placeholder="Headline for notification banner">
+                </div>
+                <div class="field">
+                  <label>Message</label>
+                  <textarea name="body" required maxlength="2000" rows="4" placeholder="Write the announcement message…"></textarea>
+                </div>
+                <div class="grid grid-2">
+                  <div class="field">
+                    <label>Audience</label>
+                    <select name="audience" id="annAudienceSelect">
+                      <option value="all">All students</option>
+                      <option value="college">Specific college</option>
+                      <option value="group">Specific community</option>
+                      <option value="role">Specific role</option>
+                    </select>
+                  </div>
+                  <div class="field" id="annAudienceValWrap" hidden>
+                    <label id="annAudienceValLabel">Target</label>
+                    <input name="audienceValue" id="annAudienceValue" placeholder="">
+                    <select id="annAudienceGroupSelect" hidden></select>
+                  </div>
+                </div>
+                <div class="grid grid-2">
+                  <div class="field">
+                    <label>Destination page</label>
+                    <input name="url" value="home.html" placeholder="home.html or events.html">
+                  </div>
+                  <div class="field">
+                    <label>Priority</label>
+                    <select name="priority">
+                      <option value="normal">Normal</option>
+                      <option value="high">High priority</option>
+                    </select>
+                  </div>
+                </div>
+                <label class="check-row small">
+                  <input type="checkbox" name="alsoEmail" id="annAlsoEmail">
+                  <span>Also send as email to the matching audience</span>
+                </label>
+                <div id="annFormStatus" class="small muted"></div>
+                <button type="submit" class="btn primary"><i data-lucide="megaphone"></i><span>Publish announcement</span></button>
+              </form>
+            </div>
+
+            <div class="card stack">
+              <h3>Recent announcements</h3>
+              <div id="announcementsHistory" class="stack">
+                <div class="skeleton" style="height:64px"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- MAIL STUDIO (PROMPT E) -->
+        <div class="admin-panel" data-admin-section="mail-studio">
+          <div class="cc-studio-steps" id="studioMobileSteps">
+            <button type="button" class="active" data-studio-step="templates">1. Templates</button>
+            <button type="button" data-studio-step="compose">2. Compose</button>
+            <button type="button" data-studio-step="preview">3. Preview &amp; Send</button>
+          </div>
+
+          <div class="cc-mail-studio" id="mailStudioRoot" data-active-step="templates">
+            <!-- Left: Templates -->
+            <aside class="card stack cc-studio-pane" data-studio-pane="templates">
+              <div class="split">
+                <h3>Templates</h3>
+                <button type="button" class="btn sm primary" id="studioNewBlankBtn"><i data-lucide="plus"></i><span>Blank</span></button>
+              </div>
+              <div class="search-card">
+                <i data-lucide="search"></i>
+                <input id="studioTplSearch" placeholder="Filter templates…">
+              </div>
+              <div class="small muted" style="font-weight:700;letter-spacing:.04em;text-transform:uppercase">Custom templates</div>
+              <div id="studioCustomTplList" class="stack">
+                <div class="small muted">No saved custom templates yet.</div>
+              </div>
+              <div class="small muted" style="font-weight:700;letter-spacing:.04em;text-transform:uppercase;margin-top:6px">System templates</div>
+              <div id="studioSystemTplList" class="stack"></div>
+            </aside>
+
+            <!-- Center: Block Editor -->
+            <div class="card stack cc-studio-pane" data-studio-pane="compose">
+              <div class="split" style="flex-wrap:wrap;gap:8px">
+                <div>
+                  <strong id="studioActiveTplName">Campus Announcement</strong>
+                  <div class="small muted" id="studioVarAlert">Ready to compose</div>
+                </div>
+                <div class="toolbar">
+                  <button type="button" class="btn sm" id="studioSaveTplBtn"><i data-lucide="bookmark-plus"></i><span>Save template</span></button>
+                </div>
+              </div>
+
+              <div class="grid grid-2">
+                <div class="field">
+                  <label>Subject</label>
+                  <input id="studioSubjectInput" placeholder="Subject with {{variables}}">
+                </div>
+                <div class="field">
+                  <label>Preheader</label>
+                  <input id="studioPreheaderInput" placeholder="Inbox preview snippet…">
+                </div>
+              </div>
+
+              <div class="stack" style="gap:6px">
+                <div class="small muted">Insert variable into focused field:</div>
+                <div class="cc-var-chips" id="studioVarChips"></div>
+              </div>
+
+              <div class="split">
+                <strong class="small" style="text-transform:uppercase;letter-spacing:.05em;color:var(--muted)">Email sections</strong>
+                <div class="toolbar">
+                  <select id="studioAddBlockSelect" class="btn sm" aria-label="Add email section">
+                    <option value="">+ Add section…</option>
+                    <option value="header">Header banner</option>
+                    <option value="heading">Heading</option>
+                    <option value="paragraph">Paragraph</option>
+                    <option value="details">Details table</option>
+                    <option value="button">CTA Button</option>
+                    <option value="note">Note box</option>
+                    <option value="image">Image</option>
+                    <option value="divider">Divider</option>
+                    <option value="footer">Footer</option>
+                  </select>
+                </div>
+              </div>
+
+              <div id="studioBlockList" class="stack"></div>
+
+              <details class="cc-studio-vars-drawer">
+                <summary class="small" style="cursor:pointer;font-weight:700">Preview / custom variable values</summary>
+                <div id="studioVarInputs" class="grid grid-2" style="margin-top:10px"></div>
+              </details>
+            </div>
+
+            <!-- Right: Recipients, Live Preview & Send -->
+            <div class="card stack cc-studio-pane" data-studio-pane="preview">
+              <h3>Recipients</h3>
+              <div class="field">
+                <label>Send to</label>
+                <select id="studioRecipientMode">
+                  <option value="single">Single email</option>
+                  <option value="list">Pasted email list</option>
+                  <option value="segment">User segment</option>
+                </select>
+              </div>
+
+              <div id="studioRecipSingleWrap" class="field">
+                <label>Recipient email</label>
+                <input id="studioSingleEmail" type="email" placeholder="student@campus.edu">
+              </div>
+
+              <div id="studioRecipListWrap" class="field" hidden>
+                <label>Email addresses (comma or newline separated)</label>
+                <textarea id="studioBulkEmails" rows="3" placeholder="a@campus.edu, b@campus.edu"></textarea>
+                <div class="small muted" id="studioParsedListInfo">0 valid unique emails</div>
+              </div>
+
+              <div id="studioRecipSegmentWrap" class="stack" hidden>
+                <div class="field">
+                  <label>Segment</label>
+                  <select id="studioSegmentSelect">
+                    <option value="newsletter_active">Active newsletter subscribers</option>
+                    <option value="all">All active users</option>
+                    <option value="college">By college</option>
+                    <option value="group">By community members</option>
+                    <option value="staff">Moderators &amp; admins</option>
+                  </select>
+                </div>
+                <div class="field" id="studioSegValWrap" hidden>
+                  <label id="studioSegValLabel">Segment value</label>
+                  <input id="studioSegValInput" placeholder="Enter college name">
+                  <select id="studioSegGroupSelect" hidden></select>
+                </div>
+              </div>
+
+              <div class="split" style="flex-wrap:wrap;gap:8px;padding:10px 12px;background:var(--surface-2);border-radius:10px;border:1px solid var(--border)">
+                <div class="small" id="studioDryRunSummary">Click Estimate to check recipient count.</div>
+                <button type="button" class="btn sm" id="studioDryRunBtn"><i data-lucide="users"></i><span>Estimate</span></button>
+              </div>
+
+              <div class="split" style="flex-wrap:wrap;gap:8px">
+                <div class="auto-email-preview-tabs" id="studioPreviewTabs">
+                  <button type="button" class="active" data-studio-preview="html">HTML</button>
+                  <button type="button" data-studio-preview="text">Plain Text</button>
+                  <button type="button" data-studio-preview="source">Source</button>
+                </div>
+                <button type="button" class="btn sm" id="studioWidthToggleBtn"><i data-lucide="smartphone"></i><span>Mobile (375px)</span></button>
+              </div>
+
+              <div class="auto-email-frame-wrap" id="studioHtmlPane">
+                <iframe id="studioPreviewFrame" class="auto-email-frame" title="Mail Studio Preview" sandbox="allow-same-origin"></iframe>
+              </div>
+              <div id="studioTextPane" hidden>
+                <textarea id="studioTextOutput" class="auto-email-code" readonly></textarea>
+              </div>
+              <div id="studioSourcePane" hidden>
+                <textarea id="studioSourceOutput" class="auto-email-code" readonly></textarea>
+              </div>
+
+              <div class="split" style="flex-wrap:wrap;gap:8px">
+                <div class="toolbar">
+                  <button type="button" class="btn sm" id="studioSendTestBtn"><i data-lucide="flask-conical"></i><span>Send test to me</span></button>
+                  <a class="btn sm" id="studioOpenGmailBtn" target="_blank" rel="noopener"><i data-lucide="external-link"></i><span>Open in Gmail</span></a>
+                  <button type="button" class="btn sm" id="studioCopyHtmlBtn"><i data-lucide="copy"></i><span>Copy HTML</span></button>
+                </div>
+                <button type="button" class="btn primary" id="studioSendBtn"><i data-lucide="send"></i><span>Send</span></button>
+              </div>
+              <div id="studioSendStatus" class="small"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- NEWSLETTER -->
+        <div class="admin-panel" data-admin-section="newsletter">
+          <div class="grid grid-2" style="gap:18px;align-items:start">
+            <div class="card stack">
+              <div class="split">
+                <h3>Quick newsletter broadcast</h3>
+                <button type="button" class="btn sm" data-open-mail-studio="newsletter"><i data-lucide="mail"></i><span>Mail Studio</span></button>
+              </div>
+              <form id="broadcastNewsletterForm" class="form">
+                <div class="field">
+                  <label for="newsletterSubject">Subject</label>
+                  <input id="newsletterSubject" required placeholder="Weekly Campus Digest">
+                </div>
+                <div class="field">
+                  <label for="newsletterBody">Message</label>
+                  <textarea id="newsletterBody" rows="5" required placeholder="Write digest updates…"></textarea>
+                </div>
+                <button type="submit" class="btn primary"><i data-lucide="send"></i><span>Send to active subscribers</span></button>
+                <div id="broadcastStatus" class="small muted"></div>
+              </form>
+            </div>
+
+            <div class="card stack">
+              <div class="split">
+                <h3>Subscribers</h3>
+                <span class="badge" id="badgeNewsletterSubs">0</span>
+              </div>
+              <div class="table-wrap" style="max-height:420px;overflow:auto">
+                <table class="table cc-resp-table">
+                  <thead>
+                    <tr><th>Email</th><th>Status</th><th>Joined</th></tr>
+                  </thead>
+                  <tbody data-newsletter-rows>
+                    <tr><td colspan="3" class="muted">Loading subscribers…</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- EMAIL LOG -->
+        <div class="admin-panel" data-admin-section="email-log">
+          <div class="card">
+            <div class="table-wrap">
+              <table class="table cc-resp-table auto-email-logs-table">
+                <thead>
+                  <tr>
+                    <th>Date</th>
+                    <th>Template &amp; Subject</th>
+                    <th>Audience</th>
+                    <th>Sent / Failed</th>
+                    <th>Sender</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody data-auto-email-logs>
+                  <tr><td colspan="6" class="muted">Loading email logs…</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- AUDIT LOG -->
+        <div class="admin-panel" data-admin-section="audit">
+          <div class="cc-sticky-filters card">
+            <div class="admin-filter-bar">
+              <div class="search-card">
+                <i data-lucide="search"></i>
+                <input id="auditSearchInput" placeholder="Search action, actor, or summary…">
+              </div>
+              <select id="auditActionFilter" class="btn sm">
+                <option value="all">All Actions</option>
+                <option value="user">User &amp; Role</option>
+                <option value="group">Groups &amp; Requests</option>
+                <option value="event">Events</option>
+                <option value="report">Reports &amp; Posts</option>
+                <option value="issue">Issues</option>
+                <option value="mail">Announcements &amp; Mail</option>
+              </select>
+            </div>
+          </div>
+          <div class="card">
+            <div class="table-wrap">
+              <table class="table cc-resp-table">
+                <thead>
+                  <tr>
+                    <th>Actor</th>
+                    <th>Action</th>
+                    <th>Details</th>
+                    <th>When</th>
+                  </tr>
+                </thead>
+                <tbody data-audit-rows>
+                  <tr><td colspan="4" class="muted">Loading audit log…</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- PLATFORM HEALTH (PLATFORM ADMIN ONLY) -->
+        <div class="admin-panel" data-admin-section="health">
+          <div class="grid grid-2" style="gap:16px">
+            <div class="card stack" id="healthChecksCard">
+              <h3>Service diagnostics</h3>
+              <div id="healthChecklist" class="stack">
+                <div class="skeleton" style="height:44px"></div>
+                <div class="skeleton" style="height:44px"></div>
+              </div>
+            </div>
+            <div class="card stack">
+              <h3>Daily statistics aggregation</h3>
+              <p class="small muted">Recomputes publicStats/daily/days for the past 7 days from live Firestore collections.</p>
+              <div>
+                <button type="button" class="btn primary" id="recomputeStatsBtn">
+                  <i data-lucide="bar-chart-3"></i><span>Refresh 7-day stats</span>
+                </button>
+              </div>
+              <div id="recomputeStatsStatus" class="small muted"></div>
+            </div>
+          </div>
+        </div>
+
+      </section>
     </div>
   </div>
 
-  <div class="admin-section">
-    <div class="section-title">
-      <div><div class="kicker">Delivery &amp; Audit Trail</div><h2>Recent Automated Email Dispatches</h2></div>
-      <button type="button" class="btn sm" id="refreshAutoEmailLogsBtn"><i data-lucide="refresh-cw"></i>Refresh Logs</button>
-    </div>
-    <div class="card">
-      <div class="table-wrap">
-        <table class="table auto-email-logs-table">
-          <thead>
-            <tr><th>Event Type</th><th>Recipient</th><th>Subject</th><th>Source</th><th>Status</th><th>Timestamp</th></tr>
-          </thead>
-          <tbody data-auto-email-logs>
-            <tr><td colspan="6" class="muted">Loading dispatch logs…</td></tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
-  </div>
-</div>
-
-</section></div></div><script src="https://unpkg.com/lucide@0.468.0/dist/umd/lucide.min.js"></script><script type="module" src="js/app.js"></script><script type="module" src="js/admin.js"></script><script type="module" src="js/performance.js"></script><script type="module" src="js/pwa-install.js"></script></body></html>
+  <script src="https://unpkg.com/lucide@0.468.0/dist/umd/lucide.min.js"></script>
+  <script type="module" src="js/app.js"></script>
+  <script type="module" src="js/admin.js"></script>
+  <script type="module" src="js/performance.js"></script>
+  <script type="module" src="js/pwa-install.js"></script>
+</body>
+</html>

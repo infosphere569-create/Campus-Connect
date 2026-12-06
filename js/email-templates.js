@@ -1,11 +1,20 @@
-// Client-side Automated Event-Driven Email Notification Engine & Dispatcher.
-// Mirrors server-functions/email-notifications.js cleanly as a zero-dependency ES module
-// so the Admin Studio can detect event types, edit {{placeholder}} variables, preview live HTML,
-// export parameterized templates, and dispatch via Cloud Functions with resilient fallback logging.
+// Client-side Automated Event-Driven Email Engine, Block Renderer & Mail Studio Helpers
+// Mirrors server-functions/email-notifications.js cleanly as a zero-dependency ES module.
 
-import { db, auth } from './firebase.js';
-import { addDoc, collection, getDocs, limit, orderBy, query, serverTimestamp } from 'https://www.gstatic.com/firebasejs/12.2.1/firebase-firestore.js';
-import { getFunctions, httpsCallable } from 'https://www.gstatic.com/firebasejs/12.2.1/firebase-functions.js';
+import { db, auth, functions } from './firebase.js';
+import {
+  addDoc,
+  collection,
+  deleteDoc,
+  doc,
+  getDocs,
+  limit,
+  orderBy,
+  query,
+  serverTimestamp,
+  updateDoc
+} from 'https://www.gstatic.com/firebasejs/12.2.1/firebase-firestore.js';
+import { httpsCallable } from 'https://www.gstatic.com/firebasejs/12.2.1/firebase-functions.js';
 
 export const FROM_ADDRESS = 'team@campusconnectone.online';
 export const FROM_NAME = 'Campus Connect One';
@@ -23,7 +32,7 @@ export const esc = (v = '') =>
 
 const nl2br = (v = '') => esc(v).replace(/\r?\n/g, '<br>');
 
-function safeUrl(raw, fallback = BASE_URL) {
+export function safeUrl(raw, fallback = BASE_URL) {
   const s = String(raw || '').trim();
   if (/^https?:\/\//i.test(s)) return s;
   if (s.startsWith('/')) return `${BASE_URL}${s}`;
@@ -70,6 +79,125 @@ function normalizeStatusKey(status) {
 }
 
 export const EVENT_TYPES = {
+  announcement: {
+    key: 'announcement',
+    label: 'Campus Announcement',
+    category: 'Announcements',
+    accent: '#5b5cf0',
+    accentSoft: '#eef2ff',
+    badgeText: 'ANNOUNCEMENT',
+    supportsUnsubscribe: true,
+    defaultSubject: '{{announcementTitle}} — Campus Connect One',
+    defaultHeadline: '{{announcementTitle}}',
+    defaultGreeting: 'Hi {{recipientName}},',
+    defaultIntro: '{{announcementBody}}',
+    defaultNoteLabel: 'Important Notice',
+    defaultNoteKey: 'customNote',
+    defaultCtaLabel: 'Open Campus Connect One',
+    defaultClosing: 'Stay connected with your campus community on Campus Connect One.',
+    details: [
+      { label: 'Audience', value: '{{audienceLabel}}' },
+      { label: 'Posted By', value: '{{senderName}}' }
+    ],
+    placeholders: [
+      { key: 'recipientName', label: 'Recipient Name', required: false, example: 'Student' },
+      { key: 'recipientEmail', label: 'Recipient Email', required: false, example: 'student@campus.edu' },
+      { key: 'announcementTitle', label: 'Headline', required: true, example: 'Semester Schedule Update' },
+      { key: 'announcementBody', label: 'Message', required: true, example: 'Please check the campus portal for updated schedules and deadlines.' },
+      { key: 'audienceLabel', label: 'Audience', required: false, example: 'All Students' },
+      { key: 'senderName', label: 'Sender Name', required: false, example: 'Campus Administration' },
+      { key: 'customNote', label: 'Highlight Note', required: false, example: '' },
+      { key: 'actionUrl', label: 'Action URL', required: false, example: 'https://campusconnectone.online/home.html' }
+    ]
+  },
+
+  newsletter: {
+    key: 'newsletter',
+    label: 'Campus Newsletter',
+    category: 'Newsletter',
+    accent: '#4f46e5',
+    accentSoft: '#eef2ff',
+    badgeText: 'NEWSLETTER',
+    supportsUnsubscribe: true,
+    defaultSubject: '{{newsletterSubject}}',
+    defaultHeadline: '{{newsletterSubject}}',
+    defaultGreeting: 'Hi {{recipientName}},',
+    defaultIntro: '{{newsletterBody}}',
+    defaultNoteLabel: 'Highlights',
+    defaultNoteKey: 'customNote',
+    defaultCtaLabel: 'Explore Campus Connect One',
+    defaultClosing: 'You are receiving this because you subscribed to Campus Connect One updates.',
+    details: [
+      { label: 'Edition', value: '{{editionLabel}}' },
+      { label: 'Sent By', value: '{{senderName}}' }
+    ],
+    placeholders: [
+      { key: 'recipientName', label: 'Subscriber Name', required: false, example: 'Subscriber' },
+      { key: 'recipientEmail', label: 'Subscriber Email', required: false, example: 'subscriber@campus.edu' },
+      { key: 'newsletterSubject', label: 'Subject / Headline', required: true, example: 'Weekly Campus Digest' },
+      { key: 'newsletterBody', label: 'Newsletter Body', required: true, example: 'Here is what happened across campus communities this week.' },
+      { key: 'editionLabel', label: 'Edition', required: false, example: 'Weekly Digest' },
+      { key: 'senderName', label: 'Sender Name', required: false, example: 'Campus Connect One' },
+      { key: 'customNote', label: 'Featured Highlight', required: false, example: '' },
+      { key: 'actionUrl', label: 'Action URL', required: false, example: 'https://campusconnectone.online/home.html' }
+    ]
+  },
+
+  welcome: {
+    key: 'welcome',
+    label: 'Welcome Email',
+    category: 'Onboarding',
+    accent: '#5b5cf0',
+    accentSoft: '#eef2ff',
+    badgeText: 'WELCOME',
+    defaultSubject: 'Welcome to Campus Connect One, {{recipientName}}',
+    defaultHeadline: 'Welcome to Campus Connect One',
+    defaultGreeting: 'Hi {{recipientName}},',
+    defaultIntro: 'Your student profile is ready. Discover campus communities, join upcoming events, and stay in sync with peers across your college.',
+    defaultNoteLabel: 'Getting Started',
+    defaultNoteKey: 'customNote',
+    defaultCtaLabel: 'Open Your Home Feed',
+    defaultClosing: 'Questions or feedback? Reply to support anytime.',
+    details: [
+      { label: 'Campus', value: '{{collegeName}}' },
+      { label: 'Account', value: '{{recipientEmail}}' }
+    ],
+    placeholders: [
+      { key: 'recipientName', label: 'Student Name', required: false, example: 'Student' },
+      { key: 'recipientEmail', label: 'Student Email', required: false, example: 'student@campus.edu' },
+      { key: 'collegeName', label: 'College / University', required: false, example: 'Your Campus' },
+      { key: 'customNote', label: 'Welcome Note', required: false, example: 'Complete your profile and join your department group to get started.' },
+      { key: 'actionUrl', label: 'App URL', required: false, example: 'https://campusconnectone.online/home.html' }
+    ]
+  },
+
+  plain_message: {
+    key: 'plain_message',
+    label: 'Plain Message',
+    category: 'Direct Communication',
+    accent: '#5b5cf0',
+    accentSoft: '#f8fafc',
+    badgeText: 'MESSAGE',
+    defaultSubject: '{{messageSubject}}',
+    defaultHeadline: '{{messageSubject}}',
+    defaultGreeting: 'Hi {{recipientName}},',
+    defaultIntro: '{{messageBody}}',
+    defaultNoteLabel: 'Note',
+    defaultNoteKey: 'customNote',
+    defaultCtaLabel: 'Visit Campus Connect One',
+    defaultClosing: 'Regards,\n{{senderName}}',
+    details: [],
+    placeholders: [
+      { key: 'recipientName', label: 'Recipient Name', required: false, example: 'Student' },
+      { key: 'recipientEmail', label: 'Recipient Email', required: false, example: 'student@campus.edu' },
+      { key: 'messageSubject', label: 'Subject', required: true, example: 'Regarding your Campus Connect One inquiry' },
+      { key: 'messageBody', label: 'Message', required: true, example: 'Thank you for reaching out to our team.' },
+      { key: 'senderName', label: 'Sender Name', required: false, example: 'Campus Connect One Team' },
+      { key: 'customNote', label: 'Follow-up Note', required: false, example: '' },
+      { key: 'actionUrl', label: 'Link URL', required: false, example: 'https://campusconnectone.online/home.html' }
+    ]
+  },
+
   event_registration: {
     key: 'event_registration',
     label: 'Event Registration Confirmation',
@@ -81,7 +209,7 @@ export const EVENT_TYPES = {
     defaultHeadline: "You're registered for {{eventTitle}}",
     defaultGreeting: 'Hi {{recipientName}},',
     defaultIntro:
-      'Your spot for <strong>{{eventTitle}}</strong> has been confirmed. Keep this confirmation handy for quick check-in at the venue.',
+      'Your spot for **{{eventTitle}}** has been confirmed. Keep this confirmation handy for quick check-in at the venue.',
     defaultNoteLabel: 'Organizer Note',
     defaultNoteKey: 'organiserNote',
     defaultCtaLabel: 'View Event Details',
@@ -95,8 +223,8 @@ export const EVENT_TYPES = {
       { label: 'Registration ID', value: '{{registrationId}}' }
     ],
     placeholders: [
-      { key: 'recipientName', label: 'Recipient Name', required: true, example: 'Student Name' },
-      { key: 'recipientEmail', label: 'Recipient Email', required: true, example: 'student@campus.edu' },
+      { key: 'recipientName', label: 'Recipient Name', required: false, example: 'Student Name' },
+      { key: 'recipientEmail', label: 'Recipient Email', required: false, example: 'student@campus.edu' },
       { key: 'eventTitle', label: 'Event Title', required: true, example: 'Annual Tech Workshop' },
       { key: 'eventOrganizer', label: 'Organizer / Club', required: false, example: 'Campus Organizing Team' },
       { key: 'eventDate', label: 'Event Date & Time', required: false, example: 'Fri, 20 Nov 2026, 10:00 AM IST' },
@@ -118,7 +246,7 @@ export const EVENT_TYPES = {
     defaultHeadline: 'Your event {{eventTitle}} is live',
     defaultGreeting: 'Hi {{recipientName}},',
     defaultIntro:
-      'Great news! Your submitted event <strong>{{eventTitle}}</strong> has been reviewed and approved by the campus team. Students can now discover it and RSVP.',
+      'Great news! Your submitted event **{{eventTitle}}** has been reviewed and approved by the campus team. Students can now discover it and RSVP.',
     defaultNoteLabel: 'Moderation Note',
     defaultNoteKey: 'organiserNote',
     defaultCtaLabel: 'Open Events Calendar',
@@ -132,10 +260,10 @@ export const EVENT_TYPES = {
       { label: 'Status', value: '{{eventStatus}}' }
     ],
     placeholders: [
-      { key: 'recipientName', label: 'Organizer Name', required: true, example: 'Organizer Name' },
-      { key: 'recipientEmail', label: 'Organizer Email', required: true, example: 'organizer@campus.edu' },
+      { key: 'recipientName', label: 'Organizer Name', required: false, example: 'Organizer Name' },
+      { key: 'recipientEmail', label: 'Organizer Email', required: false, example: 'organizer@campus.edu' },
       { key: 'eventTitle', label: 'Event Title', required: true, example: 'AI Systems Workshop' },
-      { key: 'eventOrganizer', label: 'Club / Organizer', required: false, example: 'IEEE Student Branch' },
+      { key: 'eventOrganizer', label: 'Club / Organizer', required: false, example: 'Student Tech Branch' },
       { key: 'eventDate', label: 'Event Date & Time', required: false, example: 'Sat, 28 Nov 2026, 2:00 PM IST' },
       { key: 'eventVenue', label: 'Venue', required: false, example: 'Seminar Hall 2' },
       { key: 'eventStatus', label: 'Approval Status', required: false, example: 'Approved' },
@@ -155,7 +283,7 @@ export const EVENT_TYPES = {
     defaultHeadline: 'New campus issue requires review',
     defaultGreeting: 'Hello {{recipientName}},',
     defaultIntro:
-      'An anonymous campus issue has been logged in <strong>{{issueCategory}}</strong> at <strong>{{issueLocation}}</strong> and is queued for staff review.',
+      'An anonymous campus issue has been logged in **{{issueCategory}}** at **{{issueLocation}}** and is queued for staff review.',
     defaultNoteLabel: 'Reported Description',
     defaultNoteKey: 'issueDescription',
     defaultCtaLabel: 'Review in Admin Console',
@@ -169,15 +297,15 @@ export const EVENT_TYPES = {
       { label: 'Current Status', value: '{{issueStatus}}' }
     ],
     placeholders: [
-      { key: 'recipientName', label: 'Staff / Admin Name', required: true, example: 'Campus Operations Team' },
-      { key: 'recipientEmail', label: 'Staff Email', required: true, example: 'admin@campusconnectone.online' },
+      { key: 'recipientName', label: 'Staff / Admin Name', required: false, example: 'Campus Operations Team' },
+      { key: 'recipientEmail', label: 'Staff Email', required: false, example: 'admin@campusconnectone.online' },
       { key: 'issueTitle', label: 'Issue Title', required: true, example: 'Water cooler broken in Block C' },
       { key: 'issueCategory', label: 'Category', required: false, example: 'Infrastructure' },
       { key: 'issueSeverity', label: 'Severity', required: false, example: 'High' },
       { key: 'issueLocation', label: 'Location', required: false, example: 'Block C, 2nd Floor' },
       { key: 'issueStatus', label: 'Status', required: false, example: 'Open' },
       { key: 'issueDescription', label: 'Description', required: false, example: 'Leaking since morning and cooling unit stopped.' },
-      { key: 'actionUrl', label: 'Admin Console URL', required: false, example: 'https://campusconnectone.online/admin.html' }
+      { key: 'actionUrl', label: 'Admin Console URL', required: false, example: 'https://campusconnectone.online/admin.html#issues' }
     ]
   },
 
@@ -192,7 +320,7 @@ export const EVENT_TYPES = {
     defaultHeadline: 'Your campus issue moved to {{issueStatus}}',
     defaultGreeting: 'Hi {{recipientName}},',
     defaultIntro:
-      'An administrator has updated the campus issue <strong>{{issueTitle}}</strong>. Your public identity remains completely anonymous on the campus board.',
+      'An administrator has updated the campus issue **{{issueTitle}}**. Your public identity remains completely anonymous on the campus board.',
     defaultNoteLabel: 'Official Admin Response',
     defaultNoteKey: 'adminResponse',
     defaultCtaLabel: 'Track Issue Progress',
@@ -206,8 +334,8 @@ export const EVENT_TYPES = {
       { label: 'Location', value: '{{issueLocation}}' }
     ],
     placeholders: [
-      { key: 'recipientName', label: 'Reporter Name (Private)', required: true, example: 'Student' },
-      { key: 'recipientEmail', label: 'Reporter Email (Private)', required: true, example: 'student@campus.edu' },
+      { key: 'recipientName', label: 'Reporter Name (Private)', required: false, example: 'Student' },
+      { key: 'recipientEmail', label: 'Reporter Email (Private)', required: false, example: 'student@campus.edu' },
       { key: 'issueTitle', label: 'Issue Title', required: true, example: 'Library Wi-Fi speed drops after 5 PM' },
       { key: 'previousStatus', label: 'Previous Status', required: false, example: 'Open' },
       { key: 'issueStatus', label: 'New Status', required: true, example: 'In Progress' },
@@ -229,7 +357,7 @@ export const EVENT_TYPES = {
     defaultHeadline: 'Campus issue marked as Resolved',
     defaultGreeting: 'Hi {{recipientName}},',
     defaultIntro:
-      'Good news — the campus issue <strong>{{issueTitle}}</strong> has been marked <strong>Resolved</strong>. Thank you for helping improve campus facilities.',
+      'Good news — the campus issue **{{issueTitle}}** has been marked **Resolved**. Thank you for helping improve campus facilities.',
     defaultNoteLabel: 'Resolution Summary',
     defaultNoteKey: 'adminResponse',
     defaultCtaLabel: 'View Issues Board',
@@ -243,8 +371,8 @@ export const EVENT_TYPES = {
       { label: 'Updated At', value: '{{updatedAt}}' }
     ],
     placeholders: [
-      { key: 'recipientName', label: 'Reporter Name (Private)', required: true, example: 'Student' },
-      { key: 'recipientEmail', label: 'Reporter Email (Private)', required: true, example: 'student@campus.edu' },
+      { key: 'recipientName', label: 'Reporter Name (Private)', required: false, example: 'Student' },
+      { key: 'recipientEmail', label: 'Reporter Email (Private)', required: false, example: 'student@campus.edu' },
       { key: 'issueTitle', label: 'Issue Title', required: true, example: 'Water cooler broken in Block C' },
       { key: 'issueStatus', label: 'Status', required: false, example: 'Resolved' },
       { key: 'issueCategory', label: 'Category', required: false, example: 'Infrastructure' },
@@ -266,7 +394,7 @@ export const EVENT_TYPES = {
     defaultHeadline: '{{requesterName}} wants to join {{communityName}}',
     defaultGreeting: 'Hi {{recipientName}},',
     defaultIntro:
-      '<strong>{{requesterName}}</strong>{{requesterMeta}} has requested to join your community <strong>{{communityName}}</strong>. Review and approve or decline their request in one click.',
+      '**{{requesterName}}**{{requesterMeta}} has requested to join your community **{{communityName}}**. Review and approve or decline their request in one click.',
     defaultNoteLabel: 'Applicant Message / Details',
     defaultNoteKey: 'requestNote',
     defaultCtaLabel: 'Review Join Request',
@@ -280,16 +408,16 @@ export const EVENT_TYPES = {
       { label: 'Submitted', value: '{{requestedAt}}' }
     ],
     placeholders: [
-      { key: 'recipientName', label: 'Community Leader Name', required: true, example: 'Community Lead' },
-      { key: 'recipientEmail', label: 'Leader Email', required: true, example: 'lead@campus.edu' },
+      { key: 'recipientName', label: 'Community Leader Name', required: false, example: 'Community Lead' },
+      { key: 'recipientEmail', label: 'Leader Email', required: false, example: 'lead@campus.edu' },
       { key: 'communityName', label: 'Community Name', required: true, example: 'Campus Community' },
       { key: 'communityCategory', label: 'Community Category', required: false, example: 'Coding' },
       { key: 'requesterName', label: 'Requester Name', required: true, example: 'Applicant Name' },
       { key: 'requesterMeta', label: 'Requester Branch/Year', required: false, example: ' (CSE · 2nd Year)' },
       { key: 'requestStatus', label: 'Request Status', required: false, example: 'Pending Review' },
       { key: 'requestedAt', label: 'Submitted At', required: false, example: 'Sun, 15 Nov 2026, 6:15 PM IST' },
-      { key: 'requestNote', label: 'Applicant Note', required: false, example: 'Interested in open-source projects and weekly DSA contests.' },
-      { key: 'actionUrl', label: 'Community Requests URL', required: false, example: 'https://campusconnectone.online/admin.html' }
+      { key: 'requestNote', label: 'Applicant Note', required: false, example: 'Interested in contributing to community projects.' },
+      { key: 'actionUrl', label: 'Community Requests URL', required: false, example: 'https://campusconnectone.online/grouplist.html' }
     ]
   },
 
@@ -304,7 +432,7 @@ export const EVENT_TYPES = {
     defaultHeadline: "You're now a member of {{communityName}}",
     defaultGreeting: 'Hi {{recipientName}},',
     defaultIntro:
-      'Congratulations! Your request to join <strong>{{communityName}}</strong> has been approved{{reviewedByPhrase}}. You now have full access to discussions, announcements, and community channels.',
+      'Congratulations! Your request to join **{{communityName}}** has been approved{{reviewedByPhrase}}. You now have full access to discussions, announcements, and community channels.',
     defaultNoteLabel: 'Welcome Note',
     defaultNoteKey: 'requestNote',
     defaultCtaLabel: 'Open Community Hub',
@@ -317,14 +445,14 @@ export const EVENT_TYPES = {
       { label: 'Approved By', value: '{{reviewerName}}' }
     ],
     placeholders: [
-      { key: 'recipientName', label: 'Member Name', required: true, example: 'Applicant Name' },
-      { key: 'recipientEmail', label: 'Member Email', required: true, example: 'applicant@campus.edu' },
+      { key: 'recipientName', label: 'Member Name', required: false, example: 'Applicant Name' },
+      { key: 'recipientEmail', label: 'Member Email', required: false, example: 'applicant@campus.edu' },
       { key: 'communityName', label: 'Community Name', required: true, example: 'Campus Community' },
       { key: 'communityCategory', label: 'Category', required: false, example: 'Coding' },
       { key: 'requestStatus', label: 'Membership Status', required: false, example: 'Approved' },
       { key: 'reviewerName', label: 'Reviewed By', required: false, example: 'Community Lead' },
       { key: 'reviewedByPhrase', label: 'Reviewer Phrase', required: false, example: ' by Community Lead' },
-      { key: 'requestNote', label: 'Welcome Note', required: false, example: 'Welcome aboard! Weekly meetups happen every Thursday at 5 PM.' },
+      { key: 'requestNote', label: 'Welcome Note', required: false, example: 'Welcome aboard! Check pinned channels to introduce yourself.' },
       { key: 'actionUrl', label: 'Community URL', required: false, example: 'https://campusconnectone.online/grouplist.html' }
     ]
   },
@@ -340,60 +468,25 @@ export const EVENT_TYPES = {
     defaultHeadline: 'Update on your {{communityName}} request',
     defaultGreeting: 'Hi {{recipientName}},',
     defaultIntro:
-      'Thank you for your interest in joining <strong>{{communityName}}</strong>. At this time, the community moderators were unable to approve your membership request.',
+      'Thank you for your interest in joining **{{communityName}}**. At this time, the community moderators were unable to approve your membership request.',
     defaultNoteLabel: 'Moderator Feedback',
     defaultNoteKey: 'rejectionReason',
     defaultCtaLabel: 'Explore Other Communities',
     defaultClosing:
-      'There are dozens of active clubs and student groups across campus — explore communities aligned with your interests.',
+      'There are many active clubs and student groups across campus — explore communities aligned with your interests.',
     details: [
       { label: 'Community', value: '{{communityName}}' },
       { label: 'Category', value: '{{communityCategory}}' },
       { label: 'Decision', value: '{{requestStatus}}' }
     ],
     placeholders: [
-      { key: 'recipientName', label: 'Applicant Name', required: true, example: 'Applicant Name' },
-      { key: 'recipientEmail', label: 'Applicant Email', required: true, example: 'applicant@campus.edu' },
+      { key: 'recipientName', label: 'Applicant Name', required: false, example: 'Applicant Name' },
+      { key: 'recipientEmail', label: 'Applicant Email', required: false, example: 'applicant@campus.edu' },
       { key: 'communityName', label: 'Community Name', required: true, example: 'Campus Community' },
-      { key: 'communityCategory', label: 'Category', required: false, example: 'Robotics' },
+      { key: 'communityCategory', label: 'Category', required: false, example: 'Clubs' },
       { key: 'requestStatus', label: 'Decision', required: false, example: 'Not Approved' },
       { key: 'rejectionReason', label: 'Reason / Note', required: false, example: 'Cohort intake is currently full for this semester.' },
       { key: 'actionUrl', label: 'Communities Directory URL', required: false, example: 'https://campusconnectone.online/grouplist.html' }
-    ]
-  },
-
-  hackathon_registration: {
-    key: 'hackathon_registration',
-    label: 'Hackathon Registration Confirmed',
-    category: 'Hackathons',
-    accent: '#178a54',
-    accentSoft: '#f1f8f4',
-    badgeText: 'HACKATHON PASS',
-    defaultSubject: 'Registered: {{hackathonTitle}} — {{teamName}}',
-    defaultHeadline: 'Your registration for {{hackathonTitle}} is confirmed',
-    defaultGreeting: 'Hi {{recipientName}},',
-    defaultIntro:
-      'Your entry for <strong>{{hackathonTitle}}</strong> has been registered. Keep an eye on your participant portal for screening tests, round shortlists, and submission deadlines.',
-    defaultNoteLabel: 'Host Instructions',
-    defaultNoteKey: 'organiserNote',
-    defaultCtaLabel: 'Open Participant Portal',
-    defaultClosing:
-      'Good luck building! Reach out to the organizing team if you need team roster updates.',
-    details: [
-      { label: 'Hackathon', value: '{{hackathonTitle}}' },
-      { label: 'Team', value: '{{teamName}}' },
-      { label: 'Schedule', value: '{{eventDate}}' },
-      { label: 'Venue / Mode', value: '{{eventVenue}}' }
-    ],
-    placeholders: [
-      { key: 'recipientName', label: 'Participant Name', required: true, example: 'Participant Name' },
-      { key: 'recipientEmail', label: 'Participant Email', required: true, example: 'participant@campus.edu' },
-      { key: 'hackathonTitle', label: 'Hackathon Title', required: true, example: 'Campus Hackathon' },
-      { key: 'teamName', label: 'Team Name', required: false, example: 'Team Quantum' },
-      { key: 'eventDate', label: 'Hackathon Schedule', required: false, example: '20 Nov – 21 Nov 2026 IST' },
-      { key: 'eventVenue', label: 'Venue / Mode', required: false, example: 'Campus Connect One Online' },
-      { key: 'organiserNote', label: 'Host Instructions', required: false, example: 'Complete your team verification 24 hours before kickoff.' },
-      { key: 'actionUrl', label: 'Portal URL', required: false, example: 'https://campusconnectone.online/hackthons-portal.html' }
     ]
   },
 
@@ -408,7 +501,7 @@ export const EVENT_TYPES = {
     defaultHeadline: 'Moderation update: {{reportType}}',
     defaultGreeting: 'Hello {{recipientName}},',
     defaultIntro:
-      'A content moderation report regarding <strong>{{reportType}}</strong> currently has status <strong>{{reportStatus}}</strong>.',
+      'A content moderation report regarding **{{reportType}}** currently has status **{{reportStatus}}**.',
     defaultNoteLabel: 'Moderator Note',
     defaultNoteKey: 'moderatorNote',
     defaultCtaLabel: 'Open Moderation Queue',
@@ -421,281 +514,98 @@ export const EVENT_TYPES = {
       { label: 'Target ID', value: '{{targetId}}' }
     ],
     placeholders: [
-      { key: 'recipientName', label: 'Recipient Name', required: true, example: 'Moderation Team' },
-      { key: 'recipientEmail', label: 'Recipient Email', required: true, example: 'trust@campusconnectone.online' },
+      { key: 'recipientName', label: 'Recipient Name', required: false, example: 'Moderation Team' },
+      { key: 'recipientEmail', label: 'Recipient Email', required: false, example: 'trust@campusconnectone.online' },
       { key: 'reportType', label: 'Target Type', required: true, example: 'Post' },
-      { key: 'reportReason', label: 'Reason', required: false, example: 'Spam / Unverified Promotion' },
+      { key: 'reportReason', label: 'Reason', required: false, example: 'Policy review requested' },
       { key: 'reportStatus', label: 'Status', required: false, example: 'Pending' },
-      { key: 'targetId', label: 'Target Reference', required: false, example: 'post_4910' },
+      { key: 'targetId', label: 'Target Reference', required: false, example: 'post_ref' },
       { key: 'moderatorNote', label: 'Moderator Note', required: false, example: 'Flagged for manual content check.' },
-      { key: 'actionUrl', label: 'Admin Console URL', required: false, example: 'https://campusconnectone.online/admin.html' }
+      { key: 'actionUrl', label: 'Admin Console URL', required: false, example: 'https://campusconnectone.online/admin.html#reports' }
     ]
   }
 };
 
+export const COMMON_VARIABLE_CHIPS = [
+  { key: 'recipientName', label: 'Recipient Name', required: false, example: 'Student' },
+  { key: 'recipientEmail', label: 'Recipient Email', required: false, example: 'student@campus.edu' },
+  { key: 'collegeName', label: 'College Name', required: false, example: 'Campus University' },
+  { key: 'senderName', label: 'Sender Name', required: false, example: 'Campus Connect One Team' },
+  { key: 'actionUrl', label: 'Action URL', required: false, example: 'https://campusconnectone.online/home.html' },
+  { key: 'platformName', label: 'Platform Name', required: false, example: 'Campus Connect One' },
+  { key: 'supportEmail', label: 'Support Email', required: false, example: 'support@campusconnectone.online' },
+  { key: 'year', label: 'Year', required: false, example: String(new Date().getFullYear()) }
+];
+
 export const TYPE_ALIASES = {
   event_registration: 'event_registration',
-  eventregistration: 'event_registration',
-  event_interest: 'event_registration',
-  eventinterest: 'event_registration',
-  event_rsvp: 'event_registration',
   event_approved: 'event_approved',
-  event_published: 'event_approved',
   issue_created: 'issue_created',
-  issue_new: 'issue_created',
-  new_issue: 'issue_created',
   issue_update: 'issue_update',
-  issueupdate: 'issue_update',
-  issue_status_update: 'issue_update',
-  issue_updated: 'issue_update',
   issue_resolved: 'issue_resolved',
-  issueresolved: 'issue_resolved',
   community_join_request: 'community_join_request',
-  communityjoinrequest: 'community_join_request',
-  group_join_request: 'community_join_request',
-  group_request: 'community_join_request',
-  group_request_created: 'community_join_request',
   community_join_approved: 'community_join_approved',
-  group_request_approved: 'community_join_approved',
-  join_approved: 'community_join_approved',
   community_join_rejected: 'community_join_rejected',
-  group_request_rejected: 'community_join_rejected',
-  join_rejected: 'community_join_rejected',
-  hackathon_registration: 'hackathon_registration',
-  hk_registration: 'hackathon_registration',
   moderation_report: 'moderation_report',
-  report_created: 'moderation_report',
-  report_reviewed: 'moderation_report'
+  announcement: 'announcement',
+  welcome: 'welcome',
+  newsletter: 'newsletter',
+  plain_message: 'plain_message'
 };
 
-export function detectEventType(input = {}, context = {}) {
-  const payload = input && typeof input === 'object' ? input : {};
-  const ctx = context && typeof context === 'object' ? context : {};
-
-  const explicitRaw =
-    payload.eventType ||
-    payload.type ||
-    payload.triggerType ||
-    payload.event ||
-    ctx.eventType ||
-    '';
-
-  const normalizedExplicit = String(explicitRaw)
-    .trim()
-    .toLowerCase()
-    .replace(/[\s.-]+/g, '_');
-
-  if (normalizedExplicit && TYPE_ALIASES[normalizedExplicit]) {
-    const resolved = TYPE_ALIASES[normalizedExplicit];
-    if (resolved === 'issue_update' && normalizeStatusKey(payload.status || payload.issueStatus) === 'resolved') {
-      return {
-        eventType: 'issue_resolved',
-        confidence: 'high',
-        reason: `Explicit type "${explicitRaw}" promoted to issue_resolved because status is Resolved`,
-        definition: EVENT_TYPES.issue_resolved
-      };
-    }
-    return {
-      eventType: resolved,
-      confidence: 'high',
-      reason: `Matched explicit eventType "${explicitRaw}"`,
-      definition: EVENT_TYPES[resolved]
-    };
+export function createDefaultBlock(type) {
+  switch (type) {
+    case 'header':
+      return { type: 'header', brand: '{{platformName}}', category: 'Campus Update', badge: 'UPDATE', headline: 'Campus Connect One Update', accent: '#5b5cf0' };
+    case 'heading':
+      return { type: 'heading', text: 'Section heading' };
+    case 'paragraph':
+      return { type: 'paragraph', text: 'Hi {{recipientName}},\n\nWrite your message here. Supports **bold**, *italic*, and [links](https://campusconnectone.online).' };
+    case 'details':
+      return { type: 'details', rows: [{ label: 'Campus', value: '{{collegeName}}' }, { label: 'Sent by', value: '{{senderName}}' }] };
+    case 'button':
+      return { type: 'button', label: 'Open Campus Connect One', url: '{{actionUrl}}', accent: '#5b5cf0' };
+    case 'note':
+      return { type: 'note', title: 'Note', text: 'Important follow-up information.' };
+    case 'image':
+      return { type: 'image', url: 'https://campusconnectone.online/icon.png', alt: 'Campus Connect One' };
+    case 'divider':
+      return { type: 'divider' };
+    case 'footer':
+      return { type: 'footer', text: 'Sent by {{platformName}} · Questions? {{supportEmail}}' };
+    default:
+      return { type: 'paragraph', text: '' };
   }
-
-  const col = String(payload.collection || ctx.collection || '').trim();
-  const action = String(payload.action || ctx.action || '').trim().toLowerCase();
-  const after = payload.after && typeof payload.after === 'object' ? payload.after : payload;
-  const before = payload.before && typeof payload.before === 'object' ? payload.before : null;
-  const effectiveStatus = normalizeStatusKey(
-    after.status || after.issueStatus || after.requestStatus || after.decision || payload.decision
-  );
-
-  if (col === 'eventInterest') {
-    return { eventType: 'event_registration', confidence: 'high', reason: 'Detected from collection eventInterest', definition: EVENT_TYPES.event_registration };
-  }
-  if (col === 'events' && effectiveStatus === 'approved') {
-    return { eventType: 'event_approved', confidence: 'high', reason: 'Detected approved event in events collection', definition: EVENT_TYPES.event_approved };
-  }
-  if (col === 'issues') {
-    if (effectiveStatus === 'resolved') {
-      return { eventType: 'issue_resolved', confidence: 'high', reason: 'Detected Resolved status in issues collection', definition: EVENT_TYPES.issue_resolved };
-    }
-    if (action === 'update' || before || after.adminResponse || (effectiveStatus && effectiveStatus !== 'open')) {
-      return { eventType: 'issue_update', confidence: 'high', reason: 'Detected issue update in issues collection', definition: EVENT_TYPES.issue_update };
-    }
-    return { eventType: 'issue_created', confidence: 'high', reason: 'Detected new issue in issues collection', definition: EVENT_TYPES.issue_created };
-  }
-  if (col === 'groupRequests' || col === 'communityRequests') {
-    if (effectiveStatus === 'approved') {
-      return { eventType: 'community_join_approved', confidence: 'high', reason: 'Detected approved status in groupRequests', definition: EVENT_TYPES.community_join_approved };
-    }
-    if (effectiveStatus === 'rejected' || effectiveStatus === 'declined') {
-      return { eventType: 'community_join_rejected', confidence: 'high', reason: 'Detected rejected status in groupRequests', definition: EVENT_TYPES.community_join_rejected };
-    }
-    return { eventType: 'community_join_request', confidence: 'high', reason: 'Detected pending request in groupRequests', definition: EVENT_TYPES.community_join_request };
-  }
-  if (col === 'hkRegistrations') {
-    return { eventType: 'hackathon_registration', confidence: 'high', reason: 'Detected from hkRegistrations collection', definition: EVENT_TYPES.hackathon_registration };
-  }
-  if (col === 'reports') {
-    return { eventType: 'moderation_report', confidence: 'high', reason: 'Detected from reports collection', definition: EVENT_TYPES.moderation_report };
-  }
-
-  const keys = Object.keys(after);
-  const hasAny = (...names) => names.some((n) => after[n] !== undefined && after[n] !== null && after[n] !== '');
-
-  if (hasAny('hackathonId', 'hackathonTitle') || (hasAny('teamName') && hasAny('teamMode', 'leaderUid'))) {
-    return { eventType: 'hackathon_registration', confidence: 'medium', reason: 'Inferred from hackathon payload fields', definition: EVENT_TYPES.hackathon_registration };
-  }
-  if (hasAny('groupId', 'groupName', 'communityId', 'communityName', 'requesterName', 'requestStatus', 'rejectionReason')) {
-    if (effectiveStatus === 'approved') {
-      return { eventType: 'community_join_approved', confidence: 'medium', reason: 'Inferred community approval from group fields + approved status', definition: EVENT_TYPES.community_join_approved };
-    }
-    if (effectiveStatus === 'rejected' || effectiveStatus === 'declined' || hasAny('rejectionReason')) {
-      return { eventType: 'community_join_rejected', confidence: 'medium', reason: 'Inferred community rejection from group fields + rejected status', definition: EVENT_TYPES.community_join_rejected };
-    }
-    return { eventType: 'community_join_request', confidence: 'medium', reason: 'Inferred from community/group request fields', definition: EVENT_TYPES.community_join_request };
-  }
-  if (hasAny('issueId', 'issueTitle', 'adminResponse', 'previousStatus', 'severity', 'issueSeverity', 'issueCategory', 'supportCount')) {
-    if (effectiveStatus === 'resolved') {
-      return { eventType: 'issue_resolved', confidence: 'medium', reason: 'Inferred issue_resolved from issue fields + Resolved status', definition: EVENT_TYPES.issue_resolved };
-    }
-    if (hasAny('adminResponse', 'previousStatus') || (effectiveStatus && effectiveStatus !== 'open') || action === 'update') {
-      return { eventType: 'issue_update', confidence: 'medium', reason: 'Inferred issue_update from issue status/response fields', definition: EVENT_TYPES.issue_update };
-    }
-    return { eventType: 'issue_created', confidence: 'medium', reason: 'Inferred issue_created from issue payload fields', definition: EVENT_TYPES.issue_created };
-  }
-  if (hasAny('eventId', 'eventTitle', 'venue', 'eventVenue', 'registrationId', 'eventDate')) {
-    if (effectiveStatus === 'approved' && !hasAny('registrationId', 'attendeeUid', 'uid') && !keys.includes('eventId')) {
-      return { eventType: 'event_approved', confidence: 'medium', reason: 'Inferred event_approved from event title + approved status', definition: EVENT_TYPES.event_approved };
-    }
-    return { eventType: 'event_registration', confidence: 'medium', reason: 'Inferred event_registration from eventId/eventTitle/venue fields', definition: EVENT_TYPES.event_registration };
-  }
-  if (hasAny('reportId', 'reportType', 'reportReason', 'moderatorNote', 'targetId')) {
-    return { eventType: 'moderation_report', confidence: 'medium', reason: 'Inferred from moderation report fields', definition: EVENT_TYPES.moderation_report };
-  }
-
-  return { eventType: 'event_registration', confidence: 'low', reason: 'Defaulted to event_registration (no unique entity keys matched)', definition: EVENT_TYPES.event_registration };
 }
 
-export function extractPlaceholders(eventType, rawInput = {}) {
-  const src = rawInput && typeof rawInput === 'object' ? rawInput : {};
-  const data = src.after && typeof src.after === 'object' ? { ...src, ...src.after } : src;
-  const user = data.user || data.recipient || data.requester || {};
-  const ev = data.event && typeof data.event === 'object' ? data.event : {};
-  const iss = data.issue && typeof data.issue === 'object' ? data.issue : {};
-  const grp = data.group || data.community || {};
-  const before = src.before && typeof src.before === 'object' ? src.before : {};
-
-  const recipientName =
-    data.recipientName ||
-    user.displayName ||
-    user.name ||
-    data.displayName ||
-    data.name ||
-    (eventType === 'issue_update' || eventType === 'issue_resolved' ? 'Campus Student' : 'There');
-
-  const recipientEmail = data.recipientEmail || user.email || data.email || '';
-  const branchParts = [user.course || data.course, user.branch || data.branch, user.year || data.year].filter(Boolean);
-  const recipientBranch = data.recipientBranch || branchParts.join(' · ');
-
-  const eventTitle = data.eventTitle || ev.title || data.title || 'Campus Event';
-  const eventOrganizer = data.eventOrganizer || ev.organizer || data.organizer || 'Campus Organizing Team';
-  const eventDate = data.eventDateStr || (data.eventDate || ev.date || data.date ? fmtDate(data.eventDate || ev.date || data.date) : 'To be announced');
-  const eventVenue = data.eventVenue || ev.venue || data.venue || 'Main Campus';
-  const registrationId = data.registrationId || data.id || (data.eventId && data.uid ? `${data.eventId.slice(0, 6)}-${data.uid.slice(0, 5)}`.toUpperCase() : 'CC-PASS');
-
-  const issueTitle = data.issueTitle || iss.title || data.title || 'Campus Facility Issue';
-  const issueStatus = data.issueStatus || iss.status || data.status || (eventType === 'issue_resolved' ? 'Resolved' : 'Open');
-  const previousStatus = data.previousStatus || before.status || 'Open';
-  const issueCategory = data.issueCategory || iss.category || data.category || 'General';
-  const issueSeverity = data.issueSeverity || iss.severity || data.severity || 'Medium';
-  const issueLocation = data.issueLocation || iss.location || data.location || 'Campus';
-  const issueDescription = data.issueDescription || iss.description || data.description || '';
-  const adminResponse = data.adminResponse || iss.adminResponse || data.response || '';
-  const updatedAt = data.updatedAt ? fmtDate(data.updatedAt) : fmtDate(Date.now());
-
-  const communityName = data.communityName || grp.name || data.groupName || 'Campus Community';
-  const communityCategory = data.communityCategory || grp.category || data.category || 'Student Community';
-  const requesterName = data.requesterName || data.displayName || user.displayName || 'A student';
-  const requesterMeta = data.requesterMeta || (branchParts.length ? ` (${branchParts.join(' · ')})` : '');
-  const requestStatusRaw =
-    data.requestStatus ||
-    data.decision ||
-    data.status ||
-    (eventType === 'community_join_approved' ? 'Approved' : eventType === 'community_join_rejected' ? 'Not Approved' : 'Pending Review');
-  const requestStatus = String(requestStatusRaw).charAt(0).toUpperCase() + String(requestStatusRaw).slice(1);
-  const reviewerName = data.reviewerName || 'Community Moderator';
-  const reviewedByPhrase = reviewerName ? ` by ${reviewerName}` : '';
-  const requestedAt = data.requestedAt || data.createdAt ? fmtDate(data.requestedAt || data.createdAt) : fmtDate(Date.now());
-
-  const hackathonTitle = data.hackathonTitle || (data.hackathon && data.hackathon.title) || data.title || 'Campus Hackathon';
-  const teamName = data.teamName || 'Individual Entry';
-
-  const reportType = data.reportType || data.type || 'Content';
-  const reportReason = data.reportReason || data.reason || 'Policy review requested';
-  const reportStatus = data.reportStatus || data.status || 'Pending';
-  const targetId = data.targetId || data.reportId || data.id || '—';
-  const moderatorNote = data.moderatorNote || data.note || '';
-
-  let defaultUrl = BASE_URL;
-  if (eventType === 'event_registration' || eventType === 'event_approved') {
-    defaultUrl = data.eventId ? `${BASE_URL}/events.html?event=${encodeURIComponent(data.eventId)}` : `${BASE_URL}/events.html`;
-  } else if (eventType === 'issue_update' || eventType === 'issue_resolved') {
-    defaultUrl = `${BASE_URL}/issues.html`;
-  } else if (eventType === 'issue_created' || eventType === 'moderation_report') {
-    defaultUrl = `${BASE_URL}/admin.html`;
-  } else if (eventType === 'community_join_request') {
-    defaultUrl = data.groupId ? `${BASE_URL}/group.html?id=${encodeURIComponent(data.groupId)}` : `${BASE_URL}/admin.html`;
-  } else if (eventType === 'community_join_approved' || eventType === 'community_join_rejected') {
-    defaultUrl = data.groupId ? `${BASE_URL}/group.html?id=${encodeURIComponent(data.groupId)}` : `${BASE_URL}/grouplist.html`;
-  } else if (eventType === 'hackathon_registration') {
-    defaultUrl = `${BASE_URL}/hackthons-portal.html`;
+export function eventTypeToDefaultBlocks(eventTypeKey) {
+  const def = EVENT_TYPES[eventTypeKey] || EVENT_TYPES.plain_message;
+  const blocks = [
+    {
+      type: 'header',
+      brand: '{{platformName}}',
+      category: def.category || 'Campus Update',
+      badge: def.badgeText || 'UPDATE',
+      headline: def.defaultHeadline,
+      accent: def.accent || '#5b5cf0'
+    },
+    { type: 'paragraph', text: def.defaultGreeting },
+    { type: 'paragraph', text: def.defaultIntro }
+  ];
+  if (Array.isArray(def.details) && def.details.length) {
+    blocks.push({ type: 'details', rows: def.details.map((r) => ({ label: r.label, value: r.value })) });
   }
-
-  return {
-    platformName: FROM_NAME,
-    supportEmail: SUPPORT_EMAIL,
-    year: String(new Date().getFullYear()),
-    recipientName: String(recipientName),
-    recipientEmail: String(recipientEmail),
-    recipientBranch: String(recipientBranch),
-    eventTitle: String(eventTitle),
-    eventOrganizer: String(eventOrganizer),
-    eventDate: String(eventDate),
-    eventVenue: String(eventVenue),
-    eventStatus: String(data.eventStatus || data.status || 'Approved'),
-    registrationId: String(registrationId),
-    organiserNote: String(data.organiserNote || data.note || ''),
-    issueTitle: String(issueTitle),
-    issueStatus: String(issueStatus),
-    previousStatus: String(previousStatus),
-    issueCategory: String(issueCategory),
-    issueSeverity: String(issueSeverity),
-    issueLocation: String(issueLocation),
-    issueDescription: String(issueDescription),
-    adminResponse: String(adminResponse),
-    updatedAt: String(updatedAt),
-    communityName: String(communityName),
-    communityCategory: String(communityCategory),
-    requesterName: String(requesterName),
-    requesterMeta: String(requesterMeta),
-    requestStatus: String(requestStatus),
-    requestNote: String(data.requestNote || data.note || ''),
-    reviewerName: String(reviewerName),
-    reviewedByPhrase: String(reviewedByPhrase),
-    requestedAt: String(requestedAt),
-    rejectionReason: String(data.rejectionReason || data.reason || ''),
-    hackathonTitle: String(hackathonTitle),
-    teamName: String(teamName),
-    reportType: String(reportType),
-    reportReason: String(reportReason),
-    reportStatus: String(reportStatus),
-    targetId: String(targetId),
-    moderatorNote: String(moderatorNote),
-    actionUrl: safeUrl(data.actionUrl || data.url, defaultUrl)
-  };
+  if (def.defaultNoteKey) {
+    blocks.push({ type: 'note', title: def.defaultNoteLabel || 'Note', text: `{{${def.defaultNoteKey}}}` });
+  }
+  if (def.defaultCtaLabel) {
+    blocks.push({ type: 'button', label: def.defaultCtaLabel, url: '{{actionUrl}}', accent: def.accent || '#5b5cf0' });
+  }
+  if (def.defaultClosing) {
+    blocks.push({ type: 'paragraph', text: def.defaultClosing });
+  }
+  blocks.push({ type: 'footer', text: 'Sent by {{platformName}} · Questions? {{supportEmail}}' });
+  return blocks;
 }
 
 export function interpolatePlaceholders(template, vars = {}, options = {}) {
@@ -720,398 +630,318 @@ export function interpolatePlaceholders(template, vars = {}, options = {}) {
   };
 }
 
-export function generateNotificationEmail(input = {}, options = {}) {
-  const detection = options.eventType && EVENT_TYPES[options.eventType]
-    ? {
-        eventType: options.eventType,
-        confidence: 'explicit',
-        reason: 'Selected in template studio',
-        definition: EVENT_TYPES[options.eventType]
-      }
-    : detectEventType(input, options.context || {});
+function formatRichParagraphHtml(rawText, vars, keepPlaceholders) {
+  const step1 = interpolatePlaceholders(rawText, vars, { keepPlaceholders, escapeHtml: true }).text;
+  return step1
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/gi, (_, label, url) => {
+      const safe = safeUrl(url, '');
+      return safe ? `<a href="${esc(safe)}" target="_blank" rel="noopener" style="color:#5b5cf0;text-decoration:underline">${label}</a>` : label;
+    })
+    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+    .replace(/\*([^*]+)\*/g, '<em>$1</em>')
+    .replace(/\r?\n/g, '<br>');
+}
 
-  const def = detection.definition;
-  const vars = {
-    ...extractPlaceholders(detection.eventType, input),
-    ...(options.placeholders || {})
+export function validateMailVariables({ subject = '', preheader = '', blocks = [], vars = {}, eventType = 'plain_message' } = {}) {
+  const def = EVENT_TYPES[eventType] || EVENT_TYPES.plain_message;
+  const knownKeys = new Set([
+    ...COMMON_VARIABLE_CHIPS.map((c) => c.key),
+    ...(def.placeholders || []).map((p) => p.key),
+    ...Object.keys(vars || {}),
+    'unsubscribeUrl'
+  ]);
+  const requiredKeys = new Set((def.placeholders || []).filter((p) => p.required).map((p) => p.key));
+  const used = new Set();
+
+  const scan = (str) => {
+    String(str || '').replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (_, k) => {
+      used.add(k);
+      return '';
+    });
+  };
+  scan(subject);
+  scan(preheader);
+  for (const b of (Array.isArray(blocks) ? blocks : [])) {
+    if (!b) continue;
+    scan(b.brand);
+    scan(b.category);
+    scan(b.badge);
+    scan(b.headline);
+    scan(b.text);
+    scan(b.title);
+    scan(b.label);
+    scan(b.url);
+    if (Array.isArray(b.rows)) b.rows.forEach((r) => { scan(r.label); scan(r.value); });
+  }
+
+  const usedArr = Array.from(used);
+  const unknown = usedArr.filter((k) => !knownKeys.has(k));
+  const missingRequired = usedArr.filter((k) => requiredKeys.has(k) && (!vars[k] || !String(vars[k]).trim()));
+  const emptyOptional = usedArr.filter((k) => !requiredKeys.has(k) && (!vars[k] || !String(vars[k]).trim()));
+  return { used: usedArr, unknown, missingRequired, emptyOptional };
+}
+
+export function renderBlocksEmailClient({
+  subject = 'Campus Connect One Update',
+  preheader = '',
+  blocks = [],
+  vars = {},
+  keepPlaceholders = false,
+  supportsUnsubscribe = false
+} = {}) {
+  const mergedVars = {
+    platformName: FROM_NAME,
+    supportEmail: SUPPORT_EMAIL,
+    year: String(new Date().getFullYear()),
+    recipientName: 'Student',
+    actionUrl: BASE_URL,
+    unsubscribeUrl: `${BASE_URL}/unsubscribe-preview`,
+    ...vars
+  };
+  const used = new Set();
+  const missing = new Set();
+  const track = (res) => {
+    (res.placeholdersUsed || []).forEach((k) => used.add(k));
+    (res.missingPlaceholders || []).forEach((k) => missing.add(k));
+    return res.text;
   };
 
-  const overrides = options.overrides || {};
-  const keepPlaceholders = Boolean(options.keepPlaceholders);
-
-  const subjectTpl = overrides.subject && overrides.subject.trim() ? overrides.subject.trim() : def.defaultSubject;
-  const headlineTpl = overrides.headline && overrides.headline.trim() ? overrides.headline.trim() : def.defaultHeadline;
-  const ctaTpl = overrides.ctaLabel && overrides.ctaLabel.trim() ? overrides.ctaLabel.trim() : def.defaultCtaLabel;
-  const customNote = overrides.customNote !== undefined ? String(overrides.customNote) : '';
-
-  const subjectRes = interpolatePlaceholders(subjectTpl, vars, { keepPlaceholders, escapeHtml: false });
-  const headlineRes = interpolatePlaceholders(headlineTpl, vars, { keepPlaceholders, escapeHtml: true });
-  const greetingRes = interpolatePlaceholders(def.defaultGreeting, vars, { keepPlaceholders, escapeHtml: true });
-  const introRes = interpolatePlaceholders(def.defaultIntro, vars, { keepPlaceholders, escapeHtml: true });
-  const closingRes = interpolatePlaceholders(def.defaultClosing, vars, { keepPlaceholders, escapeHtml: true });
-  const ctaRes = interpolatePlaceholders(ctaTpl, vars, { keepPlaceholders, escapeHtml: true });
-  const ctaUrl = keepPlaceholders ? '{{actionUrl}}' : esc(vars.actionUrl || BASE_URL);
-
-  const noteVal = customNote.trim()
-    ? customNote.trim()
-    : (def.defaultNoteKey ? vars[def.defaultNoteKey] : '');
-
-  const showNoteBox = keepPlaceholders || Boolean(noteVal && noteVal.trim());
-  const noteContentHtml = keepPlaceholders
-    ? `{{${def.defaultNoteKey || 'customNote'}}}`
-    : nl2br(noteVal);
-
-  const allUsed = new Set([
-    ...subjectRes.placeholdersUsed,
-    ...headlineRes.placeholdersUsed,
-    ...greetingRes.placeholdersUsed,
-    ...introRes.placeholdersUsed,
-    ...closingRes.placeholdersUsed,
-    ...ctaRes.placeholdersUsed
-  ]);
-  const allMissing = new Set([
-    ...subjectRes.missingPlaceholders,
-    ...headlineRes.missingPlaceholders,
-    ...greetingRes.missingPlaceholders,
-    ...introRes.missingPlaceholders
-  ]);
-
-  const rowsHtml = def.details
-    .map((d) => {
-      const valRes = interpolatePlaceholders(d.value, vars, { keepPlaceholders, escapeHtml: true });
-      valRes.placeholdersUsed.forEach((k) => allUsed.add(k));
-      valRes.missingPlaceholders.forEach((k) => allMissing.add(k));
-      if (!keepPlaceholders && !valRes.text.trim()) return '';
-      return `<tr>
-        <td style="padding:9px 0;border-bottom:1px solid #e2e8f0;font-size:13px;color:#64748b;font-weight:600;width:36%;vertical-align:top">${esc(d.label)}</td>
-        <td style="padding:9px 0;border-bottom:1px solid #e2e8f0;font-size:13.5px;color:#0f172a;font-weight:600;vertical-align:top">${valRes.text}</td>
-      </tr>`;
-    })
-    .filter(Boolean)
-    .join('');
-
-  const noteHtml = showNoteBox
-    ? `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:20px 0;background:${def.accentSoft};border:1px solid #e2e8f0;border-radius:10px">
-        <tr><td style="padding:14px 16px">
-          <div style="font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:${def.accent};margin-bottom:6px">${esc(def.defaultNoteLabel)}</div>
-          <div style="font-size:14px;line-height:1.55;color:#1e293b">${noteContentHtml}</div>
-        </td></tr>
-      </table>`
+  const subjRendered = track(interpolatePlaceholders(subject, mergedVars, { keepPlaceholders, escapeHtml: false }));
+  const preRendered = preheader
+    ? track(interpolatePlaceholders(preheader, mergedVars, { keepPlaceholders, escapeHtml: true }))
     : '';
 
-  const html = `<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>${esc(subjectRes.text)}</title>
-</head>
-<body style="margin:0;padding:0;background-color:#f1f5f9;font-family:'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;color:#0f172a;-webkit-font-smoothing:antialiased">
-  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#f1f5f9;padding:28px 12px">
-    <tr>
-      <td align="center">
-        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:600px;background-color:#ffffff;border:1px solid #e2e8f0;border-radius:14px;overflow:hidden">
-          <tr>
-            <td style="background-color:${def.accent};padding:24px 28px;color:#ffffff">
-              <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
-                <tr>
-                  <td style="font-size:11px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;opacity:.9">${esc(vars.platformName)} · ${esc(def.category)}</td>
-                  <td align="right" style="font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;opacity:.92">${esc(def.badgeText)}</td>
-                </tr>
-              </table>
-              <h1 style="margin:10px 0 0;font-size:21px;line-height:1.3;font-weight:700;color:#ffffff">${headlineRes.text}</h1>
-            </td>
-          </tr>
-          <tr>
-            <td style="padding:28px 28px 24px">
-              <p style="margin:0 0 12px;font-size:15px;font-weight:600;color:#0f172a">${greetingRes.text}</p>
-              <p style="margin:0 0 20px;font-size:14.5px;line-height:1.65;color:#334155">${introRes.text}</p>
-              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:4px 16px">
-                <tr>
-                  <td>
-                    <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
-                      ${rowsHtml}
-                    </table>
-                  </td>
-                </tr>
-              </table>
-              ${noteHtml}
-              <table role="presentation" cellspacing="0" cellpadding="0" style="margin:24px 0 20px">
-                <tr>
-                  <td style="border-radius:9px;background-color:${def.accent}">
-                    <a href="${ctaUrl}" target="_blank" rel="noopener" style="display:inline-block;padding:12px 24px;font-size:14px;font-weight:700;color:#ffffff;text-decoration:none;border-radius:9px">${ctaRes.text}</a>
-                  </td>
-                </tr>
-              </table>
-              <p style="margin:0;font-size:13.5px;line-height:1.6;color:#64748b">${closingRes.text}</p>
-            </td>
-          </tr>
-          <tr>
-            <td style="padding:18px 28px;background-color:#f8fafc;border-top:1px solid #e2e8f0;font-size:12px;line-height:1.55;color:#64748b">
-              Sent automatically by <strong style="color:#334155">${esc(vars.platformName)}</strong> · <a href="${BASE_URL}" style="color:${def.accent};text-decoration:none">${BASE_URL.replace(/^https?:\/\//, '')}</a><br>
-              Need help? Contact <a href="mailto:${esc(vars.supportEmail)}" style="color:#475569;text-decoration:none">${esc(vars.supportEmail)}</a> · © ${esc(vars.year)} ${esc(vars.platformName)}
-            </td>
-          </tr>
-        </table>
-      </td>
-    </tr>
-  </table>
-</body>
-</html>`;
+  const textLines = [];
+  let headerHtml = '';
+  let footerHtml = '';
+  const bodyChunks = [];
 
-  const plainIntro = interpolatePlaceholders(def.defaultIntro, vars, { keepPlaceholders, escapeHtml: false })
-    .text.replace(/<[^>]+>/g, '');
-  const plainHeadline = interpolatePlaceholders(headlineTpl, vars, { keepPlaceholders, escapeHtml: false }).text;
-  const plainGreeting = interpolatePlaceholders(def.defaultGreeting, vars, { keepPlaceholders, escapeHtml: false }).text;
-  const plainClosing = interpolatePlaceholders(def.defaultClosing, vars, { keepPlaceholders, escapeHtml: false }).text;
-  const plainCta = interpolatePlaceholders(ctaTpl, vars, { keepPlaceholders, escapeHtml: false }).text;
-  const plainDetails = def.details
-    .map((d) => {
-      const val = interpolatePlaceholders(d.value, vars, { keepPlaceholders, escapeHtml: false }).text;
-      return val.trim() ? `- ${d.label}: ${val}` : '';
-    })
-    .filter(Boolean);
+  for (const blk of (Array.isArray(blocks) ? blocks : [])) {
+    if (!blk || !blk.type) continue;
+    const accent = /^#[0-9a-f]{3,6}$/i.test(String(blk.accent || '')) ? blk.accent : '#5b5cf0';
+    if (blk.type === 'header') {
+      const brand = track(interpolatePlaceholders(blk.brand || '{{platformName}}', mergedVars, { keepPlaceholders, escapeHtml: true }));
+      const cat = track(interpolatePlaceholders(blk.category || 'Campus Update', mergedVars, { keepPlaceholders, escapeHtml: true }));
+      const badge = track(interpolatePlaceholders(blk.badge || '', mergedVars, { keepPlaceholders, escapeHtml: true }));
+      const headline = track(interpolatePlaceholders(blk.headline || '', mergedVars, { keepPlaceholders, escapeHtml: true }));
+      headerHtml = `<tr><td style="background-color:${accent};padding:24px 28px;color:#ffffff">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr>
+          <td style="font-size:11px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;opacity:.9">${brand}${cat ? ` · ${cat}` : ''}</td>
+          <td align="right" style="font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;opacity:.92">${badge}</td>
+        </tr></table>
+        ${headline ? `<h1 style="margin:10px 0 0;font-size:21px;line-height:1.3;font-weight:700;color:#ffffff">${headline}</h1>` : ''}
+      </td></tr>`;
+      if (blk.headline) textLines.push(interpolatePlaceholders(blk.headline, mergedVars, { keepPlaceholders, escapeHtml: false }).text);
+    } else if (blk.type === 'heading') {
+      const h = track(interpolatePlaceholders(blk.text || '', mergedVars, { keepPlaceholders, escapeHtml: true }));
+      bodyChunks.push(`<h2 style="margin:0 0 12px;font-size:18px;line-height:1.35;font-weight:700;color:#0f172a">${h}</h2>`);
+      textLines.push(interpolatePlaceholders(blk.text || '', mergedVars, { keepPlaceholders, escapeHtml: false }).text);
+    } else if (blk.type === 'paragraph') {
+      const rawRes = interpolatePlaceholders(blk.text || '', mergedVars, { keepPlaceholders, escapeHtml: false });
+      track(rawRes);
+      bodyChunks.push(`<p style="margin:0 0 16px;font-size:14.5px;line-height:1.65;color:#334155">${formatRichParagraphHtml(blk.text || '', mergedVars, keepPlaceholders)}</p>`);
+      textLines.push(rawRes.text);
+    } else if (blk.type === 'details') {
+      const rows = (Array.isArray(blk.rows) ? blk.rows : []).map((r) => {
+        const lbl = esc(r.label || '');
+        const val = track(interpolatePlaceholders(r.value || '', mergedVars, { keepPlaceholders, escapeHtml: true }));
+        if (!keepPlaceholders && !val.trim()) return '';
+        textLines.push(`- ${r.label || ''}: ${interpolatePlaceholders(r.value || '', mergedVars, { keepPlaceholders, escapeHtml: false }).text}`);
+        return `<tr><td style="padding:9px 0;border-bottom:1px solid #e2e8f0;font-size:13px;color:#64748b;font-weight:600;width:36%;vertical-align:top">${lbl}</td><td style="padding:9px 0;border-bottom:1px solid #e2e8f0;font-size:13.5px;color:#0f172a;font-weight:600;vertical-align:top">${val}</td></tr>`;
+      }).filter(Boolean).join('');
+      if (rows) {
+        bodyChunks.push(`<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:14px 0;background-color:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:4px 16px"><tr><td><table role="presentation" width="100%" cellspacing="0" cellpadding="0">${rows}</table></td></tr></table>`);
+      }
+    } else if (blk.type === 'button') {
+      const lbl = track(interpolatePlaceholders(blk.label || 'Open', mergedVars, { keepPlaceholders, escapeHtml: true }));
+      const rawUrl = track(interpolatePlaceholders(blk.url || '{{actionUrl}}', mergedVars, { keepPlaceholders, escapeHtml: false }));
+      const href = keepPlaceholders ? esc(rawUrl) : esc(safeUrl(rawUrl, BASE_URL));
+      bodyChunks.push(`<table role="presentation" cellspacing="0" cellpadding="0" style="margin:20px 0"><tr><td style="border-radius:9px;background-color:${accent}"><a href="${href}" target="_blank" rel="noopener" style="display:inline-block;padding:12px 24px;font-size:14px;font-weight:700;color:#ffffff;text-decoration:none;border-radius:9px">${lbl}</a></td></tr></table>`);
+      textLines.push(`${interpolatePlaceholders(blk.label || 'Open', mergedVars, { keepPlaceholders, escapeHtml: false }).text}: ${rawUrl}`);
+    } else if (blk.type === 'note') {
+      const title = track(interpolatePlaceholders(blk.title || 'Note', mergedVars, { keepPlaceholders, escapeHtml: true }));
+      const rawNote = track(interpolatePlaceholders(blk.text || '', mergedVars, { keepPlaceholders, escapeHtml: false }));
+      if (keepPlaceholders || rawNote.trim()) {
+        bodyChunks.push(`<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:16px 0;background:#eef2ff;border:1px solid #e2e8f0;border-radius:10px"><tr><td style="padding:14px 16px"><div style="font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#5b5cf0;margin-bottom:6px">${title}</div><div style="font-size:14px;line-height:1.55;color:#1e293b">${nl2br(rawNote)}</div></td></tr></table>`);
+        textLines.push(`${blk.title || 'Note'}: ${rawNote}`);
+      }
+    } else if (blk.type === 'image') {
+      const imgUrl = keepPlaceholders ? '' : safeUrl(blk.url || '', '');
+      const alt = esc(blk.alt || 'Campus Connect One');
+      if (imgUrl) {
+        bodyChunks.push(`<div style="margin:16px 0"><img src="${esc(imgUrl)}" alt="${alt}" style="max-width:100%;height:auto;border-radius:10px;display:block"></div>`);
+      }
+    } else if (blk.type === 'divider') {
+      bodyChunks.push('<hr style="border:0;border-top:1px solid #e2e8f0;margin:20px 0">');
+      textLines.push('---');
+    } else if (blk.type === 'footer') {
+      const ftext = track(interpolatePlaceholders(blk.text || 'Sent by {{platformName}} · Questions? {{supportEmail}}', mergedVars, { keepPlaceholders, escapeHtml: true }));
+      const unsub = supportsUnsubscribe
+        ? `<br><a href="${esc(mergedVars.unsubscribeUrl)}" style="color:#64748b;text-decoration:underline">Unsubscribe from updates</a>`
+        : '';
+      footerHtml = `<tr><td style="padding:18px 28px;background-color:#f8fafc;border-top:1px solid #e2e8f0;font-size:12px;line-height:1.55;color:#64748b">${ftext}${unsub}</td></tr>`;
+      textLines.push(interpolatePlaceholders(blk.text || '', mergedVars, { keepPlaceholders, escapeHtml: false }).text);
+    }
+  }
 
-  const text = [
-    `${vars.platformName} · ${def.category}`,
-    plainHeadline,
-    '',
-    plainGreeting,
-    plainIntro,
-    '',
-    ...plainDetails,
-    showNoteBox ? `\n${def.defaultNoteLabel}:\n${keepPlaceholders ? `{{${def.defaultNoteKey || 'customNote'}}}` : noteVal}` : '',
-    '',
-    `${plainCta}: ${keepPlaceholders ? '{{actionUrl}}' : vars.actionUrl}`,
-    '',
-    plainClosing,
-    `-- ${vars.platformName} (${vars.supportEmail})`
-  ]
-    .filter((line) => line !== null && line !== undefined)
-    .join('\n');
+  if (!footerHtml) {
+    const unsub = supportsUnsubscribe
+      ? `<br><a href="${esc(mergedVars.unsubscribeUrl)}" style="color:#64748b;text-decoration:underline">Unsubscribe from updates</a>`
+      : '';
+    footerHtml = `<tr><td style="padding:18px 28px;background-color:#f8fafc;border-top:1px solid #e2e8f0;font-size:12px;line-height:1.55;color:#64748b">Sent by <strong style="color:#334155">${esc(mergedVars.platformName)}</strong> · <a href="mailto:${esc(mergedVars.supportEmail)}" style="color:#475569;text-decoration:none">${esc(mergedVars.supportEmail)}</a>${unsub}</td></tr>`;
+  }
+  if (supportsUnsubscribe && mergedVars.unsubscribeUrl) {
+    textLines.push(`Unsubscribe: ${mergedVars.unsubscribeUrl}`);
+  }
+
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(subjRendered)}</title></head>
+<body style="margin:0;padding:0;background-color:#f1f5f9;font-family:'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;color:#0f172a">
+${preRendered ? `<div style="display:none;max-height:0;overflow:hidden;opacity:0">${preRendered}</div>` : ''}
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#f1f5f9;padding:28px 12px">
+<tr><td align="center">
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:600px;background-color:#ffffff;border:1px solid #e2e8f0;border-radius:14px;overflow:hidden">
+${headerHtml}
+<tr><td style="padding:28px 28px 24px">${bodyChunks.join('\n')}</td></tr>
+${footerHtml}
+</table></td></tr></table></body></html>`;
 
   return {
-    eventType: detection.eventType,
+    subject: subjRendered,
+    preheader: preRendered,
+    html,
+    text: textLines.filter(Boolean).join('\n\n'),
+    placeholdersUsed: Array.from(used),
+    missingPlaceholders: Array.from(missing)
+  };
+}
+
+export function detectEventType(input = {}, context = {}) {
+  const payload = input && typeof input === 'object' ? input : {};
+  const ctx = context && typeof context === 'object' ? context : {};
+  const explicitRaw = payload.eventType || payload.type || payload.triggerType || payload.event || ctx.eventType || '';
+  const norm = String(explicitRaw).trim().toLowerCase().replace(/[\s.-]+/g, '_');
+  if (norm && TYPE_ALIASES[norm]) {
+    const key = TYPE_ALIASES[norm];
+    return { eventType: key, confidence: 'high', reason: `Matched "${explicitRaw}"`, definition: EVENT_TYPES[key] };
+  }
+  return { eventType: 'announcement', confidence: 'low', reason: 'Default template', definition: EVENT_TYPES.announcement };
+}
+
+export function extractPlaceholders(eventType, rawInput = {}) {
+  const def = EVENT_TYPES[eventType] || EVENT_TYPES.plain_message;
+  const out = {
+    platformName: FROM_NAME,
+    supportEmail: SUPPORT_EMAIL,
+    year: String(new Date().getFullYear()),
+    actionUrl: BASE_URL + '/home.html',
+    senderName: FROM_NAME
+  };
+  (def.placeholders || []).forEach((p) => {
+    out[p.key] = rawInput?.[p.key] !== undefined ? String(rawInput[p.key]) : String(p.example || '');
+  });
+  return out;
+}
+
+export function generateNotificationEmail(input = {}, options = {}) {
+  const key = options.eventType && EVENT_TYPES[options.eventType] ? options.eventType : 'plain_message';
+  const def = EVENT_TYPES[key];
+  const vars = { ...extractPlaceholders(key, input), ...(options.placeholders || {}) };
+  const overrides = options.overrides || {};
+  const blocks = eventTypeToDefaultBlocks(key);
+  if (overrides.headline && blocks[0]?.type === 'header') blocks[0].headline = overrides.headline;
+  if (overrides.ctaLabel) {
+    const b = blocks.find((x) => x.type === 'button');
+    if (b) b.label = overrides.ctaLabel;
+  }
+  if (overrides.customNote) {
+    const n = blocks.find((x) => x.type === 'note');
+    if (n) n.text = overrides.customNote;
+  }
+  const rendered = renderBlocksEmailClient({
+    subject: overrides.subject || def.defaultSubject,
+    blocks,
+    vars,
+    keepPlaceholders: Boolean(options.keepPlaceholders),
+    supportsUnsubscribe: Boolean(def.supportsUnsubscribe)
+  });
+  return {
+    eventType: key,
     label: def.label,
     category: def.category,
     accent: def.accent,
-    confidence: detection.confidence,
-    detectedReason: detection.reason,
-    subject: subjectRes.text,
-    headline: plainHeadline,
-    html,
-    text,
-    variables: vars,
-    placeholderSchema: def.placeholders,
-    placeholdersUsed: Array.from(allUsed),
-    missingPlaceholders: Array.from(allMissing),
-    keepPlaceholders
+    ...rendered,
+    variables: vars
   };
 }
 
 export function buildSamplePayloads() {
-  return {
-    event_registration: {
-      collection: 'eventInterest',
-      action: 'create',
-      eventId: 'evt_workshop_2026',
-      registrationId: 'EVT-00001',
-      recipientName: 'Student Name',
-      recipientEmail: 'student@campus.edu',
-      eventTitle: 'Annual Tech Workshop',
-      eventOrganizer: 'Campus Organizing Team',
-      eventDate: '2026-11-20T10:00:00+05:30',
-      eventVenue: 'Main Seminar Hall',
-      organiserNote: 'Please bring your student ID card.'
-    },
-    issue_update: {
-      collection: 'issues',
-      action: 'update',
-      issueId: 'iss_sample_01',
-      recipientName: 'Campus Student',
-      recipientEmail: 'student@campus.edu',
-      issueTitle: 'Facility maintenance update',
-      previousStatus: 'Open',
-      status: 'In Progress',
-      category: 'IT Services',
-      location: 'Main Building',
-      adminResponse: 'Support team has acknowledged the report and started work.'
-    },
-    issue_resolved: {
-      collection: 'issues',
-      action: 'update',
-      issueId: 'iss_sample_02',
-      recipientName: 'Campus Student',
-      recipientEmail: 'student@campus.edu',
-      issueTitle: 'Facility maintenance completed',
-      previousStatus: 'In Progress',
-      status: 'Resolved',
-      category: 'Infrastructure',
-      location: 'Main Building',
-      adminResponse: 'Maintenance work completed and verified.'
-    },
-    community_join_request: {
-      collection: 'groupRequests',
-      action: 'create',
-      groupId: 'grp_campus_community',
-      communityName: 'Campus Community',
-      communityCategory: 'Technology',
-      recipientName: 'Community Lead',
-      recipientEmail: 'lead@campus.edu',
-      requesterName: 'Applicant Name',
-      course: 'B.Tech',
-      branch: 'CSE',
-      year: '2nd Year',
-      status: 'pending',
-      requestNote: 'Interested in contributing to community projects.'
-    },
-    community_join_approved: {
-      collection: 'groupRequests',
-      action: 'update',
-      groupId: 'grp_campus_community',
-      communityName: 'Campus Community',
-      communityCategory: 'Technology',
-      recipientName: 'Applicant Name',
-      recipientEmail: 'applicant@campus.edu',
-      status: 'approved',
-      reviewerName: 'Community Lead',
-      requestNote: 'Welcome to the community!'
-    },
-    community_join_rejected: {
-      collection: 'groupRequests',
-      action: 'update',
-      groupId: 'grp_campus_community',
-      communityName: 'Campus Community',
-      communityCategory: 'Clubs',
-      recipientName: 'Applicant Name',
-      recipientEmail: 'applicant@campus.edu',
-      status: 'rejected',
-      rejectionReason: 'Applications are currently closed for this cycle.'
-    },
-    event_approved: {
-      collection: 'events',
-      action: 'update',
-      eventId: 'evt_ai_workshop',
-      recipientName: 'Organizer Name',
-      recipientEmail: 'organizer@campus.edu',
-      eventTitle: 'Generative AI Systems Workshop',
-      organizer: 'Campus Organizing Team',
-      date: '2026-11-28T14:00:00+05:30',
-      venue: 'Seminar Hall 2',
-      status: 'approved',
-      organiserNote: 'Approved and featured on the Campus Events calendar.'
-    },
-    moderation_report: {
-      collection: 'reports',
-      action: 'create',
-      reportId: 'rep_408',
-      recipientName: 'Trust & Safety Team',
-      recipientEmail: 'trust@campusconnectone.online',
-      type: 'post',
-      reason: 'Commercial spam promotion in Academic channel',
-      status: 'pending',
-      targetId: 'post_4910',
-      moderatorNote: 'Flagged by 3 verified students for review.'
-    }
-  };
-}
-
-const LOCAL_LOGS_KEY = 'cc-auto-email-logs';
-
-function pushLocalLog(entry) {
-  try {
-    const existing = JSON.parse(localStorage.getItem(LOCAL_LOGS_KEY) || '[]');
-    existing.unshift({ id: `loc-${Date.now()}`, ...entry, createdAtMs: Date.now() });
-    localStorage.setItem(LOCAL_LOGS_KEY, JSON.stringify(existing.slice(0, 30)));
-  } catch {}
-}
-
-export async function listAutoEmailLogs(max = 25) {
-  let remote = [];
-  if (db) {
-    try {
-      const snap = await getDocs(query(collection(db, 'emailNotificationLogs'), orderBy('createdAtMs', 'desc'), limit(max)));
-      remote = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-    } catch {}
+  const out = {};
+  for (const [k, def] of Object.entries(EVENT_TYPES)) {
+    const obj = {};
+    (def.placeholders || []).forEach((p) => { obj[p.key] = p.example || ''; });
+    out[k] = obj;
   }
-  let local = [];
-  try {
-    local = JSON.parse(localStorage.getItem(LOCAL_LOGS_KEY) || '[]');
-  } catch {}
-  const merged = [...remote, ...local].sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
-  return merged.slice(0, max);
+  return out;
 }
 
-/**
- * Attempts real Cloud Function dispatch (`previewOrSendAutoEmail`), and if functions/SMTP
- * are unavailable in local/preview mode, gracefully logs the rendered template to Firestore/localStorage
- * so callers never crash.
- */
-export async function dispatchAutomatedEmailNotification({
-  payload = {},
-  context = {},
-  placeholders = {},
-  overrides = {},
-  sendNow = true,
-  source = 'admin_studio'
-} = {}) {
-  const generated = generateNotificationEmail(payload, {
-    eventType: context.eventType || payload.eventType,
-    context,
-    placeholders,
-    overrides
+export async function listCustomMailTemplates() {
+  if (!db) return [];
+  const snap = await getDocs(query(collection(db, 'mailTemplates'), orderBy('updatedAtMs', 'desc'), limit(60)));
+  return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+}
+
+export async function saveCustomMailTemplate({ id = '', name, subject, preheader = '', blocks = [], eventType = 'plain_message' }) {
+  if (!db) throw new Error('Firestore is unavailable.');
+  const payload = {
+    name: String(name || 'Untitled template').trim().slice(0, 80),
+    subject: String(subject || '').trim().slice(0, 200),
+    preheader: String(preheader || '').trim().slice(0, 200),
+    blocks: Array.isArray(blocks) ? blocks : [],
+    eventType: String(eventType || 'plain_message'),
+    updatedBy: auth?.currentUser?.uid || '',
+    updatedAt: serverTimestamp(),
+    updatedAtMs: Date.now()
+  };
+  if (id) {
+    await updateDoc(doc(db, 'mailTemplates', id), payload);
+    return id;
+  }
+  payload.createdBy = auth?.currentUser?.uid || '';
+  payload.createdAt = serverTimestamp();
+  const ref = await addDoc(collection(db, 'mailTemplates'), payload);
+  return ref.id;
+}
+
+export async function renameCustomMailTemplate(id, name) {
+  if (!db) throw new Error('Firestore is unavailable.');
+  await updateDoc(doc(db, 'mailTemplates', id), {
+    name: String(name || 'Untitled template').trim().slice(0, 80),
+    updatedAt: serverTimestamp(),
+    updatedAtMs: Date.now()
   });
+}
 
-  const to = String(placeholders.recipientEmail || payload.recipientEmail || generated.variables.recipientEmail || '').trim();
+export async function deleteCustomMailTemplate(id) {
+  if (!db) throw new Error('Firestore is unavailable.');
+  await deleteDoc(doc(db, 'mailTemplates', id));
+}
 
-  // Attempt live Cloud Function SMTP delivery first when Firebase is active
-  if (db) {
-    try {
-      const fn = httpsCallable(getFunctions(), 'previewOrSendAutoEmail');
-      const res = await fn({
-        payload,
-        context,
-        placeholders,
-        overrides,
-        sendNow,
-        source
-      });
-      if (res && res.data) {
-        return { mode: 'cloud_function', ...res.data };
-      }
-    } catch (fnErr) {
-      // Fall through cleanly to audit log / preview queue when function is not deployed
-      console.info('[auto-email] Cloud Function unavailable, recording template dispatch locally:', fnErr?.message || fnErr);
-    }
-  }
+export async function listAutoEmailLogs(max = 35) {
+  if (!db) return [];
+  const snap = await getDocs(query(collection(db, 'emailNotificationLogs'), orderBy('createdAtMs', 'desc'), limit(max)));
+  return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+}
 
-  const record = {
-    eventType: generated.eventType,
-    recipientEmail: to || '(not provided)',
-    subject: generated.subject,
-    status: sendNow ? (to ? 'queued_preview' : 'skipped_no_email') : 'preview',
-    source,
-    actorUid: auth?.currentUser?.uid || 'admin',
-    createdAtMs: Date.now()
-  };
+export async function listEmailLogRecipients(logId) {
+  if (!db || !logId) return [];
+  const snap = await getDocs(collection(db, 'emailNotificationLogs', logId, 'recipients'));
+  return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+}
 
-  if (db) {
-    try {
-      await addDoc(collection(db, 'emailNotificationLogs'), {
-        ...record,
-        createdAt: serverTimestamp()
-      });
-    } catch {}
-  }
-  pushLocalLog(record);
-
-  return {
-    mode: 'template_fallback',
-    ok: true,
-    dispatched: false,
-    recipientEmail: to,
-    ...generated
-  };
+export async function dispatchAutomatedEmailNotification(params = {}) {
+  if (!functions) throw new Error('Cloud Functions service is unavailable.');
+  const res = await httpsCallable(functions, 'previewOrSendAutoEmail')(params);
+  return res.data;
 }
 
 export function buildGmailComposeUrl({ to = '', subject = '', body = '' }) {

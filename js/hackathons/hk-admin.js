@@ -6,6 +6,7 @@ import * as HC from './hk-cert.js';
 import { empty, statusBadge, mediaStyle, detailHeader, detailBody, factsCard, bindTabs, countdownHtml, startCountdowns } from './hk-ui.js';
 import { manage } from './hk-manage.js';
 import { wizard } from './hk-host.js';
+import { initPush, removePushTokenOnLogout } from '../push.js';
 import { signOut } from 'https://www.gstatic.com/firebasejs/12.2.1/firebase-auth.js';
 
 const { $, $$, esc, icons, toast, modal, FS } = C;
@@ -1890,7 +1891,7 @@ document.addEventListener('click', async e => {
   }
   const a = e.target.closest('[data-act]'); if(!a) return;
   if(a.dataset.act === 'theme') toggleTheme();
-  else if(a.dataset.act === 'logout'){ await signOut(C.auth); location.replace('login-hackthons.html'); }
+  else if(a.dataset.act === 'logout'){ await removePushTokenOnLogout('hk', S.user?.uid); await signOut(C.auth); location.replace('login-hackthons.html'); }
   else if(a.dataset.act === 'refresh'){ a.disabled = true; await reload(); toast('Refreshed', 'info'); }
 });
 
@@ -1912,6 +1913,7 @@ C.watchUser(async (user, { site, hk }) => {
   }
   S.booted = true;
   Object.assign(S, { user, site, hk, subAdmin: mySubAdmin });
+  initPush({ app: 'hk', uid: user.uid }).catch(() => {});
   const img = $('#avatar');
   img.src = C.safeUrl(site?.photoURL || user.photoURL) || 'icon.png';
   img.onerror = () => { img.onerror = null; img.src = 'icon.png'; };

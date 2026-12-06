@@ -2,6 +2,7 @@
 import { initBg } from './hk-bg.js';
 import * as C from './hk-core.js';
 import { googleLogin, ensureProfile } from '../auth.js';
+import { initPush, removePushTokenOnLogout } from '../push.js';
 import { onAuthStateChanged, signOut } from 'https://www.gstatic.com/firebasejs/12.2.1/firebase-auth.js';
 
 const { $, $$, esc, icons, toast, FS } = C;
@@ -664,6 +665,7 @@ function bindWorkspaceEvents(){
     if(e.target.closest('#sideLogoutBtn')){
       clearActivity();
       cleanupLive();
+      await removePushTokenOnLogout('hk', S.user?.uid);
       await signOut(C.auth);
     }
   });
@@ -675,6 +677,7 @@ function cleanupLive(){
 
 async function startLivePortal(){
   cleanupLive();
+  initPush({ app: 'hk', uid: S.user?.uid }).catch(() => {});
   const [subsRes, regsRes, scoresRes] = await Promise.all([
     FS.getDocs(FS.query(FS.collection(C.db, 'hkSubmissions'), FS.where('hackathonId', '==', hid), FS.limit(1000))).then(snap => snap.docs.map(d => ({ id: d.id, ...d.data() }))).catch(() => []),
     FS.getDocs(FS.query(FS.collection(C.db, 'hkRegistrations'), FS.where('hackathonId', '==', hid), FS.limit(1000))).then(snap => snap.docs.map(d => ({ id: d.id, ...d.data() }))).catch(() => []),
