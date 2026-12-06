@@ -23,15 +23,43 @@ const KINDS = {
   custom: "Custom message"
 };
 
-function qrPassSig(hid, regId, memberKey, salt = "") {
-  const input = `${hid}|${regId}|${memberKey}|${salt}|cco_att_v2`;
+const QR_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
+function qrMemberKeySafe(m, idx) {
+  const raw = String((m && (m.key || m.email)) || `m${idx + 1}`).toLowerCase().replace(/[^a-z0-9_-]/g, "");
+  return `m_${raw || (idx + 1)}`;
+}
+
+function qrHolderName(reg, memberKey = "team") {
+  if (!reg) return "";
+  if (memberKey === "team") {
+    return String(reg.teamMode === "solo" ? (reg.name || "") : (reg.teamName || reg.name || "")).trim().toLowerCase();
+  }
+  if (memberKey === "leader") {
+    return String(reg.name || "").trim().toLowerCase();
+  }
+  const mems = Array.isArray(reg.members) ? reg.members : [];
+  for (let i = 0; i < mems.length; i++) {
+    if (qrMemberKeySafe(mems[i], i) === memberKey) {
+      return String((mems[i] && mems[i].name) || `Member ${i + 2}`).trim().toLowerCase();
+    }
+  }
+  return String(reg.name || "").trim().toLowerCase();
+}
+
+function qrPassShortCode(hid, regId, memberKey, holderName, salt = "") {
+  const input = `${hid}|${regId}|${memberKey}|${holderName}|${salt}|cco_att_v3`;
   let h1 = 2166136261, h2 = 3735928559;
   for (let i = 0; i < input.length; i++) {
     const c = input.charCodeAt(i);
     h1 ^= c; h1 = Math.imul(h1, 16777619);
     h2 ^= (c + i * 7); h2 = Math.imul(h2, 2654435761);
   }
-  return ((h1 >>> 0).toString(36) + (h2 >>> 0).toString(36)).slice(0, 8).toUpperCase();
+  const a = h1 >>> 0, b = h2 >>> 0;
+  let out = "";
+  for (let i = 0; i < 4; i++) out += QR_CODE_ALPHABET[(a >>> (i * 5)) & 31];
+  for (let i = 0; i < 4; i++) out += QR_CODE_ALPHABET[(b >>> (i * 5)) & 31];
+  return out;
 }
 
 function qrPassToken(h, reg, memberKey = "team") {
@@ -39,8 +67,9 @@ function qrPassToken(h, reg, memberKey = "team") {
   const regId = reg && reg.id ? String(reg.id) : "";
   if (!hid || !regId) return "";
   const mk = String(memberKey || "team").replace(/[^a-zA-Z0-9_-]/g, "") || "team";
-  const sig = qrPassSig(hid, regId, mk, String((reg && (reg.createdAtMs || reg.uid)) || "1"));
-  return `CCO-ATT:${hid}:${regId}:${mk}:${sig}`;
+  const holder = qrHolderName(reg, mk);
+  const salt = String((reg && (reg.createdAtMs || reg.uid)) || "1");
+  return qrPassShortCode(hid, regId, mk, holder, salt);
 }
 
 function hostLine(h) {

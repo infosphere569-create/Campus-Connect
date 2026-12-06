@@ -2,6 +2,8 @@ import express from 'express';
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
+import net from 'net';
+import dns from 'dns/promises';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI } from "@google/genai";
 
@@ -100,6 +102,217 @@ app.post('/api/:fnName(hkStartTest|hkSubmitTest)', async (req, res) => {
     });
   } finally {
     clearTimeout(timeout);
+  }
+});
+
+// Real-time SSRF-safe Project & GitHub Link Verification Endpoint
+function isPrivateOrBlockedIp(ip) {
+  const s = String(ip || '').toLowerCase().trim();
+  if (!s) return true;
+  if (s.startsWith('::ffff:')) return isPrivateOrBlockedIp(s.slice(7));
+  const fam = net.isIP(s);
+  if (fam === 4) {
+    const parts = s.split('.').map(Number);
+    if (parts.length !== 4 || parts.some(n => Number.isNaN(n) || n < 0 || n > 255)) return true;
+    const [a, b] = parts;
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+    if (a >= 224) return true;
+    return false;
+  }
+  if (fam === 6) {
+    if (s === '::' || s === '::1') return true;
+    if (/^(fe[89ab]|fc|fd|ff)/.test(s)) return true;
+    return false;
+  }
+  return true;
+}
+
+async function assertSafeExternalUrl(rawUrl) {
+  let parsed;
+  try {
+    parsed = new URL(String(rawUrl || '').trim());
+  } catch {
+    throw new Error('Enter a valid URL starting with https:// or http://');
+  }
+  if (!['https:', 'http:'].includes(parsed.protocol)) {
+    throw new Error('Only http:// or https:// URLs are supported.');
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error('URLs with embedded credentials are not allowed.');
+  }
+  const host = parsed.hostname.toLowerCase().replace(/\.$/, '');
+  if (!host || !host.includes('.') || /^(localhost|.*\.localhost|.*\.local|.*\.internal|.*\.home\.arpa)$/i.test(host)) {
+    throw new Error('Enter a public internet URL (private/local hosts are blocked).');
+  }
+  if (net.isIP(host)) {
+    if (isPrivateOrBlockedIp(host)) throw new Error('Private or loopback IP addresses are not allowed.');
+    return parsed;
+  }
+  let addrs = [];
+  try {
+    addrs = await dns.lookup(host, { all: true });
+  } catch {
+    throw new Error(`Domain "${host}" could not be resolved (DNS lookup failed).`);
+  }
+  if (!addrs.length || addrs.some(a => isPrivateOrBlockedIp(a.address))) {
+    throw new Error('This hostname resolves to a restricted or non-public network address.');
+  }
+  return parsed;
+}
+
+async function fetchWithSafeRedirects(startUrl, opts = {}, maxHops = 3) {
+  let cur = startUrl;
+  for (let hop = 0; hop <= maxHops; hop++) {
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), 5000);
+    try {
+      const res = await fetch(cur, {
+        ...opts,
+        redirect: 'manual',
+        signal: ac.signal
+      });
+      if (res.status >= 300 && res.status < 400) {
+        const loc = res.headers.get('location');
+        if (!loc) return { res, finalUrl: cur };
+        const nextUrl = new URL(loc, cur).href;
+        await assertSafeExternalUrl(nextUrl);
+        cur = nextUrl;
+        continue;
+      }
+      return { res, finalUrl: cur };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  throw new Error('Too many redirects while checking this link.');
+}
+
+app.post('/api/verify-link', async (req, res) => {
+  try {
+    const rawUrl = String(req.body?.url || '').trim();
+    const kind = String(req.body?.kind || 'web').trim().toLowerCase();
+    const parsed = await assertSafeExternalUrl(rawUrl);
+    const host = parsed.hostname.toLowerCase();
+
+    if (host === 'github.com' || host === 'www.github.com') {
+      const segs = parsed.pathname.split('/').filter(Boolean);
+      if (segs.length < 2) {
+        return res.json({
+          ok: true,
+          valid: false,
+          reachable: false,
+          kind: 'github',
+          message: 'Enter a full repository URL like https://github.com/username/repo-name.'
+        });
+      }
+      const owner = segs[0];
+      const repo = segs[1].replace(/\.git$/i, '');
+      const ac = new AbortController();
+      const timer = setTimeout(() => ac.abort(), 5000);
+      try {
+        const ghRes = await fetch(`https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`, {
+          headers: {
+            'Accept': 'application/vnd.github+json',
+            'User-Agent': 'CampusConnectOne-LinkVerifier/1.0'
+          },
+          signal: ac.signal
+        });
+        if (ghRes.ok) {
+          const repoData = await ghRes.json();
+          const detail = [repoData.full_name, repoData.language, repoData.stargazers_count > 0 ? `${repoData.stargazers_count}★` : '']
+            .filter(Boolean).join(' · ');
+          return res.json({
+            ok: true,
+            valid: true,
+            reachable: true,
+            kind: 'github',
+            status: 200,
+            finalUrl: repoData.html_url || parsed.href,
+            meta: { fullName: repoData.full_name, language: repoData.language || '', stars: repoData.stargazers_count || 0 },
+            message: `Verified Public GitHub Repo: ${detail}`
+          });
+        }
+        if (ghRes.status === 404) {
+          return res.json({
+            ok: true,
+            valid: false,
+            reachable: false,
+            kind: 'github',
+            status: 404,
+            message: `GitHub repository "${owner}/${repo}" was not found or is Private. Make it public or check spelling.`
+          });
+        }
+        if (ghRes.status === 403 || ghRes.status === 429) {
+          const { res: webRes, finalUrl } = await fetchWithSafeRedirects(parsed.href, {
+            method: 'HEAD',
+            headers: { 'User-Agent': 'Mozilla/5.0 CampusConnectOne-LinkVerifier/1.0' }
+          });
+          const good = webRes.status >= 200 && webRes.status < 400;
+          return res.json({
+            ok: true,
+            valid: good,
+            reachable: good,
+            kind: 'github',
+            status: webRes.status,
+            finalUrl,
+            message: good ? `GitHub repository reachable (HTTP ${webRes.status}).` : `GitHub link returned HTTP ${webRes.status}.`
+          });
+        }
+      } finally {
+        clearTimeout(timer);
+      }
+    } else if (kind === 'repo') {
+      const { res: rRes, finalUrl } = await fetchWithSafeRedirects(parsed.href, {
+        method: 'HEAD',
+        headers: { 'User-Agent': 'Mozilla/5.0 CampusConnectOne-LinkVerifier/1.0' }
+      });
+      const okStatus = rRes.status >= 200 && rRes.status < 400;
+      return res.json({
+        ok: true,
+        valid: okStatus,
+        reachable: okStatus,
+        kind: 'repo',
+        status: rRes.status,
+        finalUrl,
+        message: okStatus ? `Repository link verified (HTTP ${rRes.status}).` : `Repository URL returned HTTP ${rRes.status}. Check permissions or URL.`
+      });
+    }
+
+    let probe = await fetchWithSafeRedirects(parsed.href, {
+      method: 'HEAD',
+      headers: { 'User-Agent': 'Mozilla/5.0 CampusConnectOne-LinkVerifier/1.0' }
+    });
+    if ([405, 501, 403].includes(probe.res.status)) {
+      probe = await fetchWithSafeRedirects(parsed.href, {
+        method: 'GET',
+        headers: {
+          'User-Agent': 'Mozilla/5.0 CampusConnectOne-LinkVerifier/1.0',
+          'Range': 'bytes=0-1024'
+        }
+      });
+    }
+    const status = probe.res.status;
+    const isOk = (status >= 200 && status < 400);
+    return res.json({
+      ok: true,
+      valid: isOk,
+      reachable: isOk,
+      kind,
+      status,
+      finalUrl: probe.finalUrl,
+      message: isOk
+        ? `Live link verified (${host} · HTTP ${status}).`
+        : `Link returned HTTP ${status} from ${host}. Ensure it is publicly accessible.`
+    });
+  } catch (err) {
+    const msg = err?.name === 'AbortError'
+      ? 'Link verification timed out — server did not respond within 5 seconds.'
+      : (err?.message || 'Could not verify link.');
+    return res.status(400).json({ ok: false, valid: false, reachable: false, message: msg });
   }
 });
 

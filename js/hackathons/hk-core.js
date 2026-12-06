@@ -1211,6 +1211,9 @@ export async function savePrototypeSubmission(h, user, reg, d){
   if(activeReg.status === 'rejected') throw new Error('Prototype submission is unavailable for this registration.');
   const protoCfg = activeH?.submission?.prototype || {};
   if(!protoCfg.open) throw new Error('Prototype submissions are not open right now.');
+  if(protoCfg.startMs > 0 && Date.now() < protoCfg.startMs){
+    throw new Error(`Prototype submissions open on ${fmtDT(protoCfg.startMs)}.`);
+  }
   if(protoCfg.deadlineMs > 0 && Date.now() > protoCfg.deadlineMs){
     throw new Error(`The prototype submission deadline (${fmtDT(protoCfg.deadlineMs)}) has passed.`);
   }
@@ -2421,7 +2424,9 @@ export function regMembersList(reg){
   return out;
 }
 
-function qrPassSig(hid, regId, memberKey, salt = ''){
+const QR_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+function qrPassLegacySig(hid, regId, memberKey, salt = ''){
   const input = `${hid}|${regId}|${memberKey}|${salt}|cco_att_v2`;
   let h1 = 2166136261, h2 = 3735928559;
   for(let i = 0; i < input.length; i++){
@@ -2432,11 +2437,44 @@ function qrPassSig(hid, regId, memberKey, salt = ''){
   return ((h1 >>> 0).toString(36) + (h2 >>> 0).toString(36)).slice(0, 8).toUpperCase();
 }
 
+function qrHolderName(reg, memberKey = 'team'){
+  if(!reg) return '';
+  if(memberKey === 'team'){
+    return String(reg.teamMode === 'solo' ? (reg.name || '') : (reg.teamName || reg.name || '')).trim().toLowerCase();
+  }
+  if(memberKey === 'leader'){
+    return String(reg.name || '').trim().toLowerCase();
+  }
+  const mems = Array.isArray(reg.members) ? reg.members : [];
+  for(let i = 0; i < mems.length; i++){
+    if(memberAttendanceKey(mems[i], i) === memberKey){
+      return String(mems[i]?.name || `Member ${i + 2}`).trim().toLowerCase();
+    }
+  }
+  return String(reg.name || '').trim().toLowerCase();
+}
+
+function qrPassShortCode(hid, regId, memberKey, holderName, salt = ''){
+  const input = `${hid}|${regId}|${memberKey}|${holderName}|${salt}|cco_att_v3`;
+  let h1 = 2166136261, h2 = 3735928559;
+  for(let i = 0; i < input.length; i++){
+    const c = input.charCodeAt(i);
+    h1 ^= c; h1 = Math.imul(h1, 16777619);
+    h2 ^= (c + i * 7); h2 = Math.imul(h2, 2654435761);
+  }
+  const a = h1 >>> 0, b = h2 >>> 0;
+  let out = '';
+  for(let i = 0; i < 4; i++) out += QR_CODE_ALPHABET[(a >>> (i * 5)) & 31];
+  for(let i = 0; i < 4; i++) out += QR_CODE_ALPHABET[(b >>> (i * 5)) & 31];
+  return out;
+}
+
 export function qrPassToken(h, reg, memberKey = 'team'){
   if(!h?.id || !reg?.id) return '';
   const mk = String(memberKey || 'team').replace(/[^a-zA-Z0-9_-]/g, '') || 'team';
-  const sig = qrPassSig(h.id, reg.id, mk, String(reg.createdAtMs || reg.uid || '1'));
-  return `CCO-ATT:${h.id}:${reg.id}:${mk}:${sig}`;
+  const holder = qrHolderName(reg, mk);
+  const salt = String(reg.createdAtMs || reg.uid || '1');
+  return qrPassShortCode(h.id, reg.id, mk, holder, salt);
 }
 
 export function checkInPayload(h, reg, memberKey = 'team'){
@@ -2458,11 +2496,11 @@ export function parseCheckInToken(raw){
       query: s
     };
   }
-  if(s.startsWith('CCO-CHK:')){
-    const parts = s.split(':');
-    return { kind: 'legacy', hid: parts[1] || '', regId: parts[2] || '', memberKey: 'team', sig: '', token: s, query: s };
+  const code = s.toUpperCase();
+  if(/^[A-Z0-9]{6,9}$/.test(code)){
+    return { kind: 'code', hid: '', regId: '', memberKey: 'team', sig: '', token: code, query: code };
   }
-  return { kind: 'search', hid: '', regId: s, memberKey: 'team', sig: '', token: '', query: s };
+  return { kind: 'invalid', hid: '', regId: '', memberKey: '', sig: '', token: '', query: s };
 }
 
 export function isMemberCheckedIn(reg, memberKey){
@@ -2581,48 +2619,66 @@ export async function recordMemberCheckIn(h, reg, actor, { memberKey = 'team', m
 
 export async function verifyAndCheckInPass(h, regs, actor, rawInput, { targetMemberKey = '' } = {}){
   const parsed = parseCheckInToken(rawInput);
-  if(parsed.kind === 'empty') throw new Error('Scan a QR pass or enter a pass token / team code.');
-  if(parsed.hid && parsed.hid !== h.id){
+  if(parsed.kind === 'empty') throw new Error('Scan a QR pass or enter the exact 8-character QR Pass code.');
+  if(parsed.hid && parsed.hid !== h?.id){
     const err = new Error('Wrong hackathon QR pass — this QR belongs to a different event.');
     err.code = 'WRONG_HACKATHON';
     throw err;
   }
 
   let match = null;
-  if(parsed.regId){
-    match = regs.find(r => r.id === parsed.regId);
-  }
-  if(!match && parsed.kind === 'search'){
-    const needle = parsed.query.toLowerCase();
-    match = regs.find(r =>
-      (r.teamCode || '').toLowerCase() === needle
-      || (r.email || '').toLowerCase() === needle
-      || (r.members || []).some(m => (m.email || '').toLowerCase() === needle)
-    );
-  }
-  if(!match){
-    const err = new Error(`No registered participant/team found for "${parsed.query}".`);
-    err.code = 'NOT_FOUND';
-    throw err;
-  }
+  let matchedKey = '';
+  let matchedToken = '';
 
   if(parsed.kind === 'att'){
-    const expected = qrPassToken(h, match, parsed.memberKey || 'team');
-    if(expected !== parsed.token){
-      const err = new Error('Invalid or tampered QR pass signature.');
-      err.code = 'INVALID_TOKEN';
+    const candidate = regs.find(r => r.id === parsed.regId);
+    if(!candidate){
+      const err = new Error('This QR pass does not match any active registration for this hackathon.');
+      err.code = 'NOT_FOUND';
       throw err;
+    }
+    const mk = String(parsed.memberKey || 'team').replace(/[^a-zA-Z0-9_-]/g, '') || 'team';
+    const expectedSig = qrPassLegacySig(h.id, candidate.id, mk, String(candidate.createdAtMs || candidate.uid || '1'));
+    if(!parsed.sig || parsed.sig.toUpperCase() !== expectedSig){
+      const err = new Error('Invalid or forged QR pass for this hackathon.');
+      err.code = 'INVALID_PASS';
+      throw err;
+    }
+    match = candidate;
+    matchedKey = mk;
+    matchedToken = parsed.token;
+  } else if(parsed.kind === 'code'){
+    for(const r of regs){
+      if(!r || !r.id) continue;
+      const scopes = ['team', ...regMembersList(r).map(m => m.key)];
+      for(const sk of scopes){
+        if(qrPassToken(h, r, sk) === parsed.token){
+          match = r;
+          matchedKey = sk;
+          matchedToken = parsed.token;
+          break;
+        }
+      }
+      if(match) break;
     }
   }
 
-  const mKey = parsed.kind === 'att'
-    ? (parsed.memberKey || 'team')
-    : (targetMemberKey || 'team');
+  if(!match){
+    const err = new Error('Invalid QR Pass code for this hackathon. Enter the exact 8-character pass code or scan an official QR pass.');
+    err.code = 'INVALID_PASS';
+    throw err;
+  }
+  if(match.status === 'rejected'){
+    const err = new Error('This registration is not active for venue check-in.');
+    err.code = 'NOT_ACTIVE';
+    throw err;
+  }
 
+  const finalMemberKey = matchedKey || targetMemberKey || 'team';
   return recordMemberCheckIn(h, match, actor, {
-    memberKey: mKey,
-    method: parsed.kind === 'search' ? 'manual' : 'qr',
-    token: parsed.token || ''
+    memberKey: finalMemberKey,
+    method: 'qr',
+    token: matchedToken
   });
 }
 
@@ -3023,4 +3079,162 @@ export async function fetchPublicGallery(hid){
     ));
     return mapDocs(snap).sort((a, b) => (Number(b.score) || 0) - (Number(a.score) || 0) || (b.updatedAtMs || 0) - (a.updatedAtMs || 0));
   } catch { return []; }
+}
+
+/* ---------------- Real-Time Link Verification ---------------- */
+export async function verifyProjectLink(rawUrl, kind = 'web'){
+  const url = String(rawUrl || '').trim();
+  if(!url) return { ok: false, valid: false, reachable: false, message: 'Enter a URL first.' };
+  if(!isUrl(url)) return { ok: false, valid: false, reachable: false, message: 'URL must start with https:// or http://' };
+  if(kind === 'repo' || kind === 'github'){
+    try {
+      const u = new URL(url);
+      const host = u.hostname.toLowerCase();
+      if(host === 'github.com' || host === 'www.github.com'){
+        const segs = u.pathname.split('/').filter(Boolean);
+        if(segs.length < 2){
+          return { ok: true, valid: false, reachable: false, kind: 'github', message: 'Use a full repository URL like https://github.com/owner/repo-name.' };
+        }
+      }
+    } catch {
+      return { ok: false, valid: false, reachable: false, message: 'Invalid repository URL format.' };
+    }
+  }
+
+  try {
+    const res = await fetch('/api/verify-link', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url, kind })
+    });
+    const data = await res.json().catch(() => null);
+    if(data && typeof data === 'object' && ('valid' in data || 'message' in data)){
+      return data;
+    }
+  } catch {}
+
+  try {
+    const u = new URL(url);
+    const host = u.hostname.toLowerCase();
+    if(host === 'github.com' || host === 'www.github.com'){
+      const segs = u.pathname.split('/').filter(Boolean);
+      if(segs.length >= 2){
+        const owner = segs[0], repo = segs[1].replace(/\.git$/i, '');
+        const gh = await fetch(`https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`);
+        if(gh.ok){
+          const j = await gh.json();
+          return { ok: true, valid: true, reachable: true, kind: 'github', message: `Verified Public GitHub Repo: ${j.full_name}` };
+        }
+        if(gh.status === 404){
+          return { ok: true, valid: false, reachable: false, kind: 'github', message: `GitHub repository "${owner}/${repo}" was not found or is Private.` };
+        }
+      }
+    }
+  } catch {}
+
+  return { ok: false, valid: false, reachable: false, message: 'Live reachability check unavailable right now.' };
+}
+
+/* ---------------- Round Schedule & Final-Round Resolution ---------------- */
+export function getJudgeRoundTiming(h){
+  const rounds = roundsOf(h);
+  const subCfg = normalizeSubmissionConfig(h?.submission);
+  const protoCfg = subCfg.prototype && typeof subCfg.prototype === 'object' ? subCfg.prototype : {};
+  const logi = subCfg.logistics && typeof subCfg.logistics === 'object' ? subCfg.logistics : {};
+  const now = Date.now();
+  const isProtoRe = /proto|build|offline|final|demo|pitch|hack|develop/i;
+
+  let targetRound = null;
+  let roundIndex = -1;
+  if(protoCfg.open || protoCfg.deadlineMs){
+    const idx = rounds.findIndex(r => isProtoRe.test(String(r.name || '')));
+    if(idx >= 0){
+      roundIndex = idx;
+      targetRound = rounds[idx];
+    } else if(rounds.length){
+      roundIndex = rounds.length - 1;
+      targetRound = rounds[roundIndex];
+    }
+  } else {
+    const revIdx = rounds.findIndex(r => /judg|eval|review|sub|pitch|final|proto/i.test(String(r.name || '')));
+    if(revIdx >= 0){
+      roundIndex = revIdx;
+      targetRound = rounds[revIdx];
+    } else if(rounds.length){
+      const activeIdx = rounds.findIndex(r => (!r.startMs || now >= toMs(r.startMs)) && (!r.endMs || now <= toMs(r.endMs)));
+      roundIndex = activeIdx >= 0 ? activeIdx : (rounds.length > 1 ? 1 : 0);
+      targetRound = rounds[roundIndex];
+    }
+  }
+
+  const startMs = toMs(protoCfg.startMs || targetRound?.startMs || logi.reportingTime || h?.startMs || 0);
+  const endMs = toMs(protoCfg.deadlineMs || targetRound?.endMs || h?.endMs || 0);
+  const roundName = String(
+    (protoCfg.open && (protoCfg.title || targetRound?.name))
+    || targetRound?.name
+    || (protoCfg.open ? 'Prototype Development Round' : 'Project Evaluation')
+  ).trim();
+
+  const status = (startMs && now < startMs)
+    ? 'upcoming'
+    : (endMs && now > endMs)
+      ? 'ended'
+      : 'live';
+
+  return { roundName, roundIndex, startMs, endMs, status, isPrototype: !!protoCfg.open };
+}
+
+export function getHackathonStagePlan(h, meta = null, subs = []){
+  const rounds = roundsOf(h);
+  const subCfg = normalizeSubmissionConfig(h?.submission);
+  const protoCfg = subCfg.prototype && typeof subCfg.prototype === 'object' ? subCfg.prototype : {};
+  const logi = subCfg.logistics && typeof subCfg.logistics === 'object' ? subCfg.logistics : {};
+  const hasProtoInSubs = Array.isArray(subs) && subs.some(s => !!getPrototypeSubmission(s));
+  const hasProtoInRounds = rounds.some(r => /proto|develop|offline|final\s*build|hackathon\s*round/i.test(String(r.name || '')));
+
+  const hasSubs = subCfg.open !== false || (Array.isArray(subs) && subs.length > 0) || rounds.some(r => /sub|idea|ppt|project|review/i.test(String(r.name || '')));
+  const hasTest = !!meta || rounds.some(r => /test|quiz|screen|mcq|aptitude|assessment/i.test(String(r.name || '')));
+  const hasProto = !!(protoCfg.open || protoCfg.deadlineMs || protoCfg.title || hasProtoInSubs || hasProtoInRounds || (logi && logi.mode) || rounds.length >= 3);
+
+  const ordered = [];
+  const pushUnique = key => { if(!ordered.includes(key)) ordered.push(key); };
+
+  rounds.forEach((r, idx) => {
+    const nm = String(r.name || '').toLowerCase();
+    if(/test|quiz|screen|mcq|aptitude|assessment/.test(nm)) pushUnique('test');
+    else if(/proto|develop|offline|demo|finale|final\s*build/.test(nm)) pushUnique('proto');
+    else if(/sub|idea|ppt|project|review/.test(nm)) pushUnique('subs');
+    else if(idx === 0 && hasSubs) pushUnique('subs');
+    else if(idx === 1 && hasTest) pushUnique('test');
+    else if(idx >= 2 && hasProto) pushUnique('proto');
+  });
+
+  if(hasSubs) pushUnique('subs');
+  if(hasTest) pushUnique('test');
+  if(hasProto) pushUnique('proto');
+
+  const lastRoundKey = ordered[ordered.length - 1] || (hasProto ? 'proto' : hasSubs ? 'subs' : 'test');
+  const finalCriteria = (hasProto && lastRoundKey === 'proto')
+    ? 'proto'
+    : lastRoundKey === 'test'
+      ? 'test'
+      : (hasSubs && hasTest && ordered.includes('subs') && ordered.includes('test'))
+        ? 'combined'
+        : 'project';
+
+  const finalRoundLabel = lastRoundKey === 'proto'
+    ? (protoCfg.title || 'Prototype Development Round')
+    : lastRoundKey === 'test'
+      ? (meta?.title || 'Screening Test Round')
+      : (hasTest && hasSubs ? 'Combined Project + Test' : 'Project Submission Round');
+
+  return {
+    roundKeys: ordered,
+    hasSubs,
+    hasTest,
+    hasProto,
+    lastRoundKey,
+    finalCriteria,
+    finalRoundLabel
+  };
 }

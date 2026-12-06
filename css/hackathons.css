@@ -2051,4 +2051,48 @@ i[data-lucide]>svg{width:100%;height:100%;display:block}
 .hk-card-h .hk-card-body{padding:16px;display:flex;flex-direction:column;gap:8px;flex:1}
 @media(max-width:640px){.hk-card-h{flex-direction:column}.hk-card-h .hk-card-media{width:100%;aspect-ratio:16/9}}
 
+/* ---------- Judges Round Pin Banner ---------- */
+.hk-judge-round-pin{position:sticky;top:calc(var(--hk-head,60px) + 6px);z-index:25;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:10px 0 14px;padding:11px 16px;border-radius:15px;background:var(--hk-surface);border:1.5px solid var(--hk-line);box-shadow:var(--hk-shadow-sm)}
+.hk-judge-round-pin.live{border-color:color-mix(in srgb,var(--hk-p) 45%,var(--hk-line));background:linear-gradient(120deg,color-mix(in srgb,var(--hk-p) 10%,var(--hk-surface)),var(--hk-surface))}
+.hk-judge-round-pin.upcoming{border-color:color-mix(in srgb,var(--hk-gold) 45%,var(--hk-line));background:linear-gradient(120deg,color-mix(in srgb,var(--hk-gold2) 10%,var(--hk-surface)),var(--hk-surface))}
+.hk-judge-round-pin.ended{border-color:color-mix(in srgb,var(--hk-line) 90%,transparent);opacity:.92}
+.hk-judge-round-pin .jrp-left{display:flex;align-items:center;gap:10px;min-width:0;flex:1}
+.hk-judge-round-pin .jrp-left b{display:block;font-size:.94rem;line-height:1.25}
+.hk-judge-round-pin .jrp-left small{display:block;font-size:.76rem;color:var(--hk-muted);margin-top:2px}
+.hk-judge-round-pin .jrp-cd{display:inline-flex;align-items:center;gap:7px;padding:6px 12px;border-radius:10px;background:var(--hk-surface2);border:1px solid var(--hk-line);font-family:var(--hk-mono);font-size:.82rem;font-weight:700;font-variant-numeric:tabular-nums}
+.hk-judge-round-pin.live .jrp-cd{color:var(--hk-p);border-color:color-mix(in srgb,var(--hk-p) 42%,var(--hk-line))}
+.hk-judge-round-pin.upcoming .jrp-cd{color:var(--hk-gold);border-color:color-mix(in srgb,var(--hk-gold) 42%,var(--hk-line))}
+@keyframes hkPulseDot{0%,100%{transform:scale(1);opacity:1}50%{transform:scale(1.35);opacity:.55}}
+.hk-judge-round-pin .live-dot{width:8px;height:8px;border-radius:50%;background:var(--hk-p);display:inline-block;animation:hkPulseDot 1.6s ease-in-out infinite}
+
+/* ---------- Host Manage Left Sidebar & Rubric Headers ---------- */
+.hk-side-back{background:color-mix(in srgb,var(--hk-p) 10%,var(--hk-surface2))!important;border:1px solid color-mix(in srgb,var(--hk-p) 32%,var(--hk-line))!important;color:var(--hk-p)!important;font-weight:700!important;margin-bottom:6px}
+.hk-side-back:hover{background:color-mix(in srgb,var(--hk-p) 18%,var(--hk-surface2))!important}
+.hk-side-meta{padding:8px 10px;border-radius:12px;background:var(--hk-surface2);border:1px solid var(--hk-line);margin-bottom:8px;display:grid;gap:4px}
+.hk-side-meta b{font-size:.82rem;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hk-app.collapsed .hk-side-meta{display:none}
+
+.hk-rubric-hdr{display:grid;grid-template-columns:1fr 90px 90px 34px;gap:8px;padding:0 12px 4px;font-size:.72rem;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--hk-muted)}
+@media (max-width:640px){.hk-rubric-hdr{display:none}}
+
+/* ---------- Horizontal Prototype Cards & Real-Time Link Verification ---------- */
+.hk-proto-hlist{display:grid;gap:12px}
+.hk-proto-hcard{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(240px,.85fr) auto;gap:14px;align-items:start;padding:15px 16px;border-radius:16px;background:var(--hk-surface);border:1px solid var(--hk-line);box-shadow:var(--hk-shadow-sm)}
+.hk-proto-hleft{min-width:0;display:grid;gap:6px}
+.hk-proto-hmid{min-width:0;display:grid;gap:6px;padding:10px 12px;border-radius:12px;background:var(--hk-surface2);border:1px solid var(--hk-line)}
+.hk-proto-hacts{display:flex;flex-direction:column;gap:8px;align-items:stretch}
+.hk-judge-note{font-size:.76rem;color:var(--hk-muted);padding:4px 8px;border-left:2.5px solid var(--hk-p);background:var(--hk-surface);border-radius:0 8px 8px 0;margin-top:3px;line-height:1.4}
+@media (max-width:960px){
+  .hk-proto-hcard{grid-template-columns:1fr}
+  .hk-proto-hacts{flex-direction:row;flex-wrap:wrap}
+}
+
+.hk-verify-row{display:flex;gap:8px;align-items:center}
+.hk-verify-row .hk-input{flex:1;min-width:0}
+.hk-verify-stat{display:flex;align-items:center;gap:6px;margin-top:5px;font-size:.76rem;line-height:1.35;padding:5px 9px;border-radius:9px}
+.hk-verify-stat.ok{background:color-mix(in srgb,var(--hk-p) 12%,var(--hk-surface));color:var(--hk-p);border:1px solid color-mix(in srgb,var(--hk-p) 35%,var(--hk-line))}
+.hk-verify-stat.bad{background:color-mix(in srgb,var(--hk-bad) 10%,var(--hk-surface));color:var(--hk-bad);border:1px solid color-mix(in srgb,var(--hk-bad) 35%,var(--hk-line))}
+.hk-verify-stat.wait{background:var(--hk-surface2);color:var(--hk-muted);border:1px solid var(--hk-line)}
+
+
 

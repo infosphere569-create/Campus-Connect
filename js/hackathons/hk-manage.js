@@ -55,34 +55,48 @@ export async function manage(cx, id){
     phone: ownerProfile?.orgPhone || S.hk?.orgPhone || h.contactPhone || h.organiser?.phone || ''
   };
   const subOf = uid => subs.find(x => x.uid === uid), attOf = uid => atts.find(x => x.uid === uid), regOf = uid => regs.find(x => x.uid === uid);
+  const protoCountOf = () => subs.filter(s => !!extractProto(s)).length;
   let subWeight = '50_50'; // '50_50' | '30_70' | '70_30'
   const evalMetrics = uid => {
     const att = attOf(uid), sub = subOf(uid);
+    const proto = extractProto(sub);
+    const subJudgeArr = sub ? judgeScores.filter(js => js.subId === sub.id) : [];
+    const judgeAvg = subJudgeArr.length
+      ? Math.round(subJudgeArr.reduce((sum, x) => sum + Number(x.weightedScore || 0), 0) / subJudgeArr.length)
+      : null;
     const testScore = att?.submittedAtMs ? Number(att.score ?? 0) : null;
     const testTotal = att?.total ?? meta?.total ?? 0;
     const testPct = testScore != null && testTotal > 0 ? Math.round((testScore / testTotal) * 100) : null;
     const subScore = sub?.score != null ? Number(sub.score) : null;
+    const protoScore = proto ? (judgeAvg ?? subScore) : (judgeAvg ?? subScore);
     const [wtT, wtP] = subWeight === '70_30' ? [0.7, 0.3] : subWeight === '30_70' ? [0.3, 0.7] : [0.5, 0.5];
     let combined = -1;
     if(subScore != null && testPct != null) combined = Math.round((testPct * wtT) + (subScore * wtP));
     else if(subScore != null) combined = subScore;
     else if(testPct != null) combined = testPct;
-    return { att, sub, testScore, testTotal, testPct, subScore, combined };
+    return { att, sub, proto, judgeArr: subJudgeArr, judgeAvg, protoScore, testScore, testTotal, testPct, subScore, combined };
   };
   const sel = new Set();
   const subSel = new Set(), testSel = new Set();
-  const initT = ['review', 'subs'].includes(cx.initialTab) ? 'subs' : (['regs', 'mail', 'test', 'next', 'certs', 'qa', 'judges', 'volunteers'].includes(cx.initialTab) ? cx.initialTab : 'regs');
+  const stagePlanInit = C.getHackathonStagePlan(h, meta, subs);
+  const VALID_TABS = ['overview', 'regs', 'subs', 'test', 'proto', 'winners', 'mail', 'certs', 'qa', 'judges', 'volunteers'];
+  const mappedTab = ['review', 'subs'].includes(cx.initialTab)
+    ? 'subs'
+    : (cx.initialTab === 'next' ? 'proto' : cx.initialTab);
+  const initT = VALID_TABS.includes(mappedTab) ? mappedTab : 'overview';
   let tab = initT, q = '', fs = '', fr = '', fa = '', regSort = 'recent';
   let subsView = 'leaderboard', subRankBy = 'combined';
   let subQ = '', subFilter = 'all', subSort = 'score_desc', topSubN = 5, subCut = 75;
   let testQ = '', testFilter = 'attempted', testSort = 'score_desc', topTestN = 5, testCut = 60;
-  let winCriteria = 'combined', winPool = 'qualified', winTopN = 3, winMailMode = 'email';
+  let protoQ = '', protoFilt = 'all';
+  let winCriteria = stagePlanInit.finalCriteria || 'combined', winPool = 'qualified', winTopN = 3, winMailMode = 'email';
   let certMode = 'winners', certPartScope = 'all', certDateLabel = HC.defaultEventDateLabel(h);
   let certFilter = 'all', certSearch = '', certPartQ = '', editingSig = false;
   let qaReplyOpenId = '';
   let judgeNameDraft = '', judgeEmailDraft = '';
   let volNameDraft = '', volEmailDraft = '', volSearch = '';
   let rubricDraft = C.normalizeRubric(h.rubric).map(x => ({ ...x }));
+  let winCountdownTimer = null;
   const certWinSel = new Set(), certPartSel = new Set(), certRankOverrides = new Map();
   let certWinInit = false;
   const ph = C.phase(h), roundName = i => rounds[i]?.name || (rounds.length ? 'Completed' : '—');
@@ -448,7 +462,7 @@ export async function manage(cx, id){
     const roundProgressCard = qualified.length ? `<div class="hk-winners-box">
       <div class="wb-head">
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span class="hk-win-ic"><i data-lucide="sparkles"></i></span><div><b>Shortlisted for Next Round (${qualified.length})</b><div class="hk-xs hk-muted">${shortlistedCount} Shortlisted · ${finalists.length} Round 2 Finalists${winRevCfg.announced && (winRevCfg.winners || []).length ? ` · ${winRevCfg.winners.length} Official Winners announced` : ' · Official Winners are selected after Round 2'}</div></div></div>
-        <button type="button" class="hk-btn sm primary" data-tab="next"><i data-lucide="rocket"></i>Round 2 Prototype &amp; Winners</button>
+        <button type="button" class="hk-btn sm primary" data-tab="proto"><i data-lucide="rocket"></i>Prototype Dev Round</button>
       </div>
     </div>` : '';
 
@@ -885,32 +899,386 @@ export async function manage(cx, id){
     </div>`;
   };
 
-  /* ---------- Next Step & Winners Studio Tab (Round 2 Prototype, Logistics, Two-Round Official Winner Selection) ---------- */
-  const nextTab = () => {
+  /* ---------- Overview Tab (Host KPIs, Export, Reg Toggle & Stage Launcher) ---------- */
+  const overviewTab = () => {
+    const closed = !!h.registrationClosed;
+    const mailed = regs.filter(r => M.isMailSent(r, null, localMail)).length;
+    const checkedCnt = regs.filter(r => r.attendanceStatus === 'checked_in').length;
+    const shortlistedCount = regs.filter(r => ['shortlisted', 'selected'].includes(r.status)).length;
+    const stagePlan = C.getHackathonStagePlan(h, meta, subs);
+    const subCfg = C.normalizeSubmissionConfig(h.submission);
+    const protoCfg = subCfg.prototype && typeof subCfg.prototype === 'object' ? subCfg.prototype : {};
+    const winCfg = subCfg.winnerReveal && typeof subCfg.winnerReveal === 'object' ? subCfg.winnerReveal : {};
+    const protoDoneCnt = protoCountOf();
+
+    return `<div class="hk-stack">
+      <div class="hk-page-h">
+        <div>
+          <span class="hk-eyebrow" style="color:var(--hk-gold)">Hackathon Overview</span>
+          <h1>${esc(h.title)}</h1>
+          <p>${statusBadge(h.status)} <span class="hk-chip ${ph.tone}">${esc(ph.label)}</span></p>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          ${cx.viewHref ? `<a class="hk-btn" href="${esc(cx.viewHref)}"><i data-lucide="eye"></i>View page</a>` : `<a class="hk-btn" href="#/h/${h.id}"><i data-lucide="eye"></i>View page</a>`}
+          <button type="button" class="hk-btn" data-announce><i data-lucide="megaphone"></i>Announce</button>
+          <button type="button" class="hk-btn" data-csv><i data-lucide="file-spreadsheet"></i>CSV</button>
+          <button type="button" class="hk-btn primary" data-pdf><i data-lucide="file-down"></i>PDF</button>
+        </div>
+      </div>
+
+      <div class="hk-kpis">
+        <div class="hk-kpi"><div class="ki"><i data-lucide="users"></i></div><strong>${regs.length}</strong><span>Registrations${h.maxParticipants ? ` / ${h.maxParticipants}` : ''}${checkedCnt ? ` · ${checkedCnt} checked in` : ''}</span></div>
+        <div class="hk-kpi g"><div class="ki"><i data-lucide="user-check"></i></div><strong>${shortlistedCount}</strong><span>Shortlisted / finalists</span></div>
+        <div class="hk-kpi c"><div class="ki"><i data-lucide="lightbulb"></i></div><strong>${subs.length}</strong><span>Projects (${protoDoneCnt} prototype${protoDoneCnt === 1 ? '' : 's'})</span></div>
+        <div class="hk-kpi s"><div class="ki"><i data-lucide="mail-check"></i></div><strong>${mailed}</strong><span>Teams emailed</span></div>
+      </div>
+
+      <div class="hk-card-s" style="display:flex;gap:14px;align-items:center;flex-wrap:wrap;justify-content:space-between">
+        <div>
+          <b>Registration is ${closed ? 'closed' : 'open'}</b>
+          <div class="hk-sm hk-muted">${h.regDeadlineMs ? 'Deadline ' + C.fmtDT(h.regDeadlineMs) + '. ' : ''}Automatic emails are <b>${h.autoEmail === false ? 'off' : 'on'}</b>.</div>
+        </div>
+        <button type="button" class="hk-btn sm ${closed ? 'primary' : ''}" data-toggle>${closed ? 'Reopen registration' : 'End registration now'}</button>
+      </div>
+
+      <div class="hk-card-s hk-stack">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+          <div>
+            <b>Configured Competition Flow</b>
+            <div class="hk-xs hk-muted">Manage stages sequentially from the left sidebar. Final round for winners: <b>${esc(stagePlan.finalRoundLabel)}</b>.</div>
+          </div>
+          <span class="hk-chip">${stagePlan.roundKeys.length} Active Round${stagePlan.roundKeys.length === 1 ? '' : 's'}</span>
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px">
+          <div class="hk-card-s" style="padding:12px;display:grid;gap:6px;background:var(--hk-surface2)">
+            <b class="hk-sm"><i data-lucide="users" style="width:15px;height:15px;vertical-align:-2px;color:var(--hk-p)"></i> 1. Registrations</b>
+            <span class="hk-xs hk-muted">${regs.length} team${regs.length === 1 ? '' : 's'} · ${checkedCnt} checked in</span>
+            <button type="button" class="hk-btn sm" data-tab="regs">Manage Registrations</button>
+          </div>
+          ${stagePlan.roundKeys.includes('subs') ? `<div class="hk-card-s" style="padding:12px;display:grid;gap:6px;background:var(--hk-surface2)">
+            <b class="hk-sm"><i data-lucide="lightbulb" style="width:15px;height:15px;vertical-align:-2px;color:var(--hk-p)"></i> Project Review</b>
+            <span class="hk-xs hk-muted">${subs.length} project${subs.length === 1 ? '' : 's'} submitted</span>
+            <button type="button" class="hk-btn sm" data-tab="subs">Open Review Board</button>
+          </div>` : ''}
+          <div class="hk-card-s" style="padding:12px;display:grid;gap:6px;background:var(--hk-surface2)">
+            <b class="hk-sm"><i data-lucide="clipboard-check" style="width:15px;height:15px;vertical-align:-2px;color:var(--hk-p)"></i> Screening Test</b>
+            <span class="hk-xs hk-muted">${meta ? `${atts.filter(a => a.submittedAtMs).length} attempted · ${meta.count} Qs` : 'Not set up yet'}</span>
+            ${meta ? `<button type="button" class="hk-btn sm" data-tab="test">Open Test Scores</button>` : `<button type="button" class="hk-btn sm primary" data-test>Create Test Round</button>`}
+          </div>
+          <div class="hk-card-s" style="padding:12px;display:grid;gap:6px;background:var(--hk-surface2)">
+            <b class="hk-sm"><i data-lucide="rocket" style="width:15px;height:15px;vertical-align:-2px;color:var(--hk-gold)"></i> Prototype Development</b>
+            <span class="hk-xs hk-muted">${protoCfg.open ? `Open · ${protoDoneCnt} received` : (protoDoneCnt ? `${protoDoneCnt} received` : 'Closed / Not open yet')}</span>
+            <button type="button" class="hk-btn sm" data-tab="proto">${stagePlan.hasProto ? 'Open Prototype Round' : 'Enable Prototype Round'}</button>
+          </div>
+          <div class="hk-card-s" style="padding:12px;display:grid;gap:6px;background:var(--hk-surface2)">
+            <b class="hk-sm"><i data-lucide="trophy" style="width:15px;height:15px;vertical-align:-2px;color:var(--hk-gold)"></i> Winners &amp; Podium</b>
+            <span class="hk-xs hk-muted">${winCfg.announced && (winCfg.winners || []).length ? `${winCfg.winners.length} official winners announced` : 'Decide & reveal after final round'}</span>
+            <button type="button" class="hk-btn sm gold" data-tab="winners">Open Winners</button>
+          </div>
+        </div>
+      </div>
+    </div>`;
+  };
+
+  /* ---------- Prototype Development Round Tab (Config, Mandatory Fields, Offline Logistics, Horizontal Cards with Judge Feedback) ---------- */
+  const protoTab = () => {
     const subCfg = C.normalizeSubmissionConfig(h.submission);
     const protoCfg = subCfg.prototype && typeof subCfg.prototype === 'object' ? subCfg.prototype : {};
     const logi = subCfg.logistics && typeof subCfg.logistics === 'object' ? subCfg.logistics : {};
+    const qualifiedRegs = regs.filter(r => ['shortlisted', 'selected'].includes(r.status));
+    const finalists = regs.filter(r => r.status === 'selected');
+    const now = Date.now();
+    const repMs = C.toMs(logi.reportingTime);
+    const logiStarted = !!(repMs > 0 && now >= repMs);
+    const hasLogi = !!(logi && logi.mode);
+
+    const allProtoSubs = subs
+      .map(s => {
+        const em = evalMetrics(s.uid);
+        return { s, r: regOf(s.uid), proto: em.proto, em };
+      })
+      .filter(x => !!x.proto);
+
+    const pqLower = protoQ.trim().toLowerCase();
+    const filteredProtoSubs = allProtoSubs.filter(x => {
+      if(protoFilt === 'finalists' && x.r?.status !== 'selected') return false;
+      if(protoFilt === 'judged' && !x.em.judgeArr.length) return false;
+      if(protoFilt === 'unscored' && (x.s.score != null || x.em.judgeArr.length > 0)) return false;
+      if(pqLower){
+        const hay = [
+          x.proto?.title,
+          x.proto?.details,
+          x.s?.teamName,
+          x.s?.leaderName,
+          x.r?.teamName,
+          x.r?.name,
+          x.r?.email,
+          x.r?.college
+        ].join(' ').toLowerCase();
+        if(!hay.includes(pqLower)) return false;
+      }
+      return true;
+    }).sort((a, b) => ((b.em.protoScore ?? -1) - (a.em.protoScore ?? -1)) || ((b.proto?.submittedAtMs || 0) - (a.proto?.submittedAtMs || 0)));
+
+    return `<div class="hk-stack">
+      <div class="hk-card-s hk-rev-banner">
+        <div>
+          <span class="hk-eyebrow" style="color:var(--hk-p)">Prototype Development Round</span>
+          <h2 style="font-size:1.25rem;margin-top:2px">Prototype Builds, Offline Logistics &amp; Judge Scores</h2>
+          <p class="hk-sm hk-muted" style="margin-top:2px">Configure mandatory repository/live link fields, post offline reporting details (auto-hides on participants' view once started), and review prototype cards with judge notes.</p>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <span class="hk-chip ${protoCfg.open ? '' : 'neutral'}">Form: ${protoCfg.open ? 'Open' : 'Closed'}</span>
+          <span class="hk-chip ${allProtoSubs.length ? 'sky' : 'neutral'}">Prototypes: ${allProtoSubs.length}</span>
+          <span class="hk-chip ${finalists.length ? 'gold' : 'neutral'}">Finalists: ${finalists.length}</span>
+          ${judgeScores.length ? `<button type="button" class="hk-btn sm gold" data-applyjudge><i data-lucide="sparkles"></i>Apply Judge Scores</button>` : ''}
+        </div>
+      </div>
+
+      <!-- 1. Prototype Submission Form Configuration -->
+      <section class="hk-card-s hk-stack">
+        <div class="hk-sub-head">
+          <div class="dh" style="margin-bottom:0">
+            <i data-lucide="rocket"></i>
+            <div>
+              <h3>1. Prototype Form &amp; Schedule Settings</h3>
+              <div class="hk-xs hk-muted">Control round timing, visible link fields, and which links are mandatory (with live verification).</div>
+            </div>
+          </div>
+          <span class="hk-chip">${allProtoSubs.length} Received</span>
+        </div>
+        <form id="protoCfgForm" class="hk-form">
+          <div class="hk-grid2" style="grid-template-columns:repeat(auto-fit,minmax(175px,1fr))">
+            <div class="hk-field"><label>Prototype Round Status</label>
+              <select class="hk-select" name="open">
+                <option value="1" ${protoCfg.open ? 'selected' : ''}>Open (Active for Teams)</option>
+                <option value="0" ${!protoCfg.open ? 'selected' : ''}>Closed / Hidden</option>
+              </select>
+            </div>
+            <div class="hk-field"><label>Who Can Submit?</label>
+              <select class="hk-select" name="audience">
+                <option value="shortlisted" ${protoCfg.audience !== 'all' ? 'selected' : ''}>Shortlisted &amp; Finalists (${qualifiedRegs.length})</option>
+                <option value="all" ${protoCfg.audience === 'all' ? 'selected' : ''}>All Non-Rejected Teams</option>
+              </select>
+            </div>
+            <div class="hk-field"><label>Round Start Time <small>optional</small></label>
+              <input class="hk-input" type="datetime-local" name="start" value="${C.toLocalInput(protoCfg.startMs)}">
+            </div>
+            <div class="hk-field"><label>Submission Deadline</label>
+              <input class="hk-input" type="datetime-local" name="deadline" value="${C.toLocalInput(protoCfg.deadlineMs)}">
+            </div>
+            <div class="hk-field"><label>Result Reveal Time <small>optional</small></label>
+              <input class="hk-input" type="datetime-local" name="resultRevealAt" value="${C.toLocalInput(protoCfg.resultRevealMs)}">
+            </div>
+          </div>
+
+          <div class="hk-field"><label>Round Title</label>
+            <input class="hk-input" name="title" maxlength="90" value="${esc(protoCfg.title || 'Prototype Development Round')}" placeholder="e.g. Prototype Development Round">
+          </div>
+
+          <div class="hk-field">
+            <label>Requested Fields &amp; Mandatory Rules <small>tick Mandatory to require that link</small></label>
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;padding:12px;border-radius:12px;border:1.5px solid var(--hk-line);background:var(--hk-surface2)">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+                <label class="hk-check"><input type="checkbox" name="askRepo" ${protoCfg.askRepo !== false ? 'checked' : ''}><span>GitHub Repo</span></label>
+                <label class="hk-check hk-xs"><input type="checkbox" name="reqRepo" ${protoCfg.reqRepo ? 'checked' : ''}><span>Mandatory</span></label>
+              </div>
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+                <label class="hk-check"><input type="checkbox" name="askDemo" ${protoCfg.askDemo !== false ? 'checked' : ''}><span>Live Prototype URL</span></label>
+                <label class="hk-check hk-xs"><input type="checkbox" name="reqDemo" ${protoCfg.reqDemo ? 'checked' : ''}><span>Mandatory</span></label>
+              </div>
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+                <label class="hk-check"><input type="checkbox" name="askVideo" ${protoCfg.askVideo ? 'checked' : ''}><span>Demo Video</span></label>
+                <label class="hk-check hk-xs"><input type="checkbox" name="reqVideo" ${protoCfg.reqVideo ? 'checked' : ''}><span>Mandatory</span></label>
+              </div>
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+                <label class="hk-check"><input type="checkbox" name="askExtra" ${protoCfg.askExtra ? 'checked' : ''}><span>Figma / Extra Docs</span></label>
+                <label class="hk-check hk-xs"><input type="checkbox" name="reqExtra" ${protoCfg.reqExtra ? 'checked' : ''}><span>Mandatory</span></label>
+              </div>
+            </div>
+          </div>
+
+          <div class="hk-field"><label>Build Instructions &amp; Rules</label>
+            <textarea class="hk-textarea" name="instructions" style="min-height:76px" maxlength="800" placeholder="e.g. Deploy your working prototype link, push full code to a public GitHub repo, and verify your links before submitting.">${esc(protoCfg.instructions || '')}</textarea>
+          </div>
+          <div style="display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap">
+            <button type="submit" class="hk-btn primary"><i data-lucide="save"></i>Save &amp; Push Prototype Settings</button>
+          </div>
+        </form>
+      </section>
+
+      <!-- 2. Submitted Prototypes Horizontal Cards with Judge Feedback & Scores -->
+      <section class="hk-card-s hk-stack">
+        <div class="hk-sub-head">
+          <div class="dh" style="margin-bottom:0">
+            <i data-lucide="layout-list"></i>
+            <div>
+              <h3>2. Submitted Prototypes &amp; Judge Panel Notes (${filteredProtoSubs.length}/${allProtoSubs.length})</h3>
+              <div class="hk-xs hk-muted">Search by team or leader name. See every judge score, criterion note, and reason right on the card.</div>
+            </div>
+          </div>
+          ${judgeScores.length ? `<button type="button" class="hk-btn sm gold" id="applyJudgeAvgBtn"><i data-lucide="sparkles"></i>Apply Judge Scores</button>` : ''}
+        </div>
+
+        <div class="hk-toolbar">
+          <div class="hk-search"><i data-lucide="search"></i><input class="hk-input" id="protoSearch" value="${esc(protoQ)}" placeholder="Search team name, leader name, project title, college…"></div>
+          <select class="hk-select" id="protoFilter" style="width:auto;min-height:46px" aria-label="Filter prototypes">
+            <option value="all" ${protoFilt === 'all' ? 'selected' : ''}>All Prototypes (${allProtoSubs.length})</option>
+            <option value="judged" ${protoFilt === 'judged' ? 'selected' : ''}>Judge Scored (${allProtoSubs.filter(x => x.em.judgeArr.length > 0).length})</option>
+            <option value="unscored" ${protoFilt === 'unscored' ? 'selected' : ''}>Needs Review (${allProtoSubs.filter(x => x.s.score == null && !x.em.judgeArr.length).length})</option>
+            <option value="finalists" ${protoFilt === 'finalists' ? 'selected' : ''}>Finalists (${allProtoSubs.filter(x => x.r?.status === 'selected').length})</option>
+          </select>
+        </div>
+
+        ${filteredProtoSubs.length ? `<div class="hk-proto-hlist">${filteredProtoSubs.map(({ s, r, proto, em }) => {
+          const teamName = r ? (r.teamMode === 'solo' ? r.name : (r.teamName || r.name)) : (s.teamName || s.leaderName || 'Team');
+          const leaderName = r?.name || s.leaderName || '';
+          const isFinalist = r?.status === 'selected';
+          const jList = [...(em.judgeArr || [])].sort((a, b) => (b.updatedAtMs || 0) - (a.updatedAtMs || 0));
+          return `<article class="hk-proto-hcard">
+            <div class="hk-proto-hleft">
+              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+                <b style="font-size:1.02rem">${esc(proto.title)}</b>
+                <span class="hk-chip neutral">${esc(teamName)}</span>
+                ${leaderName && leaderName !== teamName ? `<span class="hk-xs hk-muted">Leader: ${esc(leaderName)}</span>` : ''}
+                ${isFinalist ? `<span class="hk-chip gold"><i data-lucide="award"></i>Finalist ✓</span>` : ''}
+              </div>
+              <p class="hk-sm hk-muted" style="margin:2px 0;white-space:pre-wrap;line-height:1.45">${esc(proto.details || s.idea || '')}</p>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px">
+                ${link(proto.repoUrl, 'GitHub Repo')}
+                ${link(proto.demoUrl, 'Prototype URL')}
+                ${link(proto.videoUrl, 'Demo Video')}
+                ${link(proto.extraUrl, 'Extra Link')}
+              </div>
+              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:4px">
+                ${em.judgeAvg != null ? `<span class="hk-chip gold">Judge Avg: ${esc(em.judgeAvg)}/100 (${jList.length})</span>` : ''}
+                ${s.score != null ? `<span class="hk-chip">Official Score: ${esc(s.score)}/100</span>` : ''}
+                <span class="hk-xs hk-muted">Updated ${C.ago(proto.submittedAtMs || s.updatedAtMs)}</span>
+              </div>
+            </div>
+
+            <div class="hk-proto-hmid">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+                <b class="hk-xs" style="text-transform:uppercase;letter-spacing:.06em;color:var(--hk-muted)">Judges Scores &amp; Notes (${jList.length})</b>
+              </div>
+              ${jList.length ? jList.map(js => `<div style="display:grid;gap:2px;padding-bottom:6px;border-bottom:1px dashed var(--hk-line)">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+                  <span class="hk-xs"><b>${esc(js.judgeName || js.judgeEmail || 'Judge')}</b></span>
+                  <span class="hk-chip sm gold">${esc(js.weightedScore)}/100</span>
+                </div>
+                ${js.comment ? `<div class="hk-judge-note">${esc(js.comment)}</div>` : '<div class="hk-xs hk-muted">No note provided.</div>'}
+              </div>`).join('') : '<span class="hk-xs hk-muted">No judge evaluations yet for this team.</span>'}
+            </div>
+
+            <div class="hk-proto-hacts">
+              <button type="button" class="hk-btn sm" data-openreview="${esc(s.id)}"><i data-lucide="clipboard-pen"></i>Review &amp; Score</button>
+              ${r ? (isFinalist
+                ? `<button type="button" class="hk-btn sm gold" data-unfinalist="${esc(r.id)}"><i data-lucide="award"></i>Finalist ✓</button>`
+                : `<button type="button" class="hk-btn sm primary" data-finalist="${esc(r.id)}"><i data-lucide="award"></i>Mark Finalist</button>`) : ''}
+              ${r ? `<button type="button" class="hk-btn sm" data-prof="${esc(r.id)}"><i data-lucide="user-round"></i>Team Profile</button>` : ''}
+            </div>
+          </article>`;
+        }).join('')}</div>` : empty('rocket', allProtoSubs.length ? 'No matching prototypes' : 'No prototypes submitted yet', allProtoSubs.length ? 'Try clearing your search or filter.' : 'Submitted prototypes and judge evaluations will appear here as horizontal cards.')}
+      </section>
+
+      <!-- 3. Offline / Hybrid Round Logistics -->
+      <section class="hk-card-s hk-stack">
+        <div class="hk-sub-head">
+          <div class="dh" style="margin-bottom:0">
+            <i data-lucide="map-pin"></i>
+            <div>
+              <h3>3. Offline / Hybrid Round Reporting Details</h3>
+              <div class="hk-xs hk-muted">Shown to shortlisted teams before the offline round starts, and automatically hidden once the reporting time is reached.</div>
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+            ${hasLogi ? (logiStarted
+              ? `<span class="hk-chip warn"><i data-lucide="eye-off"></i>Round Started · Auto-Hidden on Student Dashboards</span>`
+              : `<span class="hk-chip"><i data-lucide="eye"></i>Live on Participant Dashboards</span>`) : ''}
+            ${hasLogi ? `<button type="button" class="hk-btn sm danger" id="removeLogiBtn"><i data-lucide="trash-2"></i>Remove Details</button>` : ''}
+          </div>
+        </div>
+        <form id="logiForm" class="hk-form">
+          <div class="hk-grid3">
+            <div class="hk-field"><label>Round Mode</label>
+              <select class="hk-select" name="mode">
+                <option value="offline" ${logi.mode === 'offline' ? 'selected' : ''}>Offline (In-Person Campus/Venue)</option>
+                <option value="online" ${logi.mode === 'online' ? 'selected' : ''}>Online (Virtual Google Meet)</option>
+                <option value="hybrid" ${logi.mode === 'hybrid' ? 'selected' : ''}>Hybrid (Online + Venue)</option>
+              </select>
+            </div>
+            <div class="hk-field"><label>Visible To</label>
+              <select class="hk-select" name="visibleTo">
+                <option value="selected" ${logi.visibleTo !== 'all' ? 'selected' : ''}>Shortlisted &amp; Finalist Teams</option>
+                <option value="all" ${logi.visibleTo === 'all' ? 'selected' : ''}>All Registered Teams</option>
+              </select>
+            </div>
+            <div class="hk-field"><label>Reporting Start Time <small>auto-hides after this time</small></label>
+              <input class="hk-input" type="datetime-local" name="reportingTime" value="${C.toLocalInput(logi.reportingTime)}">
+            </div>
+          </div>
+          <div class="hk-grid2">
+            <div class="hk-field"><label>Venue / Auditorium / Room</label>
+              <input class="hk-input" name="venueName" value="${esc(logi.venueName || h.venue || '')}" placeholder="e.g. Main Auditorium, Block C">
+            </div>
+            <div class="hk-field"><label>Full Address</label>
+              <input class="hk-input" name="address" value="${esc(logi.address || [h.college, h.city].filter(Boolean).join(', '))}" placeholder="Campus address &amp; city">
+            </div>
+          </div>
+          <div class="hk-grid2">
+            <div class="hk-field"><label>Google Meet / Video Call Link <small>for online/hybrid</small></label>
+              <input class="hk-input" type="url" name="meetLink" value="${esc(logi.meetLink || '')}" placeholder="https://meet.google.com/...">
+            </div>
+            <div class="hk-field"><label>Google Maps Link <small>optional</small></label>
+              <input class="hk-input" name="mapUrl" type="url" value="${esc(logi.mapUrl || '')}" placeholder="https://maps.google.com/...">
+            </div>
+          </div>
+          <div class="hk-grid2">
+            <div class="hk-field"><label>Helpdesk / Coordinator Contact</label>
+              <input class="hk-input" name="deskContact" value="${esc(logi.deskContact || org.phone || org.email || '')}" placeholder="Phone or email at reporting desk">
+            </div>
+            <div class="hk-field"><label>Special Reporting Notes</label>
+              <input class="hk-input" name="instructions" value="${esc(logi.instructions || '')}" placeholder="e.g. Carry College ID &amp; laptop charger. Check-in starts 9:30 AM.">
+            </div>
+          </div>
+          <div style="display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap">
+            <button type="submit" class="hk-btn primary"><i data-lucide="check"></i>Save Offline / Hybrid Details</button>
+          </div>
+        </form>
+      </section>
+    </div>`;
+  };
+
+  /* ---------- Final Winners & Podium Tab (Resolves Final Round Cleanly) ---------- */
+  const winnersTab = () => {
+    const subCfg = C.normalizeSubmissionConfig(h.submission);
+    const stagePlan = C.getHackathonStagePlan(h, meta, subs);
     const winCfg = subCfg.winnerReveal && typeof subCfg.winnerReveal === 'object' ? subCfg.winnerReveal : {};
     const qualifiedRegs = regs.filter(r => ['shortlisted', 'selected'].includes(r.status));
     const finalists = regs.filter(r => r.status === 'selected');
-    const protoSubs = subs.map(s => ({ s, r: regOf(s.uid), proto: extractProto(s) })).filter(x => !!x.proto);
     const announcedWinners = winCfg.announced && Array.isArray(winCfg.winners) ? winCfg.winners : [];
+    const now = Date.now();
+    const revealPending = !!(winCfg.announced && winCfg.revealAtMs && winCfg.revealAtMs > now);
 
     const candidateSource = winPool === 'qualified' && qualifiedRegs.length
       ? qualifiedRegs
       : regs.filter(r => r.status !== 'rejected');
 
+    const scoreForCrit = em => {
+      if(winCriteria === 'proto') return em.protoScore ?? -1;
+      if(winCriteria === 'project') return em.subScore ?? -1;
+      if(winCriteria === 'test') return em.testPct ?? -1;
+      return em.combined;
+    };
+
     const rankedCandidates = [...candidateSource]
       .map(r => {
         const em = evalMetrics(r.uid);
-        let pts = 0;
-        if(winCriteria === 'project') pts = em.subScore ?? -1;
-        else if(winCriteria === 'test') pts = em.testPct ?? -1;
-        else pts = em.combined;
-        const hasProto = !!(em.sub && extractProto(em.sub));
+        const pts = scoreForCrit(em);
+        const hasProto = !!em.proto;
         return { r, em, pts, hasProto };
       })
-      .sort((a, b) => (b.r.status === 'selected' ? 1 : 0) - (a.r.status === 'selected' ? 1 : 0) || (b.hasProto ? 1 : 0) - (a.hasProto ? 1 : 0) || b.pts - a.pts || (b.em.subScore ?? -1) - (a.em.subScore ?? -1) || (b.em.testPct ?? -1) - (a.em.testPct ?? -1));
+      .sort((a, b) => (b.r.status === 'selected' ? 1 : 0) - (a.r.status === 'selected' ? 1 : 0) || (b.hasProto ? 1 : 0) - (a.hasProto ? 1 : 0) || b.pts - a.pts || (b.em.protoScore ?? -1) - (a.em.protoScore ?? -1) || (b.em.subScore ?? -1) - (a.em.subScore ?? -1) || (b.em.testPct ?? -1) - (a.em.testPct ?? -1));
 
     const placeLabels = ['1st Prize · Champion', '2nd Prize · Runner Up', '3rd Prize · 2nd Runner Up'];
     const firstAnnouncedWin = announcedWinners[0] || null;
@@ -928,169 +1296,31 @@ export async function manage(cx, id){
     return `<div class="hk-stack">
       <div class="hk-card-s hk-rev-banner">
         <div>
-          <span class="hk-eyebrow" style="color:var(--hk-p)">Round 2 &amp; Finale Orchestrator</span>
-          <h2 style="font-size:1.25rem;margin-top:2px">Prototype Round, Event Logistics &amp; Official Winners</h2>
-          <p class="hk-sm hk-muted" style="margin-top:2px">After Round 1 shortlisting (${qualifiedRegs.length} qualified), open the Round 2 Prototype form, mark Finalists, share Online/Offline logistics, and announce Official Winners after both rounds are evaluated.</p>
+          <span class="hk-eyebrow" style="color:var(--hk-gold)">Official Finale &amp; Podium</span>
+          <h2 style="font-size:1.25rem;margin-top:2px">Winners Selection &amp; Auto-Reveal Podium</h2>
+          <p class="hk-sm hk-muted" style="margin-top:2px">Final winners are resolved from your final active stage (<b>${esc(stagePlan.finalRoundLabel)}</b>). Schedule an auto-reveal countdown or publish instantly.</p>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
-          <span class="hk-chip ${qualifiedRegs.length ? '' : 'neutral'}">Shortlisted: ${qualifiedRegs.length}</span>
-          <span class="hk-chip ${protoCfg.open ? '' : 'neutral'}">Prototype: ${protoCfg.open ? 'Open' : 'Off'}</span>
+          <span class="hk-chip">${stagePlan.roundKeys.length} Configured Round${stagePlan.roundKeys.length === 1 ? '' : 's'}</span>
           <span class="hk-chip ${finalists.length ? 'sky' : 'neutral'}">Finalists: ${finalists.length}</span>
-          <span class="hk-chip ${announcedWinners.length ? 'gold' : 'neutral'}">Winners: ${announcedWinners.length}</span>
+          <span class="hk-chip ${announcedWinners.length ? 'gold' : 'neutral'}">${revealPending ? 'Scheduled Countdown' : `Winners: ${announcedWinners.length}`}</span>
         </div>
       </div>
 
-      <!-- 1. Prototype Round Builder -->
-      <section class="hk-card-s hk-stack">
-        <div class="hk-sub-head">
-          <div class="dh" style="margin-bottom:0">
-            <i data-lucide="rocket"></i>
-            <div>
-              <h3>1. Round 2 · Prototype / Next Round Submission Form</h3>
-              <div class="hk-xs hk-muted">Sent directly to Shortlisted teams' dashboards after Round 1 shortlisting.</div>
-            </div>
-          </div>
-          <span class="hk-chip">${protoSubs.length} Prototype${protoSubs.length === 1 ? '' : 's'} Received</span>
-        </div>
-        <form id="protoCfgForm" class="hk-form">
-          <div class="hk-grid3">
-            <div class="hk-field"><label>Prototype Round Status</label>
-              <select class="hk-select" name="open">
-                <option value="1" ${protoCfg.open ? 'selected' : ''}>Open (Active for Teams)</option>
-                <option value="0" ${!protoCfg.open ? 'selected' : ''}>Closed / Hidden</option>
-              </select>
-            </div>
-            <div class="hk-field"><label>Who Can Submit?</label>
-              <select class="hk-select" name="audience">
-                <option value="shortlisted" ${protoCfg.audience !== 'all' ? 'selected' : ''}>Shortlisted &amp; Finalist Teams (${qualifiedRegs.length})</option>
-                <option value="all" ${protoCfg.audience === 'all' ? 'selected' : ''}>All Non-Rejected Teams</option>
-              </select>
-            </div>
-            <div class="hk-field"><label>Prototype Deadline</label>
-              <input class="hk-input" type="datetime-local" name="deadline" value="${C.toLocalInput(protoCfg.deadlineMs)}">
-            </div>
-          </div>
-          <div class="hk-grid2">
-            <div class="hk-field"><label>Round / Form Title</label>
-              <input class="hk-input" name="title" maxlength="90" value="${esc(protoCfg.title || 'Prototype & Final Build Round')}" placeholder="e.g. Round 2 · Working Prototype">
-            </div>
-            <div class="hk-field"><label>Fields Requested from Participants</label>
-              <div style="display:flex;gap:12px;flex-wrap:wrap;padding:8px 12px;border-radius:12px;border:1.5px solid var(--hk-line);background:var(--hk-surface2)">
-                <label class="hk-check"><input type="checkbox" name="askRepo" ${protoCfg.askRepo !== false ? 'checked' : ''}><span>GitHub Repo</span></label>
-                <label class="hk-check"><input type="checkbox" name="askDemo" ${protoCfg.askDemo !== false ? 'checked' : ''}><span>Prototype Link</span></label>
-                <label class="hk-check"><input type="checkbox" name="askVideo" ${protoCfg.askVideo ? 'checked' : ''}><span>Demo Video</span></label>
-                <label class="hk-check"><input type="checkbox" name="askExtra" ${protoCfg.askExtra ? 'checked' : ''}><span>Extra Doc</span></label>
-              </div>
-            </div>
-          </div>
-          <div class="hk-field"><label>Instructions / Build Requirements</label>
-            <textarea class="hk-textarea" name="instructions" style="min-height:76px" maxlength="800" placeholder="e.g. Deploy your working prototype link, push full code to GitHub, and record a 2-minute walkthrough video.">${esc(protoCfg.instructions || '')}</textarea>
-          </div>
-          <div style="display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap">
-            <button type="submit" class="hk-btn primary"><i data-lucide="save"></i>Save &amp; Push Form to Participants</button>
-          </div>
-        </form>
+      ${revealPending ? `<div class="hk-countdown gold">
+        <i data-lucide="timer"></i>
+        <span>Winners Podium auto-reveals on <b>${C.fmtDT(winCfg.revealAtMs)}</b></span>
+        <span class="tval" id="winRevealCd" data-win-cd="${winCfg.revealAtMs}">${C.countdownText(winCfg.revealAtMs, now)}</span>
+        <button type="button" class="hk-btn sm gold" data-revealwinnow><i data-lucide="zap"></i>Reveal Right Now</button>
+      </div>` : ''}
 
-        ${protoSubs.length ? `<div class="hk-stack" style="margin-top:8px;padding-top:14px;border-top:1px dashed var(--hk-line)">
-          <b class="hk-sm">Round 2 Submitted Prototypes (${protoSubs.length})</b>
-          <div class="hk-stack" style="gap:10px">${protoSubs.map(({ s, r, proto }) => {
-            const tName = r ? (r.teamMode === 'solo' ? r.name : (r.teamName || r.name)) : (s.teamName || s.leaderName);
-            const isFinalist = r?.status === 'selected';
-            return `<div class="hk-lrow" style="align-items:flex-start">
-              <div class="info">
-                <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-                  <b>${esc(proto.title)}</b>
-                  <span class="hk-chip neutral">${esc(tName)}</span>
-                  ${s.score != null ? `<span class="hk-chip gold">Score ${esc(s.score)}/100</span>` : ''}
-                  ${isFinalist ? `<span class="hk-chip gold">Finalist ✓</span>` : ''}
-                </div>
-                <p class="hk-sm hk-muted" style="margin:4px 0">${esc(proto.details)}</p>
-                <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">
-                  ${link(proto.repoUrl, 'GitHub Repo')}
-                  ${link(proto.demoUrl, 'Prototype Link')}
-                  ${link(proto.videoUrl, 'Demo Video')}
-                  ${link(proto.extraUrl, 'Extra Link')}
-                </div>
-              </div>
-              <div class="acts">
-                <button type="button" class="hk-btn sm" data-openreview="${esc(s.id)}"><i data-lucide="clipboard-pen"></i>Score</button>
-                ${r ? (isFinalist
-                  ? `<button type="button" class="hk-btn sm gold" data-unfinalist="${esc(r.id)}" title="Finalist (click to move back to Shortlisted)"><i data-lucide="award"></i>Finalist ✓</button>`
-                  : `<button type="button" class="hk-btn sm primary" data-finalist="${esc(r.id)}" title="Select this team as Finalist for Round 2 / Finale"><i data-lucide="award"></i>Mark Finalist</button>`) : ''}
-              </div>
-            </div>`;
-          }).join('')}</div>
-        </div>` : ''}
-      </section>
-
-      <!-- 2. Online / Offline Selected Venue & Logistics -->
-      <section class="hk-card-s hk-stack">
-        <div class="hk-sub-head">
-          <div class="dh" style="margin-bottom:0">
-            <i data-lucide="map-pin"></i>
-            <div>
-              <h3>2. Official Online / Offline Logistics for Selected Teams</h3>
-              <div class="hk-xs hk-muted">Shown directly on participants' dashboards &amp; auto-filled into Winner/Selected emails.</div>
-            </div>
-          </div>
-        </div>
-        <form id="logiForm" class="hk-form">
-          <div class="hk-grid3">
-            <div class="hk-field"><label>Final Round Mode</label>
-              <select class="hk-select" name="mode">
-                <option value="offline" ${logi.mode === 'offline' ? 'selected' : ''}>Offline (In-Person Campus/Venue)</option>
-                <option value="online" ${logi.mode === 'online' ? 'selected' : ''}>Online (Virtual Google Meet)</option>
-                <option value="hybrid" ${logi.mode === 'hybrid' ? 'selected' : ''}>Hybrid (Online + Venue)</option>
-              </select>
-            </div>
-            <div class="hk-field"><label>Visible To</label>
-              <select class="hk-select" name="visibleTo">
-                <option value="selected" ${logi.visibleTo !== 'all' ? 'selected' : ''}>Shortlisted &amp; Selected Teams</option>
-                <option value="all" ${logi.visibleTo === 'all' ? 'selected' : ''}>All Registered Teams</option>
-              </select>
-            </div>
-            <div class="hk-field"><label>Reporting Date &amp; Time</label>
-              <input class="hk-input" type="datetime-local" name="reportingTime" value="${C.toLocalInput(logi.reportingTime)}">
-            </div>
-          </div>
-          <div class="hk-grid2">
-            <div class="hk-field"><label>Venue / Auditorium / Room</label>
-              <input class="hk-input" name="venueName" value="${esc(logi.venueName || h.venue || '')}" placeholder="e.g. Main Auditorium, Block C">
-            </div>
-            <div class="hk-field"><label>Full Address</label>
-              <input class="hk-input" name="address" value="${esc(logi.address || [h.college, h.city].filter(Boolean).join(', '))}" placeholder="Campus address &amp; city">
-            </div>
-          </div>
-          <div class="hk-grid2">
-            <div class="hk-field"><label>Google Meet / Video Call Link <small>for online/hybrid</small></label>
-              <input class="hk-input" type="url" name="meetLink" value="${esc(logi.meetLink || '')}" placeholder="https://meet.google.com/...">
-            </div>
-            <div class="hk-field"><label>Google Maps Link &amp; Helpdesk <small>optional</small></label>
-              <input class="hk-input" name="mapUrl" type="url" value="${esc(logi.mapUrl || '')}" placeholder="https://maps.google.com/...">
-            </div>
-          </div>
-          <div class="hk-grid2">
-            <div class="hk-field"><label>Helpdesk / Coordinator Contact</label>
-              <input class="hk-input" name="deskContact" value="${esc(logi.deskContact || org.phone || org.email || '')}" placeholder="Phone or email at reporting desk">
-            </div>
-            <div class="hk-field"><label>Special Reporting Notes</label>
-              <input class="hk-input" name="instructions" value="${esc(logi.instructions || '')}" placeholder="e.g. Carry College ID &amp; laptop charger. Check-in starts 9:30 AM.">
-            </div>
-          </div>
-          <div style="display:flex;justify-content:flex-end">
-            <button type="submit" class="hk-btn primary"><i data-lucide="check"></i>Save Event Logistics</button>
-          </div>
-        </form>
-      </section>
-
-      <!-- 3. Final Winner Selection (After Two Rounds) + Official Winners Podium + Built-in Emailer -->
       <section class="hk-card-s hk-stack hk-win-studio" id="winSection">
         <div class="hk-sub-head">
           <div class="dh" style="margin-bottom:0">
             <i data-lucide="trophy" style="color:var(--hk-gold)"></i>
             <div>
-              <h3>3. Decide Official Winners (After Round 1 &amp; Round 2) &amp; Publish Podium</h3>
-              <div class="hk-xs hk-muted">Rank Shortlisted &amp; Round 2 Finalist teams by scores, assign 1st / 2nd / 3rd prizes, schedule or reveal immediately, and send Winner Emails.</div>
+              <h3>Final Round Ranking &amp; Podium Controls</h3>
+              <div class="hk-xs hk-muted">Rank qualified teams, customize place titles &amp; prizes, and set the automatic public reveal countdown.</div>
             </div>
           </div>
           ${winCfg.announced ? `<button type="button" class="hk-btn sm danger" data-unannouncewin>Hide Public Podium</button>` : ''}
@@ -1104,17 +1334,18 @@ export async function manage(cx, id){
                 <option value="all" ${winPool === 'all' ? 'selected' : ''}>All Active Teams (${regs.filter(r => r.status !== 'rejected').length})</option>
               </select>
             </div>
-            <div class="hk-field"><label>Rank &amp; Pick Criteria</label>
+            <div class="hk-field"><label>Final Decision Criteria</label>
               <select class="hk-select" id="winCritSel" name="criteria">
+                ${stagePlan.hasProto ? `<option value="proto" ${winCriteria === 'proto' ? 'selected' : ''}>Prototype Development Score (Recommended)</option>` : ''}
                 <option value="combined" ${winCriteria === 'combined' ? 'selected' : ''}>Combined (Test + Project)</option>
-                <option value="project" ${winCriteria === 'project' ? 'selected' : ''}>Project / Prototype Score</option>
-                <option value="test" ${winCriteria === 'test' ? 'selected' : ''}>Screening Test Score</option>
+                <option value="project" ${winCriteria === 'project' ? 'selected' : ''}>Project Review Score</option>
+                ${meta ? `<option value="test" ${winCriteria === 'test' ? 'selected' : ''}>Screening Test Score</option>` : ''}
               </select>
             </div>
             <div class="hk-field"><label>How Many Top Winners?</label>
               <input class="hk-input" id="winTopNIn" type="number" min="1" max="${Math.max(1, rankedCandidates.length)}" name="topN" value="${Math.min(winTopN, Math.max(1, rankedCandidates.length))}">
             </div>
-            <div class="hk-field"><label>Winner Reveal Time <small>blank = Reveal Now</small></label>
+            <div class="hk-field"><label>Auto-Reveal Date &amp; Time <small>blank = Reveal Now</small></label>
               <input class="hk-input" type="datetime-local" name="revealAt" value="${C.toLocalInput(winCfg.revealAtMs)}">
             </div>
           </div>
@@ -1132,13 +1363,13 @@ export async function manage(cx, id){
                     ${statusChipHtml(c.r.status)}
                     ${c.hasProto ? '<span class="hk-chip sky">Prototype ✓</span>' : ''}
                   </div>
-                  <div class="hk-xs hk-muted">${esc(c.r.name)} · ${c.pts >= 0 ? `Score: <b>${c.pts}%</b>` : 'Not scored yet'}${c.em.sub ? ` · ${esc(c.em.sub.title)}` : ''}</div>
+                  <div class="hk-xs hk-muted">${esc(c.r.name)} · ${c.pts >= 0 ? `Score: <b>${c.pts}%</b>` : 'Not scored yet'}${c.em.judgeAvg != null ? ` (Judges ${c.em.judgeAvg}/100)` : ''}${c.em.sub ? ` · ${esc(c.em.sub.title)}` : ''}</div>
                 </div>
                 <input class="hk-input" style="max-width:190px;min-height:40px" data-wplace="${esc(c.r.uid)}" value="${esc(existingW?.place || placeLabels[idx] || `${idx + 1}th Place`)}" placeholder="Place label">
                 <input class="hk-input" style="max-width:210px;min-height:40px" data-wprize="${esc(c.r.uid)}" value="${esc(existingW?.prize || '')}" placeholder="Prize (e.g. ₹25,000 + Trophy)">
               </div>`;
             }).join('')}
-          </div>` : '<p class="hk-sm hk-muted">Shortlist teams from Round 1 first (or switch Candidate Pool to All Active Teams).</p>'}
+          </div>` : '<p class="hk-sm hk-muted">Shortlist teams first (or switch Candidate Pool to All Active Teams).</p>'}
 
           <div style="display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap">
             <button type="submit" class="hk-btn gold lg" ${rankedCandidates.length ? '' : 'disabled'}><i data-lucide="trophy"></i>Decide Winners &amp; Publish Official Podium</button>
@@ -1147,7 +1378,7 @@ export async function manage(cx, id){
 
         ${announcedWinners.length ? `<div class="hk-winners-box" style="margin-top:8px">
           <div class="wb-head">
-            <div style="display:flex;align-items:center;gap:8px"><span class="hk-win-ic"><i data-lucide="trophy"></i></span><div><b>Official Announced Winners (${announcedWinners.length})</b><div class="hk-xs hk-muted">${winCfg.revealAtMs && winCfg.revealAtMs > Date.now() ? `Countdown live · reveals ${C.fmtDT(winCfg.revealAtMs)}` : 'Live on participants\' dashboards & My Hackathons cards'}</div></div></div>
+            <div style="display:flex;align-items:center;gap:8px"><span class="hk-win-ic"><i data-lucide="trophy"></i></span><div><b>Official Announced Winners (${announcedWinners.length})</b><div class="hk-xs hk-muted">${revealPending ? `Countdown active · reveals ${C.fmtDT(winCfg.revealAtMs)}` : 'Live on participants\' dashboards & My Hackathons cards'}</div></div></div>
             <div style="display:flex;gap:8px;flex-wrap:wrap">
               <button type="button" class="hk-btn sm primary" data-tab="certs"><i data-lucide="award"></i>Generate Winner Certificates</button>
               <button type="button" class="hk-btn sm gold" data-mailwinners><i data-lucide="send"></i>Open Auto-Emailer for Winners</button>
@@ -1170,7 +1401,7 @@ export async function manage(cx, id){
 
           <div class="hk-mailprev" style="margin-top:4px">
             <div class="mh" style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
-              <div><small style="opacity:.8;letter-spacing:.1em;text-transform:uppercase;display:block;font-size:.66rem">Live Auto-Filled Winner Message Preview (Includes Online/Offline Logistics &amp; Prize)</small><span>${esc(winMailPreview.subject)}</span></div>
+              <div><small style="opacity:.8;letter-spacing:.1em;text-transform:uppercase;display:block;font-size:.66rem">Live Auto-Filled Winner Message Preview (Includes Venue / Meet Logistics &amp; Prize)</small><span>${esc(winMailPreview.subject)}</span></div>
               <div style="display:flex;gap:6px">
                 <button type="button" class="hk-btn sm" style="background:rgba(255,255,255,.16);border-color:rgba(255,255,255,.35);color:#fff" data-wprevtoggle>${winMailMode === 'whatsapp' ? 'View Email Format' : 'View WhatsApp Format'}</button>
               </div>
@@ -1546,7 +1777,7 @@ export async function manage(cx, id){
       <div style="display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap">
         <button type="button" class="hk-btn gold lg" id="genWinCertsBtn" ${hasSig && certWinSel.size ? '' : 'disabled'}><i data-lucide="award"></i>Generate Winner Certificates (${certWinSel.size})</button>
       </div>
-    </div>` : empty('trophy', 'No Winners or Finalists Selected Yet', 'Announce winners in the Next Step & Winners tab (or mark Finalists) so their ranks auto-load here.', '<button type="button" class="hk-btn primary sm" data-tab="next">Open Next Step &amp; Winners</button>');
+    </div>` : empty('trophy', 'No Winners or Finalists Selected Yet', 'Announce winners in the Winners & Results tab (or mark Finalists) so their ranks auto-load here.', '<button type="button" class="hk-btn primary sm" data-tab="winners">Open Winners &amp; Results</button>');
 
     const partGenHtml = partOnlyRegs.length ? `<div class="hk-stack" style="gap:10px">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
@@ -1821,11 +2052,13 @@ export async function manage(cx, id){
 
         <div class="hk-field" style="margin-top:4px">
           <label>Scoring Rubric Criteria <small>total weight: ${totalWeight}%</small></label>
+          <p class="hk-xs hk-muted" style="margin:0 0 8px"><b>Column 1 (Weight Share %):</b> how much this criterion contributes to the 100-point final score. <b>Column 2 (Max Score):</b> highest rating a judge can enter (e.g. 0–10 or 0–30).</p>
+          <div class="hk-rubric-hdr"><span>Criterion Name</span><span>Weight (%)</span><span>Max Score</span><span></span></div>
           <div class="hk-stack" style="gap:8px">
             ${rubricDraft.map((c, idx) => `<div class="hk-rubric-row" data-rcidx="${idx}">
               <input class="hk-input" data-rcfield="label" value="${esc(c.label)}" maxlength="60" placeholder="Criterion name">
-              <input class="hk-input" data-rcfield="weight" type="number" min="1" max="100" value="${esc(c.weight)}" title="Weight (%)" placeholder="Weight %">
-              <input class="hk-input" data-rcfield="maxScore" type="number" min="1" max="100" value="${esc(c.maxScore)}" title="Max points" placeholder="Max">
+              <input class="hk-input" data-rcfield="weight" type="number" min="1" max="100" value="${esc(c.weight)}" title="Weight share (% of 100)" placeholder="Weight %">
+              <input class="hk-input" data-rcfield="maxScore" type="number" min="1" max="100" value="${esc(c.maxScore)}" title="Max points a judge awards" placeholder="Max">
               <button type="button" class="hk-btn icon sm ghost" data-rmcrit="${idx}" aria-label="Remove criterion" ${rubricDraft.length <= 1 ? 'disabled' : ''}><i data-lucide="trash-2"></i></button>
             </div>`).join('')}
           </div>
@@ -2003,8 +2236,8 @@ export async function manage(cx, id){
         <button type="button" class="hk-btn sm primary" id="qrCamAllowBtn"><i data-lucide="camera"></i>Allow Camera</button>
       </div>
       <form id="qrManualForm" style="display:flex;gap:8px;flex-wrap:wrap">
-        <input class="hk-input" id="qrManualIn" placeholder="Paste pass token (CCO-ATT:...), team code, or email…" style="flex:1;min-width:200px">
-        <button type="submit" class="hk-btn primary sm"><i data-lucide="check"></i>Check In</button>
+        <input class="hk-input" id="qrManualIn" maxlength="64" placeholder="Enter 8-character QR Pass Code (e.g. 7K4M9P2X)…" style="flex:1;min-width:200px;text-transform:uppercase;letter-spacing:.08em">
+        <button type="submit" class="hk-btn primary sm"><i data-lucide="check"></i>Verify Code</button>
       </form>
       <div id="qrLastRes"></div>
     </div>`, {
@@ -2129,12 +2362,107 @@ export async function manage(cx, id){
     }
   };
 
+  function paintManageSidebar(){
+    const sideEl = document.getElementById('side');
+    const bottomEl = document.getElementById('bottom');
+    const stagePlan = C.getHackathonStagePlan(h, meta, subs);
+    const issuedCount = certs.filter(c => c.status !== 'revoked').length;
+    const volCnt = C.activeVolunteersList(h).length;
+    const jgCnt = C.activeJudgesList(h).length;
+    const qaCnt = questionsList.length;
+    const testDoneCnt = atts.filter(a => a.submittedAtMs).length;
+    const protoCnt = protoCountOf();
+    const winCnt = C.isWinnersAnnounced(h) ? (h.submission?.winnerReveal?.winners?.length || 0) : 0;
+
+    const roundMetaMap = {
+      subs: ['lightbulb', 'Project Review', subs.length],
+      test: ['clipboard-check', 'Screening Test', testDoneCnt],
+      proto: ['rocket', 'Prototype Dev', protoCnt]
+    };
+    const roundItems = stagePlan.roundKeys.map(k => [k, ...(roundMetaMap[k] || ['layers', k, 0])]);
+    if(!stagePlan.roundKeys.includes('proto') && tab === 'proto'){
+      roundItems.push(['proto', 'rocket', 'Prototype Dev', protoCnt]);
+    }
+
+    const navItem = (k, ic, label, badgeCount = 0, alwaysShowZero = false) =>
+      `<button type="button" class="hk-nav-i ${tab === k ? 'on' : ''}" data-mtab="${esc(k)}" title="${esc(label)}"><i data-lucide="${ic}"></i><span class="t">${esc(label)}</span>${(badgeCount > 0 || alwaysShowZero) ? `<span class="badge">${badgeCount}</span>` : ''}</button>`;
+
+    if(sideEl){
+      sideEl.innerHTML = `<a class="hk-nav-i hk-side-back" href="${esc(cx.backHash || '#/host')}" title="Back to Host Dashboard"><i data-lucide="arrow-left"></i><span class="t">Back to Dashboard</span></a>
+        <div class="hk-side-meta">
+          <b>${esc(h.title)}</b>
+          <span class="hk-chip sm ${ph.tone}">${esc(ph.label)}</span>
+        </div>
+        <div class="lbl">Manage Rounds</div>
+        ${navItem('overview', 'layout-dashboard', 'Overview')}
+        ${navItem('regs', 'users', 'Registrations', regs.length)}
+        ${roundItems.map(([k, ic, lbl, cnt]) => navItem(k, ic, lbl, cnt)).join('')}
+        ${navItem('winners', 'trophy', 'Winners & Results', winCnt)}
+        <div class="sp"></div>
+        <div class="lbl">Operations</div>
+        ${navItem('mail', 'mail', 'Mailer & Outreach')}
+        ${navItem('volunteers', 'user-check', 'Volunteers', volCnt)}
+        ${navItem('judges', 'scale', 'Judges', jgCnt)}
+        ${navItem('certs', 'award', 'Certificates', issuedCount)}
+        ${navItem('qa', 'help-circle', 'Q&A', qaCnt)}`;
+      $$('[data-mtab]', sideEl).forEach(btn => {
+        btn.onclick = () => {
+          document.getElementById('app')?.classList.remove('open');
+          setTab(btn.dataset.mtab);
+        };
+      });
+      icons(sideEl);
+    }
+
+    if(bottomEl){
+      const firstRound = stagePlan.roundKeys[0] || 'subs';
+      const botBtn = (k, ic, lbl, badge = 0) =>
+        `<button type="button" data-mtab="${esc(k)}" class="${tab === k ? 'on' : ''}" aria-label="${esc(lbl)}" style="background:none;border:0"><i data-lucide="${ic}"></i><span>${esc(lbl)}</span>${badge > 0 ? `<span class="badge">${badge}</span>` : ''}</button>`;
+      bottomEl.innerHTML = botBtn('overview', 'layout-dashboard', 'Overview')
+        + botBtn('regs', 'users', 'Regs', regs.length)
+        + botBtn(firstRound, roundMetaMap[firstRound]?.[0] || 'rocket', 'Rounds')
+        + botBtn('winners', 'trophy', 'Winners')
+        + `<button type="button" id="manageMoreDrawerBtn" aria-label="All sections" style="background:none;border:0"><i data-lucide="menu"></i><span>Sections</span>${qaCnt ? `<span class="badge">${qaCnt}</span>` : ''}</button>`;
+      $$('[data-mtab]', bottomEl).forEach(btn => {
+        btn.onclick = () => setTab(btn.dataset.mtab);
+      });
+      const moreBtn = $('#manageMoreDrawerBtn', bottomEl);
+      if(moreBtn) moreBtn.onclick = () => {
+        const appEl = document.getElementById('app');
+        if(appEl) appEl.classList.toggle('open');
+      };
+      icons(bottomEl);
+    }
+  }
+
+  function startWinRevealTicker(){
+    clearInterval(winCountdownTimer);
+    winCountdownTimer = null;
+    const cdEl = $('#winRevealCd', view);
+    if(!cdEl) return;
+    const targetMs = +cdEl.dataset.winCd || 0;
+    if(!targetMs) return;
+    winCountdownTimer = setInterval(() => {
+      if(cx.stale()){ clearInterval(winCountdownTimer); winCountdownTimer = null; return; }
+      const diff = targetMs - Date.now();
+      if(diff <= 0){
+        clearInterval(winCountdownTimer);
+        winCountdownTimer = null;
+        paint();
+        return;
+      }
+      cdEl.textContent = C.countdownText(targetMs, Date.now());
+    }, 1000);
+  }
+
   const renderActiveTab = () => {
     try {
-      return tab === 'regs' ? regsTab()
+      return tab === 'overview' ? overviewTab()
+        : tab === 'regs' ? regsTab()
         : tab === 'mail' ? mailTab()
         : tab === 'subs' ? subsTab()
-        : tab === 'next' ? nextTab()
+        : tab === 'proto' ? protoTab()
+        : tab === 'winners' ? winnersTab()
         : tab === 'certs' ? certsTab()
         : tab === 'qa' ? qaTab()
         : tab === 'judges' ? judgesTab()
@@ -2145,41 +2473,41 @@ export async function manage(cx, id){
       return `<div class="hk-card-s" style="border-color:color-mix(in srgb,var(--hk-bad) 40%,var(--hk-line))">
         <b>Could not render this section</b>
         <p class="hk-sm hk-muted" style="margin:6px 0 12px">${esc(err?.message || 'Unexpected rendering error')}</p>
-        <button type="button" class="hk-btn sm primary" data-tab="regs">Return to Registrations</button>
+        <button type="button" class="hk-btn sm primary" data-tab="overview">Return to Overview</button>
       </div>`;
     }
   };
 
-  const setTab = t => { if(!t) return; tab = t; paint(); };
+  const setTab = t => {
+    if(!t) return;
+    tab = t === 'next' ? 'proto' : t;
+    if(!cx.backHash && location.hash.startsWith('#/host/manage/')){
+      try { history.replaceState(null, '', `#/host/manage/${h.id}/${tab}`); } catch {}
+    }
+    paint();
+    scrollTo({ top: 0 });
+  };
   const paint = () => {
-    const closed = h.registrationClosed, mailed = regs.filter(r => M.isMailSent(r, null, localMail)).length;
-    const issuedCount = certs.filter(c => c.status !== 'revoked').length;
-    const checkedCnt = regs.filter(r => r.attendanceStatus === 'checked_in').length;
-    const volCnt = C.activeVolunteersList(h).length;
-    const jgCnt = C.activeJudgesList(h).length;
-    view.innerHTML = `<div class="hk-view"><a class="hk-btn ghost sm" href="${esc(cx.backHash || '#/host')}" style="margin-bottom:10px"><i data-lucide="arrow-left"></i>${cx.backLabel || 'Dashboard'}</a>
-      <div class="hk-page-h"><div><span class="hk-eyebrow" style="color:var(--hk-gold)">Manage</span><h1>${esc(h.title)}</h1><p>${statusBadge(h.status)} <span class="hk-chip ${ph.tone}">${ph.label}</span></p></div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap">${cx.viewHref ? `<a class="hk-btn" href="${esc(cx.viewHref)}"><i data-lucide="eye"></i>View page</a>` : `<a class="hk-btn" href="#/h/${h.id}"><i data-lucide="eye"></i>View page</a>`}<button type="button" class="hk-btn" data-announce><i data-lucide="megaphone"></i>Announce</button><button type="button" class="hk-btn" data-csv><i data-lucide="file-spreadsheet"></i>CSV</button><button type="button" class="hk-btn primary" data-pdf><i data-lucide="file-down"></i>PDF</button></div></div>
-      <div class="hk-kpis"><div class="hk-kpi"><div class="ki"><i data-lucide="users"></i></div><strong>${regs.length}</strong><span>Registrations${h.maxParticipants ? ` / ${h.maxParticipants}` : ''}${checkedCnt ? ` · ${checkedCnt} checked in` : ''}</span></div>
-        <div class="hk-kpi g"><div class="ki"><i data-lucide="user-check"></i></div><strong>${regs.filter(r => ['shortlisted', 'selected'].includes(r.status)).length}</strong><span>Shortlisted / selected</span></div>
-        <div class="hk-kpi c"><div class="ki"><i data-lucide="lightbulb"></i></div><strong>${subs.length}</strong><span>Submissions</span></div>
-        <div class="hk-kpi s"><div class="ki"><i data-lucide="mail-check"></i></div><strong>${mailed}</strong><span>Teams emailed</span></div></div>
-      <div class="hk-card-s" style="margin:14px 0;display:flex;gap:14px;align-items:center;flex-wrap:wrap;justify-content:space-between"><div><b>Registration is ${closed ? 'closed' : 'open'}</b><div class="hk-sm hk-muted">${h.regDeadlineMs ? 'Deadline ' + C.fmtDT(h.regDeadlineMs) + '. ' : ''}Automatic emails are <b>${h.autoEmail === false ? 'off' : 'on'}</b>.</div></div><button type="button" class="hk-btn sm ${closed ? 'primary' : ''}" data-toggle>${closed ? 'Reopen registration' : 'End registration now'}</button></div>
-      <div class="hk-tabs" role="tablist">${[['regs', 'users', `Registrations (${regs.length})`], ['subs', 'trophy', `Review Submissions (${subs.length})`], ['test', 'clipboard-check', 'Test'], ['next', 'rocket', 'Next Step & Winners'], ['mail', 'mail', `Mailer & Outreach`], ['qa', 'help-circle', `Q&A (${questionsList.length})`], ['judges', 'scale', `Judges${jgCnt ? ` (${jgCnt})` : ''}`], ['volunteers', 'user-check', `Volunteers${volCnt ? ` (${volCnt})` : ''}`], ['certs', 'award', `Certificates${issuedCount ? ` (${issuedCount})` : ''}`]].map(([k, ic, l]) => `<button type="button" class="${tab === k ? 'on' : ''}" data-tab="${k}" role="tab" aria-selected="${tab === k ? 'true' : 'false'}"><i data-lucide="${ic}"></i>${l}</button>`).join('')}</div>
-      <div id="tabBody">${renderActiveTab()}</div></div>`;
+    clearInterval(winCountdownTimer);
+    winCountdownTimer = null;
+    paintManageSidebar();
+    view.innerHTML = `<div class="hk-view"><div id="tabBody">${renderActiveTab()}</div></div>`;
     icons();
     if(tab === 'mail') updateMailerPreviewDom();
+    if(tab === 'winners') startWinRevealTicker();
     try { bindNextTabForms(); } catch(err){ console.error('[HK Manage] Form bind error:', err); }
     try { bindCertTabForms(); } catch(err){ console.error('[HK Manage] Cert bind error:', err); }
   };
   const redrawRows = () => {
+    paintManageSidebar();
     const b = $('#tabBody');
     if(!b) return;
-    if(['regs', 'mail', 'subs', 'test', 'next', 'certs', 'qa', 'judges', 'volunteers'].includes(tab)){
+    if(VALID_TABS.includes(tab)){
       const k = document.activeElement?.id, pos = document.activeElement?.selectionStart;
       b.innerHTML = renderActiveTab();
       icons();
       if(tab === 'mail') updateMailerPreviewDom();
+      if(tab === 'winners') startWinRevealTicker();
       try { bindNextTabForms(); } catch(err){ console.error('[HK Manage] Form bind error:', err); }
       try { bindCertTabForms(); } catch(err){ console.error('[HK Manage] Cert bind error:', err); }
       if(k){ const el = $('#' + k); el?.focus(); try { el.setSelectionRange(pos, pos); } catch {} }
@@ -2943,24 +3271,35 @@ export async function manage(cx, id){
 
   /* ---------- Next Step & Winners Tab Form Bindings ---------- */
   function bindNextTabForms(){
-    if(tab !== 'next') return;
+    if(tab !== 'proto' && tab !== 'winners') return;
     const pForm = $('#protoCfgForm');
     if(pForm){
       pForm.onsubmit = async ev => {
         ev.preventDefault();
         const fd = new FormData(pForm);
         const curSub = C.normalizeSubmissionConfig(h.submission);
+        const protoStart = C.fromLocalInput(fd.get('start'));
         const protoDl = C.fromLocalInput(fd.get('deadline'));
+        const protoRev = C.fromLocalInput(fd.get('resultRevealAt'));
+        if(protoStart && protoDl && protoDl <= protoStart){
+          return toast('Prototype deadline must be after the start time.', 'error');
+        }
         const protoCfg = {
           open: fd.get('open') === '1',
           audience: fd.get('audience') === 'all' ? 'all' : 'shortlisted',
-          title: String(fd.get('title') || 'Prototype Round').trim(),
+          title: String(fd.get('title') || 'Prototype Development Round').trim(),
+          startMs: protoStart,
           deadlineMs: protoDl,
+          resultRevealMs: protoRev,
           instructions: String(fd.get('instructions') || '').trim(),
-          askRepo: !!fd.get('askRepo'),
-          askDemo: !!fd.get('askDemo'),
-          askVideo: !!fd.get('askVideo'),
-          askExtra: !!fd.get('askExtra')
+          askRepo: !!fd.get('askRepo') || !!fd.get('reqRepo'),
+          reqRepo: !!fd.get('reqRepo'),
+          askDemo: !!fd.get('askDemo') || !!fd.get('reqDemo'),
+          reqDemo: !!fd.get('reqDemo'),
+          askVideo: !!fd.get('askVideo') || !!fd.get('reqVideo'),
+          reqVideo: !!fd.get('reqVideo'),
+          askExtra: !!fd.get('askExtra') || !!fd.get('reqExtra'),
+          reqExtra: !!fd.get('reqExtra')
         };
         const ideaDl = +(curSub.ideaDeadlineMs || curSub.deadlineMs || 0);
         const nextDeadlineMs = (protoCfg.open && protoDl > (curSub.deadlineMs || 0)) ? protoDl : (curSub.deadlineMs || 0);
@@ -2976,9 +3315,9 @@ export async function manage(cx, id){
         try {
           await FS.updateDoc(FS.doc(C.db, 'hkHackathons', h.id), { submission: nextSub, updatedAtMs: Date.now(), updatedAt: FS.serverTimestamp() });
           h.submission = nextSub;
-          toast('Prototype form pushed to participants! 🚀');
+          toast('Prototype settings saved & synced!');
           paint();
-        } catch(err){ toast(err.message, 'error'); btn.disabled = false; btn.innerHTML = '<i data-lucide="save"></i>Save &amp; Push Form'; icons(); }
+        } catch(err){ toast(err.message, 'error'); btn.disabled = false; btn.innerHTML = '<i data-lucide="save"></i>Save &amp; Push Prototype Settings'; icons(); }
       };
     }
 
@@ -3005,9 +3344,25 @@ export async function manage(cx, id){
         try {
           await FS.updateDoc(FS.doc(C.db, 'hkHackathons', h.id), { submission: nextSub, updatedAtMs: Date.now(), updatedAt: FS.serverTimestamp() });
           h.submission = nextSub;
-          toast('Event logistics saved and synced to participants!');
+          toast('Offline / hybrid reporting details saved!');
           paint();
-        } catch(err){ toast(err.message, 'error'); btn.disabled = false; btn.innerHTML = '<i data-lucide="check"></i>Save Event Logistics'; icons(); }
+        } catch(err){ toast(err.message, 'error'); btn.disabled = false; btn.innerHTML = '<i data-lucide="check"></i>Save Offline / Hybrid Details'; icons(); }
+      };
+    }
+
+    const rmLogiBtn = $('#removeLogiBtn');
+    if(rmLogiBtn){
+      rmLogiBtn.onclick = async () => {
+        if(!(await C.confirmModal('Remove Reporting Details?', 'Remove all saved offline/hybrid reporting details from participant dashboards?', { confirmText: 'Remove Details', tone: 'danger', icon: 'trash-2' }))) return;
+        const curSub = C.normalizeSubmissionConfig(h.submission);
+        const nextSub = { ...curSub, logistics: null };
+        rmLogiBtn.disabled = true;
+        try {
+          await FS.updateDoc(FS.doc(C.db, 'hkHackathons', h.id), { submission: nextSub, updatedAtMs: Date.now(), updatedAt: FS.serverTimestamp() });
+          h.submission = nextSub;
+          toast('Offline reporting details removed.', 'info');
+          paint();
+        } catch(err){ toast(err.message, 'error'); rmLogiBtn.disabled = false; }
       };
     }
 
@@ -3016,7 +3371,7 @@ export async function manage(cx, id){
       wForm.onsubmit = async ev => {
         ev.preventDefault();
         const fd = new FormData(wForm);
-        const crit = String(fd.get('criteria') || 'combined');
+        const crit = String(fd.get('criteria') || winCriteria || 'combined');
         const poolMode = String(fd.get('pool') || 'qualified');
         const count = Math.max(1, Math.min(20, +fd.get('topN') || 3));
         const revMs = C.fromLocalInput(fd.get('revealAt'));
@@ -3024,14 +3379,14 @@ export async function manage(cx, id){
         const basePool = poolMode === 'qualified' && qualPool.length ? qualPool : regs.filter(r => r.status !== 'rejected');
         const candidates = [...basePool].map(r => {
           const em = evalMetrics(r.uid);
-          const pts = crit === 'project' ? (em.subScore ?? -1) : crit === 'test' ? (em.testPct ?? -1) : em.combined;
-          const hasProto = !!(em.sub && extractProto(em.sub));
+          const pts = crit === 'proto' ? (em.protoScore ?? -1) : crit === 'project' ? (em.subScore ?? -1) : crit === 'test' ? (em.testPct ?? -1) : em.combined;
+          const hasProto = !!em.proto;
           return { r, em, pts, hasProto };
-        }).sort((a, b) => (b.r.status === 'selected' ? 1 : 0) - (a.r.status === 'selected' ? 1 : 0) || (b.hasProto ? 1 : 0) - (a.hasProto ? 1 : 0) || b.pts - a.pts || (b.em.subScore ?? -1) - (a.em.subScore ?? -1) || (b.em.testPct ?? -1) - (a.em.testPct ?? -1));
+        }).sort((a, b) => (b.r.status === 'selected' ? 1 : 0) - (a.r.status === 'selected' ? 1 : 0) || (b.hasProto ? 1 : 0) - (a.hasProto ? 1 : 0) || b.pts - a.pts || (b.em.protoScore ?? -1) - (a.em.protoScore ?? -1) || (b.em.subScore ?? -1) - (a.em.subScore ?? -1) || (b.em.testPct ?? -1) - (a.em.testPct ?? -1));
 
         const chosen = candidates.slice(0, count);
         if(!chosen.length) return toast('No teams available to select.', 'error');
-        if(!(await C.confirmModal('Publish Official Winners?', `Publish top ${chosen.length} team(s) as Official Winners and ${revMs && revMs > Date.now() ? 'schedule reveal for ' + C.fmtDT(revMs) : 'reveal immediately'}?`, { confirmText: 'Publish Winners', tone: 'gold', icon: 'trophy' }))) return;
+        if(!(await C.confirmModal('Publish Official Winners?', `Publish top ${chosen.length} team(s) as Official Winners and ${revMs && revMs > Date.now() ? 'schedule reveal countdown for ' + C.fmtDT(revMs) : 'reveal immediately'}?`, { confirmText: 'Publish Winners', tone: 'gold', icon: 'trophy' }))) return;
 
         const btn = $('button[type=submit]', wForm);
         btn.disabled = true; btn.innerHTML = '<span class="hk-spin"></span> Publishing winners…';
@@ -3070,7 +3425,7 @@ export async function manage(cx, id){
           paint();
         } catch(err){
           toast(err.message, 'error');
-          btn.disabled = false; btn.innerHTML = '<i data-lucide="trophy"></i>Auto-Select Winners &amp; Publish Podium'; icons();
+          btn.disabled = false; btn.innerHTML = '<i data-lucide="trophy"></i>Decide Winners &amp; Publish Official Podium'; icons();
         }
       };
     }
@@ -3231,6 +3586,7 @@ export async function manage(cx, id){
     if(t.id === 'rq'){ q = t.value.trim().toLowerCase(); redrawRows(); }
     if(t.id === 'sq'){ subQ = t.value; redrawRows(); }
     if(t.id === 'tq'){ testQ = t.value; redrawRows(); }
+    if(t.id === 'protoSearch'){ protoQ = t.value; redrawRows(); }
     if(t.id === 'topSubN'){ topSubN = Math.max(1, +t.value || 1); redrawRows(); }
     if(t.id === 'subCut'){ subCut = Math.max(0, Math.min(100, +t.value || 0)); redrawRows(); }
     if(t.id === 'topTestN'){ topTestN = Math.max(1, +t.value || 1); redrawRows(); }
@@ -3333,6 +3689,7 @@ export async function manage(cx, id){
     if(t.id === 'subWeight'){ subWeight = t.value; return redrawRows(); }
     if(t.id === 'tf'){ testFilter = t.value; return redrawRows(); }
     if(t.id === 'ts'){ testSort = t.value; return redrawRows(); }
+    if(t.id === 'protoFilter'){ protoFilt = t.value; return redrawRows(); }
     if(t.id === 'winPoolSel'){ winPool = t.value; return redrawRows(); }
     if(t.id === 'winCritSel'){ winCriteria = t.value; return redrawRows(); }
     if(t.id === 'winTopNIn'){ winTopN = Math.max(1, +t.value || 1); return redrawRows(); }
@@ -3937,7 +4294,7 @@ export async function manage(cx, id){
       } catch(err){ toast(err?.message || 'Could not update volunteer portal.', 'error'); }
       return;
     }
-    if(t.closest('#applyJudgeAvgBtn')){
+    if(t.closest('#applyJudgeAvgBtn, [data-applyjudge]')){
       const bySub = new Map();
       judgeScores.forEach(js => {
         if(!bySub.has(js.subId)) bySub.set(js.subId, []);
@@ -3945,7 +4302,7 @@ export async function manage(cx, id){
       });
       const updates = subs.filter(s => (bySub.get(s.id) || []).length > 0);
       if(!updates.length) return toast('No judge reviews available to apply.', 'info');
-      const btn = t.closest('#applyJudgeAvgBtn');
+      const btn = t.closest('#applyJudgeAvgBtn, [data-applyjudge]');
       btn.disabled = true;
       try {
         let count = 0;
@@ -3994,6 +4351,17 @@ export async function manage(cx, id){
       return;
     }
     if(t.closest('[data-wprevtoggle]')){ winMailMode = winMailMode === 'whatsapp' ? 'email' : 'whatsapp'; return redrawRows(); }
+    if(t.closest('[data-revealwinnow]')){
+      try {
+        const curSub = C.normalizeSubmissionConfig(h.submission);
+        const nextSub = { ...curSub, winnerReveal: { ...(curSub.winnerReveal || {}), announced: true, revealAtMs: 0 } };
+        await FS.updateDoc(FS.doc(C.db, 'hkHackathons', h.id), { submission: nextSub, updatedAtMs: Date.now(), updatedAt: FS.serverTimestamp() });
+        h.submission = nextSub;
+        toast('Winners podium revealed publicly now!');
+        paint();
+      } catch(err){ toast(err.message, 'error'); }
+      return;
+    }
     if(t.closest('[data-unannouncewin]')){
       if(!(await C.confirmModal('Hide Winner Podium?', 'Hide the public Winner Podium? Team statuses remain untouched.', { confirmText: 'Hide Podium', tone: 'danger', icon: 'eye-off' }))) return;
       try {
@@ -4075,7 +4443,7 @@ export async function manage(cx, id){
   const unsubRegs = C.watchHackathonRegistrations(id, hostUid, list => {
     if(cx.stale()) return;
     regs = list;
-    if(!['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName) && ['regs', 'volunteers'].includes(tab)){
+    if(!['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName) && ['overview', 'regs', 'volunteers', 'proto'].includes(tab)){
       redrawRows();
     }
   });
@@ -4089,7 +4457,7 @@ export async function manage(cx, id){
   const unsubScores = C.watchHackathonJudgeScores(id, scores => {
     if(cx.stale()) return;
     judgeScores = scores;
-    if(!['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName) && tab === 'judges'){
+    if(!['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName) && ['judges', 'proto', 'winners'].includes(tab)){
       redrawRows();
     }
   });
@@ -4102,16 +4470,13 @@ export async function manage(cx, id){
       const activeTag = document.activeElement?.tagName;
       if(!['INPUT', 'TEXTAREA'].includes(activeTag)){
         if(tab === 'certs') redrawRows();
-        else {
-          const badgeBtn = $('.hk-tab[data-tab="certs"]', view);
-          const n = certs.filter(c => c.status !== 'revoked').length;
-          if(badgeBtn) badgeBtn.innerHTML = `<i data-lucide="award"></i>Certificates (${n})`;
-          icons(badgeBtn);
-        }
+        else paintManageSidebar();
       }
     }
   }, () => {});
   cx.S.cleanup = () => {
+    clearInterval(winCountdownTimer);
+    winCountdownTimer = null;
     unsubCerts?.();
     unsubRegs?.();
     unsubLogs?.();

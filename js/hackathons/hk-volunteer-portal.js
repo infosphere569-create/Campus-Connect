@@ -13,7 +13,7 @@ const root = $('#portalRoot');
 const qs = new URLSearchParams(location.search);
 const hid = (qs.get('h') || '').trim();
 const urlToken = (qs.get('token') || '').trim();
-const IDLE_LIMIT_MS = 5 * 60 * 1000;
+const IDLE_LIMIT_MS = 30 * 60 * 1000;
 const ACT_KEY = `hk-vp-act-${hid || 'none'}`;
 
 const S = {
@@ -478,7 +478,7 @@ function renderTeamCard(r){
           Leader: ${esc(r.name)} · ${esc(r.college || '—')}${r.teamCode ? ` · Code <b>${esc(r.teamCode)}</b>` : ''}
         </div>
       </div>
-      ${doneCnt < members.length && !closed
+      ${S.isHost && doneCnt < members.length && !closed
         ? `<button type="button" class="hk-btn sm primary" data-verifyteam="${esc(r.id)}"><i data-lucide="user-check"></i>Verify Whole Team</button>`
         : (doneCnt === members.length ? `<span class="hk-chip"><i data-lucide="badge-check"></i>All Verified ✓</span>` : '')}
     </div>
@@ -498,8 +498,8 @@ function renderTeamCard(r){
                 <span class="hk-scan-time">${esc(C.fmtSec(rec.checkedInAtMs))}</span>
               </div>`
             : `<div style="display:flex;gap:6px;flex-wrap:wrap">
-                <button type="button" class="hk-btn sm" data-focusqr="${esc(r.id)}:${esc(m.key)}" ${closed ? 'disabled' : ''}><i data-lucide="qr-code"></i>Scan QR</button>
-                <button type="button" class="hk-btn sm primary" data-verifymem="${esc(r.id)}:${esc(m.key)}" ${closed ? 'disabled' : ''}><i data-lucide="check"></i>Verify Desk</button>
+                <button type="button" class="hk-btn sm primary" data-focusqr="${esc(r.id)}:${esc(m.key)}" ${closed ? 'disabled' : ''}><i data-lucide="qr-code"></i>Scan QR</button>
+                ${S.isHost ? `<button type="button" class="hk-btn sm" data-verifymem="${esc(r.id)}:${esc(m.key)}" ${closed ? 'disabled' : ''}><i data-lucide="check"></i>Verify Desk</button>` : ''}
               </div>`}
         </div>`;
       }).join('')}
@@ -514,7 +514,7 @@ function renderTeamsSectionHtml(){
     <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
       <div>
         <h2 style="margin:0;font-size:1.15rem">Search Team or Member Attendance</h2>
-        <div class="hk-xs hk-muted">Check verification ticks or tap any unchecked member to scan/verify attendance.</div>
+        <div class="hk-xs hk-muted">${S.isHost ? 'Tap Scan QR or Verify Desk to confirm venue attendance.' : 'Tap Scan QR on any unchecked member to scan their official hackathon QR pass.'}</div>
       </div>
       <div class="hk-chseg">
         <button type="button" class="${S.filterAtt === 'all' ? 'on' : ''}" data-vfilt="all">All (${st.total})</button>
@@ -659,8 +659,8 @@ function renderWorkspace(){
       <div id="volCamStat" class="hk-xs hk-muted">${esc(S.camStatus)}</div>
 
       <form id="volManualForm" style="display:flex;gap:8px;flex-wrap:wrap">
-        <input class="hk-input" id="volManualIn" placeholder="Paste QR pass token (CCO-ATT:...), team code, or participant email…" style="flex:1;min-width:210px" ${closed ? 'disabled' : ''}>
-        <button type="submit" class="hk-btn primary sm" ${closed ? 'disabled' : ''}><i data-lucide="badge-check"></i>Verify Pass</button>
+        <input class="hk-input" id="volManualIn" placeholder="Enter 8-character QR Pass code (e.g. K7M9P2XQ)…" maxlength="64" autocomplete="off" style="flex:1;min-width:210px;text-transform:uppercase;letter-spacing:.05em" ${closed ? 'disabled' : ''}>
+        <button type="submit" class="hk-btn primary sm" ${closed ? 'disabled' : ''}><i data-lucide="badge-check"></i>Verify Pass Code</button>
       </form>
       <div id="volScanResultBox">${renderResultBanner()}</div>
     </section>
@@ -801,6 +801,7 @@ function bindWorkspaceEvents(){
     }
     const vm = e.target.closest('[data-verifymem]');
     if(vm){
+      if(!S.isHost){ toast('Only the hackathon host can verify manually without scanning the QR pass.', 'error'); return; }
       const [regId, mKey] = vm.dataset.verifymem.split(':');
       const r = S.regs.find(x => x.id === regId);
       const mem = C.regMembersList(r).find(m => m.key === mKey);
@@ -828,6 +829,7 @@ function bindWorkspaceEvents(){
     }
     const vtTeam = e.target.closest('[data-verifyteam]');
     if(vtTeam){
+      if(!S.isHost){ toast('Only the hackathon host can verify a full team manually without scanning QR passes.', 'error'); return; }
       const r = S.regs.find(x => x.id === vtTeam.dataset.verifyteam);
       if(!r) return;
       const tName = r.teamMode === 'solo' ? r.name : (r.teamName || r.name);
@@ -923,7 +925,7 @@ async function boot(){
     const last = getLastActivity();
     if(last && Date.now() - last > IDLE_LIMIT_MS){
       clearActivity();
-      S.sessionNotice = 'Your session expired after 5 minutes of inactivity. Sign in with Google to continue.';
+      S.sessionNotice = 'Your session expired after 30 minutes of inactivity. Sign in with Google to continue.';
       await signOut(C.auth).catch(() => {});
       return;
     }

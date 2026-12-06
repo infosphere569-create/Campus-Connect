@@ -12,8 +12,10 @@ const root = $('#portalRoot');
 const qs = new URLSearchParams(location.search);
 const hid = (qs.get('h') || '').trim();
 const urlToken = (qs.get('token') || '').trim();
-const IDLE_LIMIT_MS = 5 * 60 * 1000;
+const IDLE_LIMIT_MS = 30 * 60 * 1000;
 const ACT_KEY = `hk-jp-act-${hid || 'none'}`;
+let roundTimer = null;
+let roundBoundaryTimer = 0;
 
 const S = {
   user: null,
@@ -197,6 +199,7 @@ function paintShellMeta(){
   if(tt) tt.textContent = S.h?.title || 'Judges Portal';
   if(tj) tj.textContent = `${S.isHost && !S.judgeEntry ? 'Organiser View' : 'Judge'} · ${name}`;
 
+  const rubric = C.normalizeRubric(S.h?.rubric);
   const scoredByMe = new Set(S.scores.filter(s => s.judgeUid === S.user?.uid).map(s => s.subId));
   const ts = $('#topStats', root);
   if(ts){
@@ -336,8 +339,8 @@ function renderSubCard(sub){
         ${rubric.map(c => {
           const val = preVals[c.id] != null ? Number(preVals[c.id]) : '';
           return `<div class="hk-judge-score-row">
-            <div><b style="font-size:.86rem">${esc(c.label)}</b><div class="hk-xs hk-muted">Weight ${c.weight}% · Max ${c.maxScore}</div></div>
-            <input class="hk-input" data-crit="${esc(c.id)}" type="number" step="0.5" min="0" max="${c.maxScore}" value="${esc(val)}" placeholder="0 – ${c.maxScore}" required ${closed ? 'disabled' : ''}>
+            <div><b style="font-size:.86rem">${esc(c.label)}</b><div class="hk-xs hk-muted">Weight Share: <b>${c.weight}%</b> · Enter Points: <b>0 – ${c.maxScore}</b></div></div>
+            <input class="hk-input" data-crit="${esc(c.id)}" type="number" step="0.5" min="0" max="${c.maxScore}" value="${esc(val)}" placeholder="0–${c.maxScore} pts" required ${closed ? 'disabled' : ''}>
           </div>`;
         }).join('')}
       </div>
@@ -394,6 +397,80 @@ function renderSubCard(sub){
   </article>`;
 }
 
+function roundTimingPinHtml(){
+  const tm = C.getJudgeRoundTiming(S.h);
+  const now = Date.now();
+  if(tm.status === 'upcoming' && tm.startMs){
+    return `<div class="hk-judge-round-pin upcoming" id="judgeRoundPin">
+      <div class="jrp-left">
+        <span class="hk-chip gold"><i data-lucide="clock"></i>UPCOMING ROUND</span>
+        <div>
+          <b>Judging Round: ${esc(tm.roundName)}</b>
+          <div class="hk-xs hk-muted">Starts ${esc(C.fmtDT(tm.startMs))}${tm.endMs ? ' · Ends ' + esc(C.fmtDT(tm.endMs)) : ''}</div>
+        </div>
+      </div>
+      <div class="jrp-cd">
+        <span class="hk-xs hk-muted">Starts in</span>
+        <b class="tval" data-jcd="${tm.startMs}">${esc(C.countdownText(tm.startMs, now))}</b>
+      </div>
+    </div>`;
+  }
+  if(tm.status === 'ended'){
+    return `<div class="hk-judge-round-pin ended" id="judgeRoundPin">
+      <div class="jrp-left">
+        <span class="hk-chip neutral"><i data-lucide="flag"></i>ROUND WINDOW ENDED</span>
+        <div>
+          <b>${esc(tm.roundName)}</b>
+          <div class="hk-xs hk-muted">${tm.endMs ? 'Scheduled window closed ' + esc(C.fmtDT(tm.endMs)) : 'Evaluation completed'}</div>
+        </div>
+      </div>
+      <span class="hk-chip neutral">${S.isHost || !C.isJudgePortalClosed(S.h) ? 'Reviewing Scores' : 'Read Only'}</span>
+    </div>`;
+  }
+  return `<div class="hk-judge-round-pin live" id="judgeRoundPin">
+    <div class="jrp-left">
+      <span class="hk-chip"><span class="live-dot"></span>LIVE NOW</span>
+      <div>
+        <b>Active Judging Round: ${esc(tm.roundName)}</b>
+        <div class="hk-xs hk-muted">${tm.endMs ? 'Submission / judging window until ' + esc(C.fmtDT(tm.endMs)) : 'Pinned live — score & submit evaluations anytime'}</div>
+      </div>
+    </div>
+    ${tm.endMs ? `<div class="jrp-cd"><span class="hk-xs hk-muted">Time left</span><b class="tval" data-jcd="${tm.endMs}">${esc(C.countdownText(tm.endMs, now))}</b></div>` : `<span class="hk-chip gold">Pinned Live</span>`}
+  </div>`;
+}
+
+function startJudgeRoundTimer(){
+  clearInterval(roundTimer);
+  clearTimeout(roundBoundaryTimer);
+  const tm = C.getJudgeRoundTiming(S.h);
+  const now = Date.now();
+  const nextEdge = [tm.startMs, tm.endMs].filter(ms => ms && ms > now).sort((a, b) => a - b)[0];
+  if(nextEdge){
+    roundBoundaryTimer = setTimeout(() => {
+      if(S.shellMounted) renderWorkspace();
+    }, Math.min((nextEdge - now) + 400, 3600000));
+  }
+  const tick = () => {
+    const els = $$('[data-jcd]', root);
+    if(!els.length) return;
+    const tNow = Date.now();
+    let hit = false;
+    els.forEach(el => {
+      const target = +el.dataset.jcd || 0;
+      if(target && tNow >= target) hit = true;
+      el.textContent = C.countdownText(target, tNow);
+    });
+    if(hit){
+      clearInterval(roundTimer);
+      renderWorkspace();
+    }
+  };
+  if($$('[data-jcd]', root).length){
+    tick();
+    roundTimer = setInterval(tick, 1000);
+  }
+}
+
 function renderWorkspace(){
   mountShell();
   paintShellMeta();
@@ -401,6 +478,7 @@ function renderWorkspace(){
   const rubric = C.normalizeRubric(S.h?.rubric);
   const closedForJudges = C.isJudgePortalClosed(S.h);
   const closed = !S.isHost && closedForJudges;
+  const roundBanner = roundTimingPinHtml();
 
   const closedBanner = closed ? `<div class="hk-msg err" style="margin-bottom:14px">
     <i data-lucide="lock"></i>
@@ -421,29 +499,33 @@ function renderWorkspace(){
   if(S.tab === 'rubric'){
     const totalW = rubric.reduce((sum, x) => sum + x.weight, 0);
     view.innerHTML = `<div class="hk-view">
-      <div class="hk-page-h"><div><span class="hk-eyebrow">Scoring Guide</span><h1>Evaluation Rubric</h1><p>${esc(S.h?.title || '')} · Weighted out of 100</p></div><span class="hk-chip gold">Total Weight: ${totalW}%</span></div>
+      ${roundBanner}
+      <div class="hk-page-h"><div><span class="hk-eyebrow">Scoring Guide</span><h1>Evaluation Rubric</h1><p>${esc(S.h?.title || '')} · <b>Weight %</b> = criterion share of total 100 · <b>Max Points</b> = input rating scale</p></div><span class="hk-chip gold">Total Weight: ${totalW}%</span></div>
       ${closedBanner}
       <div class="hk-card-s hk-stack">
+        <div class="hk-msg ok" style="margin:0"><i data-lucide="info"></i><span>Enter points on each criterion's <b>Max Score scale</b> (for example <b>0 to 10</b>). The portal automatically multiplies by its <b>Weight (%)</b> to compute the team's weighted total out of <b>100</b>.</span></div>
         ${rubric.map((c, idx) => `<div class="hk-person-row">
           <div class="hk-person-meta">
             <div class="hk-person-av">${idx + 1}</div>
             <div><b>${esc(c.label)}</b><div class="hk-xs hk-muted">Criterion ${idx + 1}</div></div>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap">
-            <span class="hk-chip">Weight: ${c.weight}%</span>
-            <span class="hk-chip gold">Max Points: ${c.maxScore}</span>
+            <span class="hk-chip">Weight Share: ${c.weight}%</span>
+            <span class="hk-chip gold">Score Scale: 0 – ${c.maxScore} pts</span>
           </div>
         </div>`).join('')}
       </div>
     </div>`;
     icons(view);
     bindWorkspaceEvents();
+    startJudgeRoundTimer();
     return;
   }
 
   const list = getFilteredSubs();
   const scoredByMe = new Set(S.scores.filter(s => s.judgeUid === S.user?.uid).map(s => s.subId));
   view.innerHTML = `<div class="hk-view">
+    ${roundBanner}
     <div class="hk-page-h">
       <div>
         <span class="hk-eyebrow">${S.tab === 'mine' ? 'My Evaluations' : 'Submissions'}</span>
@@ -483,6 +565,7 @@ function renderWorkspace(){
 
   icons(view);
   bindWorkspaceEvents();
+  startJudgeRoundTimer();
 }
 
 function redrawCardsOnly(){
@@ -671,7 +754,7 @@ async function boot(){
     const last = getLastActivity();
     if(last && Date.now() - last > IDLE_LIMIT_MS){
       clearActivity();
-      S.sessionNotice = 'Your session expired after 5 minutes of inactivity. Sign in with Google to continue.';
+      S.sessionNotice = 'Your session expired after 30 minutes of inactivity. Sign in with Google to continue.';
       await signOut(C.auth).catch(() => {});
       return;
     }

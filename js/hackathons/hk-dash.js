@@ -356,8 +356,11 @@ export async function dash(cx, hid, opts = {}){
       ? (C.toMs(meta?.endMs) > 0 ? Math.min(attStartDash + tLimitDash, C.toMs(meta?.endMs)) : (attStartDash + tLimitDash))
       : 0;
 
-    // Schedule auto re-render when test opens/closes, attempt expires, resultRevealMs, or winnerReveal.revealAtMs hits
-    const nextBoundary = [meta?.startMs, meta?.endMs, activeAttDeadline, meta?.resultRevealMs, winCfg?.revealAtMs].map(C.toMs).filter(ms => ms > now).sort((a, b) => a - b)[0];
+    const logiRepMs = C.toMs(logi?.reportingTime);
+    const logiExpired = !!(logiRepMs > 0 && now >= logiRepMs);
+
+    // Schedule auto re-render when test opens/closes, attempt expires, logistics hides, prototype opens/closes/reveals, or winnerReveal.revealAtMs hits
+    const nextBoundary = [meta?.startMs, meta?.endMs, activeAttDeadline, meta?.resultRevealMs, logiRepMs, protoCfg?.startMs, protoCfg?.deadlineMs, protoCfg?.resultRevealMs, winCfg?.revealAtMs].map(C.toMs).filter(ms => ms > now).sort((a, b) => a - b)[0];
     if(nextBoundary){
       const waitMs = Math.min((nextBoundary - now) + 600, 3600000);
       revealReloadTimer = setTimeout(() => {
@@ -386,7 +389,7 @@ export async function dash(cx, hid, opts = {}){
       meta,
       now
     });
-    const nextStep = computeNextStep(now, rounds, subCfg, ideaDl, subOpen, isSubReviewed, protoCfg, protoSub, winCfg, winnersRevealed, effectiveMyWin, logi, appStatus);
+    const nextStep = computeNextStep(now, rounds, subCfg, ideaDl, subOpen, isSubReviewed, protoCfg, protoSub, winCfg, winnersRevealed, effectiveMyWin, logiExpired ? null : logi, appStatus);
 
     /* ---------- 1. Winning Celebration & Official Winners Podium ---------- */
     let winnersSection = '';
@@ -470,9 +473,9 @@ export async function dash(cx, hid, opts = {}){
       </section>`;
     }
 
-    /* ---------- 2. Selected / Shortlisted Event Logistics Card (Online / Offline / Hybrid) ---------- */
+    /* ---------- 2. Selected / Shortlisted Event Logistics Card (Online / Offline / Hybrid — auto-hides once round starts) ---------- */
     let logisticsCard = '';
-    const canSeeLogi = !!(logi && logi.mode && (['selected', 'shortlisted'].includes(reg.status) || logi.visibleTo === 'all'));
+    const canSeeLogi = !!(logi && logi.mode && !logiExpired && (['selected', 'shortlisted'].includes(reg.status) || logi.visibleTo === 'all'));
     if(canSeeLogi){
       const modeLabel = logi.mode === 'online' ? 'Online / Virtual Event' : logi.mode === 'hybrid' ? 'Hybrid (Online + Campus)' : 'Offline In-Person Venue';
       const modeIc = logi.mode === 'online' ? 'video' : 'map-pin';
@@ -748,8 +751,11 @@ export async function dash(cx, hid, opts = {}){
     let protoCard = '';
     const protoEligible = !!(protoCfg.open && (protoCfg.audience !== 'shortlisted' || ['shortlisted', 'selected'].includes(reg.status) || protoSub));
     if(protoEligible){
+      const protoStart = +protoCfg.startMs || 0;
       const protoDl = +protoCfg.deadlineMs || 0;
-      const protoOpenNow = isLeader && (!protoDl || now <= protoDl) && reg.status !== 'rejected' && !lockedByAttendance;
+      const protoRev = +protoCfg.resultRevealMs || 0;
+      const protoNotStarted = protoStart > 0 && now < protoStart;
+      const protoOpenNow = isLeader && !protoNotStarted && (!protoDl || now <= protoDl) && reg.status !== 'rejected' && !lockedByAttendance;
       const pLinks = protoSub ? [
         { url: protoSub.repoUrl, label: 'GitHub Repo', icon: 'git-branch' },
         { url: protoSub.demoUrl, label: 'Prototype Link', icon: 'rocket' },
@@ -758,6 +764,7 @@ export async function dash(cx, hid, opts = {}){
       ].map(x => ({ ...x, href: C.safeUrl(x.url) })).filter(x => x.href) : [];
 
       if(protoSub && !editingProto){
+        const protoRevPending = protoRev > 0 && now < protoRev;
         protoCard = `<section class="hk-card-s hk-dcard hk-proto-card ${justSubmittedProto ? 'hk-submit-celeb' : ''}" id="protoCard">
           ${justSubmittedProto ? `<div class="hk-celeb-strip"><i data-lucide="sparkles"></i><span>Prototype submitted cleanly! ${winCfg.revealAtMs && now < winCfg.revealAtMs ? 'Winners reveal countdown started below.' : 'Track winner updates here.'}</span></div>` : ''}
           <div class="hk-prof-head hk-sub-compact-head">
@@ -768,12 +775,13 @@ export async function dash(cx, hid, opts = {}){
                 <span class="hk-chip"><i data-lucide="circle-check"></i>Prototype Submitted</span>
                 <span class="hk-chip ${esc(appStatus.chipCls)}"><i data-lucide="${appStatus.icon}"></i>${esc(appStatus.label)}</span>
               </div>
-              <div class="hk-xs hk-muted" style="margin-top:3px">${esc(protoCfg.title || 'Prototype Round')} · Submitted ${C.ago(protoSub.submittedAtMs)}${protoDl ? ` · Deadline ${C.fmtDT(protoDl)}` : ''}</div>
+              <div class="hk-xs hk-muted" style="margin-top:3px">${esc(protoCfg.title || 'Prototype Development Round')} · Submitted ${C.ago(protoSub.submittedAtMs)}${protoDl ? ` · Deadline ${C.fmtDT(protoDl)}` : ''}</div>
             </div>
             ${protoOpenNow ? `<button type="button" class="hk-btn primary sm" id="editProtoBtn"><i data-lucide="pencil"></i>Edit</button>` : ''}
           </div>
           ${protoSub.details ? `<div class="hk-sub-compact-idea" style="margin-top:10px"><small class="hk-eyebrow" style="margin-bottom:4px">Prototype Build Details</small><p class="hk-sm" style="margin:0;white-space:pre-wrap;line-height:1.5">${esc(protoSub.details)}</p></div>` : ''}
           ${pLinks.length ? `<div style="margin-top:12px"><small class="hk-eyebrow" style="margin-bottom:8px">Submitted Prototype Links</small><div class="hk-prof-links">${pLinks.map(l => `<a class="hk-chip btn" href="${esc(l.href)}" target="_blank" rel="noopener noreferrer"><i data-lucide="${l.icon}"></i>${esc(l.label)}<i data-lucide="external-link" style="width:12px;height:12px"></i></a>`).join('')}</div></div>` : ''}
+          ${protoRevPending ? `<div class="hk-countdown" style="margin-top:12px"><i data-lucide="clock"></i><span>Prototype results reveal on ${C.fmtDT(protoRev)}</span><span class="tval" data-cd="${protoRev}">${C.countdownText(protoRev, now)}</span></div>` : (sub?.score != null ? `<div class="hk-msg ok" style="margin-top:12px"><i data-lucide="badge-check"></i><span><b>Evaluated Score: ${esc(sub.score)} / 100</b>${sub.feedback ? ` · ${esc(sub.feedback)}` : ''}</span></div>` : '')}
           ${winCfg.revealAtMs && now < winCfg.revealAtMs ? `<div class="hk-countdown gold" style="margin-top:12px"><i data-lucide="trophy"></i><span>Winners reveal on ${C.fmtDT(winCfg.revealAtMs)}</span><span class="tval" data-cd="${winCfg.revealAtMs}">${C.countdownText(winCfg.revealAtMs, now)}</span></div>` : ''}
         </section>`;
       } else {
@@ -786,30 +794,32 @@ export async function dash(cx, hid, opts = {}){
             <div class="dh" style="margin-bottom:0;flex:1;min-width:180px">
               <i data-lucide="rocket"></i>
               <div>
-                <h3>${esc(protoCfg.title || 'Prototype & Final Build Submission')}</h3>
-                <div class="hk-xs hk-muted">${protoDl ? `Deadline: ${C.fmtDT(protoDl)}` : 'Open for submission'}</div>
+                <h3>${esc(protoCfg.title || 'Prototype Development Submission')}</h3>
+                <div class="hk-xs hk-muted">${protoNotStarted ? `Opens ${C.fmtDT(protoStart)}` : (protoDl ? `Deadline: ${C.fmtDT(protoDl)}` : 'Open for submission')}</div>
               </div>
             </div>
             <div class="hk-sub-head-acts">
-              ${protoSub ? `<button type="button" class="hk-btn sm ghost" id="cancelEditProtoBtn"><i data-lucide="x"></i>Cancel</button>` : `<span class="hk-chip gold">Next Round</span><span class="hk-chip ${esc(appStatus.chipCls)}"><i data-lucide="${appStatus.icon}"></i>${esc(appStatus.label)}</span>`}
+              ${protoSub ? `<button type="button" class="hk-btn sm ghost" id="cancelEditProtoBtn"><i data-lucide="x"></i>Cancel</button>` : `<span class="hk-chip gold">Prototype Round</span><span class="hk-chip ${esc(appStatus.chipCls)}"><i data-lucide="${appStatus.icon}"></i>${esc(appStatus.label)}</span>`}
             </div>
           </div>
-          ${lockedByAttendance ? `<div class="hk-msg err" style="margin-top:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px"><div style="display:flex;align-items:flex-start;gap:8px;flex:1;min-width:220px"><i data-lucide="qr-code"></i><span><b>Venue Attendance Check-In Required:</b> Show your Venue QR Pass at the check-in desk first. Once scanned by a volunteer or organiser, Next Round submission unlocks automatically here.</span></div><button type="button" class="hk-btn sm primary" data-jump="#qrPassCard"><i data-lucide="qr-code"></i>Open Venue QR Pass</button></div>` : ''}
+          ${lockedByAttendance ? `<div class="hk-msg err" style="margin-top:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px"><div style="display:flex;align-items:flex-start;gap:8px;flex:1;min-width:220px"><i data-lucide="qr-code"></i><span><b>Venue Attendance Check-In Required:</b> Show your Venue QR Pass at the check-in desk first. Once scanned by a volunteer or organiser, Prototype submission unlocks automatically here.</span></div><button type="button" class="hk-btn sm primary" data-jump="#qrPassCard"><i data-lucide="qr-code"></i>Open Venue QR Pass</button></div>` : ''}
           ${protoCfg.instructions ? `<div class="hk-msg ok" style="margin-top:10px"><i data-lucide="clipboard-list"></i><span>${esc(protoCfg.instructions)}</span></div>` : ''}
-          ${protoDl && now < protoDl ? `<div class="hk-countdown" style="margin-top:10px"><i data-lucide="timer"></i><span>Prototype window closes in</span><span class="tval" data-cd="${protoDl}">${C.countdownText(protoDl, now)}</span></div>` : ''}
+          ${protoNotStarted
+            ? `<div class="hk-countdown gold" style="margin-top:10px"><i data-lucide="clock"></i><span>Prototype submission starts on ${C.fmtDT(protoStart)}</span><span class="tval" data-cd="${protoStart}">${C.countdownText(protoStart, now)}</span></div>`
+            : (protoDl && now < protoDl ? `<div class="hk-countdown" style="margin-top:10px"><i data-lucide="timer"></i><span>Prototype window closes in</span><span class="tval" data-cd="${protoDl}">${C.countdownText(protoDl, now)}</span></div>` : '')}
           <form id="protoForm" class="hk-form" novalidate style="margin-top:12px">
             <div class="hk-field"><label>Prototype / Build Name</label><input class="hk-input" name="title" maxlength="140" required placeholder="e.g. Working Prototype v1" value="${esc(protoSub?.title || sub?.title || '')}" ${protoOpenNow ? '' : 'disabled'}></div>
             <div class="hk-field"><label>What did you build? <small>features, working flow, tech stack</small></label><textarea class="hk-textarea" name="details" maxlength="3500" required placeholder="Describe what works in your prototype, architecture, and any test credentials…" style="min-height:96px" ${protoOpenNow ? '' : 'disabled'}>${esc(protoSub?.details || '')}</textarea></div>
             <div class="hk-grid2">
-              ${askRepo ? `<div class="hk-field"><label>GitHub Repository Link <small>${protoCfg.reqRepo ? 'required' : 'optional'}</small></label><input class="hk-input" name="repoUrl" type="url" placeholder="https://github.com/..." value="${esc(protoSub?.repoUrl || sub?.repoUrl || '')}" ${protoCfg.reqRepo ? 'required' : ''} ${protoOpenNow ? '' : 'disabled'}></div>` : ''}
-              ${askDemo ? `<div class="hk-field"><label>Hosted Prototype / Live Link <small>${protoCfg.reqDemo ? 'required' : 'optional'}</small></label><input class="hk-input" name="demoUrl" type="url" placeholder="https://..." value="${esc(protoSub?.demoUrl || sub?.demoUrl || '')}" ${protoCfg.reqDemo ? 'required' : ''} ${protoOpenNow ? '' : 'disabled'}></div>` : ''}
+              ${askRepo ? `<div class="hk-field"><label>GitHub Repository Link <small>${protoCfg.reqRepo ? 'required' : 'optional'}</small></label><div class="hk-verify-row"><input class="hk-input" name="repoUrl" type="url" placeholder="https://github.com/owner/repo" value="${esc(protoSub?.repoUrl || sub?.repoUrl || '')}" ${protoCfg.reqRepo ? 'required' : ''} ${protoOpenNow ? '' : 'disabled'}><button type="button" class="hk-btn sm" data-verify-link="repoUrl" data-verify-kind="github" ${protoOpenNow ? '' : 'disabled'}><i data-lucide="shield-check"></i>Verify</button></div><div class="hk-verify-stat hk-hidden" id="verify_repoUrl"></div></div>` : ''}
+              ${askDemo ? `<div class="hk-field"><label>Hosted Prototype / Live Link <small>${protoCfg.reqDemo ? 'required' : 'optional'}</small></label><div class="hk-verify-row"><input class="hk-input" name="demoUrl" type="url" placeholder="https://..." value="${esc(protoSub?.demoUrl || sub?.demoUrl || '')}" ${protoCfg.reqDemo ? 'required' : ''} ${protoOpenNow ? '' : 'disabled'}><button type="button" class="hk-btn sm" data-verify-link="demoUrl" data-verify-kind="web" ${protoOpenNow ? '' : 'disabled'}><i data-lucide="shield-check"></i>Verify</button></div><div class="hk-verify-stat hk-hidden" id="verify_demoUrl"></div></div>` : ''}
               ${askVideo ? `<div class="hk-field"><label>Demo Video Link <small>${protoCfg.reqVideo ? 'required' : 'optional'}</small></label><input class="hk-input" name="videoUrl" type="url" placeholder="https://drive.google.com/... or YouTube" value="${esc(protoSub?.videoUrl || sub?.videoUrl || '')}" ${protoCfg.reqVideo ? 'required' : ''} ${protoOpenNow ? '' : 'disabled'}></div>` : ''}
-              ${askExtra ? `<div class="hk-field"><label>Additional Docs / Figma Link <small>optional</small></label><input class="hk-input" name="extraUrl" type="url" placeholder="https://..." value="${esc(protoSub?.extraUrl || '')}" ${protoOpenNow ? '' : 'disabled'}></div>` : ''}
+              ${askExtra ? `<div class="hk-field"><label>Additional Docs / Figma Link <small>${protoCfg.reqExtra ? 'required' : 'optional'}</small></label><input class="hk-input" name="extraUrl" type="url" placeholder="https://..." value="${esc(protoSub?.extraUrl || '')}" ${protoCfg.reqExtra ? 'required' : ''} ${protoOpenNow ? '' : 'disabled'}></div>` : ''}
             </div>
             <div id="protoErr" class="hk-msg err hk-hidden"></div>
             ${protoOpenNow
               ? `<div style="display:flex;gap:10px;flex-wrap:wrap"><button class="hk-btn primary" type="submit"><i data-lucide="rocket"></i>${protoSub ? 'Update Prototype' : 'Submit Prototype'}</button>${protoSub ? `<button type="button" class="hk-btn ghost" id="cancelEditProtoBtn2">Cancel</button>` : ''}</div>`
-              : `<div class="hk-msg ${lockedByAttendance ? 'err' : (!isLeader ? 'ok' : 'err')}"><i data-lucide="${lockedByAttendance ? 'qr-code' : (!isLeader ? 'users' : 'lock')}"></i><span>${lockedByAttendance ? 'Locked until a team member checks in via QR at the offline venue desk.' : (!isLeader ? `Only your team leader (${esc(reg.name)}) submits the Next Round prototype.` : `The prototype deadline (${C.fmtDT(protoDl)}) has passed.`)}</span></div>`}
+              : `<div class="hk-msg ${protoNotStarted ? 'warn' : (lockedByAttendance ? 'err' : (!isLeader ? 'ok' : 'err'))}"><i data-lucide="${protoNotStarted ? 'clock' : (lockedByAttendance ? 'qr-code' : (!isLeader ? 'users' : 'lock'))}"></i><span>${protoNotStarted ? `Submission opens on ${C.fmtDT(protoStart)}.` : (lockedByAttendance ? 'Locked until a team member checks in via QR at the offline venue desk.' : (!isLeader ? `Only your team leader (${esc(reg.name)}) submits the Prototype round.` : `The prototype deadline (${C.fmtDT(protoDl)}) has passed.`))}</span></div>`}
           </form>
         </section>`;
       }
@@ -858,7 +868,7 @@ export async function dash(cx, hid, opts = {}){
         <img id="dashQrImg" alt="Event check-in QR pass" width="160" height="160" style="border-radius:10px;background:#fff;padding:6px;cursor:pointer" title="Click to view full pass &amp; wallet" data-google-wallet>
         <div class="grow" style="min-width:140px;display:grid;gap:6px">
           ${passUsed ? `<span class="hk-qr-used-badge"><i data-lucide="circle-check"></i>Pass Scanned &amp; Consumed${passUsedAt ? ' · ' + esc(C.fmtSec(passUsedAt)) : ''}</span>` : `<span class="hk-chip neutral"><i data-lucide="scan-line"></i>Ready for Single-Use Scan</span>`}
-          <code class="hk-xs hk-muted" style="word-break:break-all">${esc(chkPayload)}</code>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span class="hk-xs hk-muted">Pass Code:</span><code class="hk-code-pill" style="padding:4px 10px;font-size:.94rem;letter-spacing:.14em">${esc(chkPayload)}</code></div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px">
             <button type="button" class="hk-btn sm primary" data-download-qr><i data-lucide="download"></i>Download QR</button>
             <button type="button" class="hk-btn sm" data-google-wallet><i data-lucide="wallet"></i>Add to Google Wallet</button>
@@ -1108,6 +1118,7 @@ export async function dash(cx, hid, opts = {}){
       if(protoCfg.reqRepo && !d.repoUrl) return perr('GitHub Repository link is required.');
       if(protoCfg.reqDemo && !d.demoUrl) return perr('Prototype live link is required.');
       if(protoCfg.reqVideo && !d.videoUrl) return perr('Demo video link is required.');
+      if(protoCfg.reqExtra && !d.extraUrl) return perr('Additional docs / Figma link is required.');
       for(const k of ['repoUrl', 'demoUrl', 'videoUrl', 'extraUrl']){
         if(d[k] && !C.isUrl(d[k])) return perr('Links must start with https://');
       }
@@ -1383,6 +1394,31 @@ export async function dash(cx, hid, opts = {}){
     if(e.target.closest('#cancelEditProtoBtn, #cancelEditProtoBtn2')){
       editingProto = false;
       render();
+      return;
+    }
+    const vBtn = e.target.closest('[data-verify-link]');
+    if(vBtn){
+      const fieldName = vBtn.dataset.verifyLink;
+      const kind = vBtn.dataset.verifyKind || 'web';
+      const pfEl = $('#protoForm', view);
+      const inputEl = pfEl ? pfEl.querySelector(`[name="${fieldName}"]`) : null;
+      const statEl = pfEl ? $(`#verify_${fieldName}`, pfEl) : null;
+      const rawUrl = (inputEl?.value || '').trim();
+      if(!statEl) return;
+      statEl.className = 'hk-verify-stat wait';
+      statEl.innerHTML = '<span class="hk-spin" style="width:12px;height:12px"></span><span>Checking URL live reachability…</span>';
+      vBtn.disabled = true;
+      try {
+        const res = await C.verifyProjectLink(rawUrl, kind);
+        statEl.className = `hk-verify-stat ${res.valid ? 'ok' : 'bad'}`;
+        statEl.innerHTML = `<i data-lucide="${res.valid ? 'circle-check' : 'circle-alert'}" style="width:14px;height:14px;flex:none"></i><span>${esc(res.message || (res.valid ? 'Link verified!' : 'Could not verify link.'))}</span>`;
+      } catch(err){
+        statEl.className = 'hk-verify-stat bad';
+        statEl.innerHTML = `<i data-lucide="circle-alert" style="width:14px;height:14px;flex:none"></i><span>${esc(err?.message || 'Verification failed.')}</span>`;
+      } finally {
+        vBtn.disabled = false;
+        icons(statEl);
+      }
       return;
     }
     const pickC = e.target.closest('[data-pickcert]');

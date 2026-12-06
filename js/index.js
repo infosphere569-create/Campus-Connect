@@ -41,8 +41,29 @@ function formatMilestonePlus(n) {
   return { target: Math.round(num / 1000) * 1000, suffix: '+' };
 }
 
+function setStatsLoading(loading) {
+  document.querySelectorAll('[data-live-stat]').forEach((el) => {
+    if (loading) {
+      el.classList.add('is-loading');
+      el.setAttribute('aria-busy', 'true');
+    } else {
+      el.classList.remove('is-loading');
+      el.removeAttribute('aria-busy');
+      el.removeAttribute('aria-label');
+    }
+  });
+}
+
+function clearStatLoading(el) {
+  if (!el) return;
+  el.classList.remove('is-loading');
+  el.removeAttribute('aria-busy');
+  el.removeAttribute('aria-label');
+}
+
 function animateCounter(el, target, duration = 1200, suffix = '') {
   if (!el || typeof target !== 'number' || !Number.isFinite(target)) return;
+  clearStatLoading(el);
 
   // Respect user preference for reduced motion
   if (typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
@@ -81,7 +102,10 @@ function triggerStatsAnimation() {
     const key = el.getAttribute('data-live-stat');
     const raw = liveStatsState.data[key];
     if (typeof raw !== 'number' || !Number.isFinite(raw)) {
-      if (liveStatsState.settled) el.textContent = '0';
+      if (liveStatsState.settled) {
+        clearStatLoading(el);
+        el.textContent = '0';
+      }
       return;
     }
     if (raw === 0 && !liveStatsState.settled) return;
@@ -93,7 +117,10 @@ function triggerStatsAnimation() {
       suffix = m.suffix;
     }
     const sig = `${target}${suffix}`;
-    if (liveStatsState.animatedKeys[key] === sig) return;
+    if (liveStatsState.animatedKeys[key] === sig) {
+      clearStatLoading(el);
+      return;
+    }
     liveStatsState.animatedKeys[key] = sig;
     // Staggered roll-in across the cards for visual polish
     setTimeout(() => {
@@ -143,53 +170,56 @@ async function loadLandingStats() {
   statsStarted = true;
   const els = [...document.querySelectorAll('[data-live-stat]')];
   if (!els.length) return;
+  setStatsLoading(true);
   const stats = {};
   const online = typeof navigator === 'undefined' || navigator.onLine !== false;
 
-  if (db) {
-    try {
-      const ref = doc(db, 'publicStats', 'summary');
-      const snap = online ? await getDoc(ref) : await getDocFromCache(ref);
-      if (snap.exists()) Object.assign(stats, snap.data());
-    } catch {}
-    if (online) {
+  try {
+    if (db) {
       try {
-        const hkSnap = await getDocs(query(collection(db, 'hkHackathons'), where('status', '==', 'approved'), limit(300)));
-        const hackCount = hkSnap.size;
-        let regTotal = 0;
-        const clubSet = new Set();
-        hkSnap.forEach((d) => {
-          const data = d.data() || {};
-          regTotal += Math.max(0, Number(data.regCount) || 0);
-          const clubName = String(data.organiser?.org || data.hostName || data.brandName || data.college || '').trim().toLowerCase();
-          if (clubName) clubSet.add(clubName);
-        });
-        stats.hackathons = Math.max(Number(stats.hackathons) || 0, hackCount);
-        stats.students = Math.max(Number(stats.students) || 0, regTotal);
-        stats.clubs = Math.max(Number(stats.clubs) || 0, clubSet.size);
-      } catch {
+        const ref = doc(db, 'publicStats', 'summary');
+        const snap = online ? await getDoc(ref) : await getDocFromCache(ref);
+        if (snap.exists()) Object.assign(stats, snap.data());
+      } catch {}
+      if (online) {
         try {
-          const hkCount = (await getCountFromServer(query(collection(db, 'hkHackathons'), where('status', '==', 'approved')))).data().count;
-          if (typeof hkCount === 'number') stats.hackathons = Math.max(Number(stats.hackathons) || 0, hkCount);
-        } catch {}
+          const hkSnap = await getDocs(query(collection(db, 'hkHackathons'), where('status', '==', 'approved'), limit(300)));
+          const hackCount = hkSnap.size;
+          let regTotal = 0;
+          const clubSet = new Set();
+          hkSnap.forEach((d) => {
+            const data = d.data() || {};
+            regTotal += Math.max(0, Number(data.regCount) || 0);
+            const clubName = String(data.organiser?.org || data.hostName || data.brandName || data.college || '').trim().toLowerCase();
+            if (clubName) clubSet.add(clubName);
+          });
+          stats.hackathons = Math.max(Number(stats.hackathons) || 0, hackCount);
+          stats.students = Math.max(Number(stats.students) || 0, regTotal);
+          stats.clubs = Math.max(Number(stats.clubs) || 0, clubSet.size);
+        } catch {
+          try {
+            const hkCount = (await getCountFromServer(query(collection(db, 'hkHackathons'), where('status', '==', 'approved')))).data().count;
+            if (typeof hkCount === 'number') stats.hackathons = Math.max(Number(stats.hackathons) || 0, hkCount);
+          } catch {}
+        }
       }
     }
-  }
 
-  if (online && functions && (!stats.students || !stats.clubs || stats.resolvedIssues == null)) {
-    try {
-      const res = (await httpsCallable(functions, 'hkPublicStats')())?.data;
-      if (res && typeof res === 'object') {
-        Object.keys(res).forEach((k) => {
-          if (typeof res[k] === 'number') stats[k] = typeof stats[k] === 'number' ? Math.max(stats[k], res[k]) : res[k];
-        });
-      }
-    } catch {}
+    if (online && functions && (!stats.students || !stats.clubs || stats.resolvedIssues == null)) {
+      try {
+        const res = (await httpsCallable(functions, 'hkPublicStats')())?.data;
+        if (res && typeof res === 'object') {
+          Object.keys(res).forEach((k) => {
+            if (typeof res[k] === 'number') stats[k] = typeof stats[k] === 'number' ? Math.max(stats[k], res[k]) : res[k];
+          });
+        }
+      } catch {}
+    }
+  } finally {
+    liveStatsState.settled = true;
+    Object.assign(liveStatsState.data, stats);
+    triggerStatsAnimation();
   }
-
-  liveStatsState.settled = true;
-  Object.assign(liveStatsState.data, stats);
-  triggerStatsAnimation();
 }
 
 // Check demo or signed-in state first so we don't fire network requests that get aborted on redirect
