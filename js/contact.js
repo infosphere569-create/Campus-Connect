@@ -83,14 +83,32 @@ export async function handleContactSubmit(form) {
     submitBtn.innerHTML = '<span class="btn-spinner"></span> Sending…';
   }
 
-  const supportData = { name, email, category, message };
+  const supportEmail = 'support@campusconnectone.online';
+  const payload = {
+    name,
+    email,
+    category,
+    message,
+    _replyto: email,
+    _subject: `[Campus Connect One · ${category}] ${name}`,
+    _template: 'table',
+    _captcha: 'false'
+  };
 
   try {
-    const { httpsCallable } = await import('https://www.gstatic.com/firebasejs/12.2.1/firebase-functions.js');
-    const { functions } = await import('./firebase.js');
-    if (!functions) throw new Error('Service unavailable.');
-    const submitContactForm = httpsCallable(functions, 'submitContactForm');
-    await submitContactForm(supportData);
+    const res = await fetch(`https://formsubmit.co/ajax/${supportEmail}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Accept': 'application/json'
+      },
+      body: JSON.stringify(payload)
+    });
+    const data = await res.json().catch(() => ({}));
+    const ok = res.ok && (data?.success === true || data?.success === 'true' || data?.message);
+    if (!ok) {
+      throw new Error(data?.message || 'Unable to send message right now. Please try again.');
+    }
 
     form.style.transform = 'scale(0.95)';
     form.style.opacity = '0';
@@ -106,7 +124,7 @@ export async function handleContactSubmit(form) {
           </div>
           <h2 style="color: var(--text); margin: 0 0 8px;">Message sent</h2>
           <p style="color: var(--muted); max-width: 460px; margin: 0 auto 20px;">
-            Your message has been forwarded to <strong>support@campusconnectone.online</strong>. Our team will reply to your email shortly.
+            Your message has been forwarded to <strong>${supportEmail}</strong>. Our team will reply to your email shortly.
           </p>
           <div class="toolbar" style="justify-content: center;">
             <a href="home.html" class="btn primary">Return to Home</a>
@@ -118,13 +136,7 @@ export async function handleContactSubmit(form) {
     }, 300);
   } catch (err) {
     console.error('[Contact] Submission error:', err);
-    const code = String(err?.code || '');
-    const msg = String(err?.message || '');
-    const friendly =
-      code === 'functions/internal' || msg === 'internal' || /network|fetch|unavailable/i.test(msg)
-        ? 'Support form service is temporarily unreachable. Please email support@campusconnectone.online directly.'
-        : (msg || 'Something went wrong. Please try again.');
-    toast(friendly, 'error');
+    toast(err?.message || `Unable to send message right now. Please email ${supportEmail} directly.`, 'error');
     if (submitBtn) {
       submitBtn.disabled = false;
       submitBtn.innerHTML = originalBtnHtml;

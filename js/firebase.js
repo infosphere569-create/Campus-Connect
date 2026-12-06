@@ -50,14 +50,18 @@ if (typeof window !== 'undefined' && !window.__ccFirestoreConsolePatched) {
 }
 
 // Clear any previously corrupted Firestore 12.2.1 IndexedDB target cache without touching auth storage
-if (typeof window !== 'undefined' && window.indexedDB?.databases) {
-  window.indexedDB.databases().then((dbs) => {
-    (dbs || []).forEach((info) => {
-      if (info?.name && /^firestore\/\[DEFAULT\]\/campus-connect-2985d\//.test(info.name)) {
-        try { window.indexedDB.deleteDatabase(info.name); } catch {}
-      }
-    });
-  }).catch(() => {});
+if (typeof window !== 'undefined' && window.indexedDB) {
+  if (typeof window.indexedDB.databases === 'function') {
+    window.indexedDB.databases().then((dbs) => {
+      (dbs || []).forEach((info) => {
+        if (info?.name && /^firestore\/\[DEFAULT\]\/campus-connect-2985d\//.test(info.name)) {
+          try { window.indexedDB.deleteDatabase(info.name); } catch {}
+        }
+      });
+    }).catch(() => {});
+  } else {
+    try { window.indexedDB.deleteDatabase('firestore/[DEFAULT]/campus-connect-2985d/main'); } catch {}
+  }
 }
 
 if (isFirebaseConfigured) {
