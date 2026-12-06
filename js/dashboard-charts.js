@@ -1,17 +1,47 @@
 // Campus Connect One - Dashboard Visualization Engine
 // Powered by Recharts for real-time campus activity analytics.
 
+import { db } from './firebase.js';
+import { collection, getDocs, query, orderBy, limit } from 'https://www.gstatic.com/firebasejs/12.2.1/firebase-firestore.js';
+
+function formatDayLabel(dateKey) {
+  if (!dateKey) return '';
+  const dt = new Date(`${dateKey}T00:00:00Z`);
+  if (Number.isNaN(dt.getTime())) return String(dateKey);
+  return dt.toLocaleDateString('en-US', { weekday: 'short', timeZone: 'UTC' });
+}
+
 /**
  * Renders the 'Campus Pulse' activity trend chart.
- * Visualizes new posts and active issues over the last 7 days.
+ * Visualizes new posts and active issues over the last 7 days from publicStats/daily/days.
  */
 export async function renderCampusPulseChart() {
   const container = document.getElementById('campusPulseChart');
   if (!container) return;
 
+  if (!db) {
+    container.innerHTML = `<div class="small muted" style="padding:20px;text-align:center">Activity trends appear after the first week</div>`;
+    return;
+  }
+
   try {
-    // Load React and Recharts dependencies from vendor (node_modules via server route)
-    // We use unpkg as a reliable fallback if vendor path issues occur in some environments
+    const snap = await getDocs(query(collection(db, 'publicStats', 'daily', 'days'), orderBy('date', 'desc'), limit(7)));
+    if (snap.empty) {
+      container.innerHTML = `<div class="small muted" style="padding:20px;text-align:center">Activity trends appear after the first week</div>`;
+      return;
+    }
+
+    const docs = snap.docs
+      .map((d) => ({ id: d.id, ...d.data() }))
+      .sort((a, b) => String(a.date || a.id).localeCompare(String(b.date || b.id)));
+
+    const data = docs.map((d) => ({
+      name: formatDayLabel(d.date || d.id),
+      posts: Number(d.posts || 0),
+      issues: Number(d.issues || 0)
+    }));
+
+    // Load React and Recharts dependencies from unpkg
     const [React, ReactDOM] = await Promise.all([
       import('https://unpkg.com/react@18/umd/react.production.min.js').then(() => window.React),
       import('https://unpkg.com/react-dom@18/umd/react-dom.production.min.js').then(() => window.ReactDOM)
@@ -20,15 +50,6 @@ export async function renderCampusPulseChart() {
     await import('https://unpkg.com/recharts@2.12.7/umd/Recharts.js');
     const { ResponsiveContainer, AreaChart, Area, XAxis, YAxis, Tooltip, CartesianGrid } = window.Recharts;
 
-    // Generate dummy trend data (In a real app, this would fetch aggregates from Firestore)
-    const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-    const data = days.map(day => ({
-      name: day,
-      posts: Math.floor(Math.random() * 40) + 10,
-      issues: Math.floor(Math.random() * 15) + 5
-    }));
-
-    // Define the Chart Component using standard React.createElement (No JSX needed)
     const PulseChart = () => {
       return React.createElement(ResponsiveContainer, { width: '100%', height: '100%' },
         React.createElement(AreaChart, { data: data, margin: { top: 5, right: 0, left: -20, bottom: 0 } },
@@ -69,7 +90,6 @@ export async function renderCampusPulseChart() {
             fillOpacity: 1,
             fill: 'url(#colorIssues)'
           }),
-          // Add Gradients
           React.createElement('defs', null,
             React.createElement('linearGradient', { id: 'colorPosts', x1: '0', y1: '0', x2: '0', y2: '1' },
               React.createElement('stop', { offset: '5%', stopColor: '#5b5cf0', stopOpacity: 0.3 }),
@@ -89,6 +109,6 @@ export async function renderCampusPulseChart() {
 
   } catch (err) {
     console.error('[CampusPulse] Visualization error:', err);
-    container.innerHTML = `<div class="small muted" style="padding:20px;text-align:center">Failed to load activity trends.</div>`;
+    container.innerHTML = `<div class="small muted" style="padding:20px;text-align:center">Activity trends appear after the first week</div>`;
   }
 }

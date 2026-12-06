@@ -171,7 +171,7 @@
     import { currentUser } from './js/auth.js';
     window.addEventListener('DOMContentLoaded', () => {
       window.lucide?.createIcons();
-      if (currentUser || sessionStorage.getItem('cc-demo') === '1') {
+      if (currentUser) {
         const btn = document.getElementById('navAuthBtn');
         if (btn) {
           btn.textContent = 'Dashboard';

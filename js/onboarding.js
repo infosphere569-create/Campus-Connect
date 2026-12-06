@@ -2,7 +2,7 @@ import { auth, db } from "./firebase.js";
 import { onAuthStateChanged, updateProfile } from "https://www.gstatic.com/firebasejs/12.2.1/firebase-auth.js";
 import { doc, getDoc, setDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/12.2.1/firebase-firestore.js";
 import { uploadImage } from "./services.js";
-import { initials } from "./utils.js";
+import { initials, renderServiceUnavailable } from "./utils.js";
 
 const form = document.querySelector("#onboardingForm"), status = document.querySelector("#status");
 const avatarWrap = document.querySelector("#avatarPreviewWrap"), avatarInitials = document.querySelector("#avatarInitials"), avatarInput = document.querySelector("#avatarInput");
@@ -62,36 +62,8 @@ function prefillFields(data) {
   updateProgress();
 }
 
-if (!auth) {
-  try {
-    const demo = JSON.parse(localStorage.getItem('cc-demo-profile') || '{}');
-    prefillFields(demo);
-  } catch (e) {}
-
-  if (form) {
-    form.addEventListener("submit", async e => {
-      e.preventDefault();
-      status.textContent = "Saving profile…";
-      const value = id => document.querySelector("#" + id)?.value.trim() || '';
-      const name = value("fullName") || "Student";
-      const demoData = {
-        displayName: name,
-        course: value("course") || "B.Tech",
-        branch: value("branch") || "CSE",
-        year: value("year") || "3rd Year",
-        section: value("section") || "A",
-        college: value("college") || "Campus Connect One",
-        bio: value("bio"),
-        githubURL: value("githubURL"),
-        linkedinURL: value("linkedinURL"),
-        websiteURL: value("websiteURL")
-      };
-      try { localStorage.setItem('cc-demo-profile', JSON.stringify(demoData)); } catch (err) {}
-      sessionStorage.setItem('cc-just-registered', '1');
-      status.textContent = "Profile saved!";
-      setTimeout(() => location.href = "home.html", 350);
-    });
-  }
+if (!auth || !db) {
+  renderServiceUnavailable();
 } else {
   onAuthStateChanged(auth, async user => {
     if (!user) { location.href = "login.html"; return; }
@@ -131,7 +103,7 @@ if (!auth) {
             year: value("year"),
             section: value("section"),
             college,
-            collegeKey: college ? college.toLowerCase() : 'campus connect',
+            collegeKey: college ? college.toLowerCase() : '',
             bio: value("bio"),
             githubURL: value("githubURL"),
             linkedinURL: value("linkedinURL"),

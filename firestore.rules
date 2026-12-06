@@ -981,6 +981,10 @@ service cloud.firestore {
       allow read: if true;
       allow write: if false;
     }
+    match /publicStats/{doc}/{sub=**} {
+      allow read: if true;
+      allow write: if false;
+    }
 
     match /hkBannedEmails/{emailKey} {
       allow get: if signedIn();

@@ -51,21 +51,13 @@ function renderMessages(msgs){
  if(wasAtBottom)win.scrollTop=win.scrollHeight;
 }
 
-const DEMO_CHAT_MESSAGES = [
-  { id: 'm-1', authorName: 'Rohan Mehta', text: 'Hey everyone! Welcome to the group chat. What are you all working on this term?', createdAt: new Date(Date.now() - 3600000 * 4), pinned: false },
-  { id: 'm-2', authorName: 'Ananya Sen', text: 'Preparing for the algorithmic hackathon this weekend! Anyone need code reviews?', createdAt: new Date(Date.now() - 3600000 * 2), pinned: false },
-  { id: 'm-3', authorName: 'Ayush Kumar', text: 'Important: Next meetup is scheduled for Thursday 5 PM in Room 204.', createdAt: new Date(Date.now() - 3600000), pinned: true, broadcast: true }
-];
-
-let localMsgs = [...DEMO_CHAT_MESSAGES];
-
 export async function start(){
  if(document.body.dataset.page && document.body.dataset.page!=='group')return;
  if(!document.getElementById('chatWindow'))return;
  if(unsub){unsub();unsub=null;}
- groupId=getQuery('id')||'demo-grp-coders';
- if(groupId.startsWith('demo')||!db){
-  renderMessages(localMsgs);
+ groupId=getQuery('id');
+ if(!groupId||!db){
+  renderMessages([]);
   return;
  }
  try{
@@ -80,13 +72,21 @@ export async function start(){
   const msgs=snap.docs.map(d=>({id:d.id,...d.data()}));
   renderMessages(msgs);
  },err=>{
-  renderMessages([]);
+  const win=document.getElementById('chatWindow');
+  if(win){
+   win.innerHTML='<div class="empty"><i data-lucide="alert-triangle"></i><h3>Chat unavailable</h3><p class="muted">Could not connect to group chat. Check your connection or membership.</p></div>';
+   window.lucide?.createIcons();
+  }
  });
 }
 
 document.addEventListener('submit',async e=>{
  if(e.target?.id!=='chatForm')return;
  e.preventDefault();
+ if(!groupId||!db||!currentUser){
+  toast('Cannot send message right now.','error');
+  return;
+ }
  const input=document.getElementById('chatInput');
  const text=input?.value?.trim()||'';if(!text)return;
  const broadcastCheck=document.getElementById('broadcastCheck');
@@ -94,20 +94,6 @@ document.addEventListener('submit',async e=>{
  input.value='';
  const btn=e.currentTarget.querySelector('button[type="submit"]');if(btn)btn.disabled=true;
  try{
-  if(groupId?.startsWith('demo')||!db){
-   const newMsg = {
-    id: `local-m-${Date.now()}`,
-    text,
-    authorId: currentUser?.uid || 'demo-user',
-    authorName: currentProfile?.displayName || 'Student',
-    pinned: false,
-    broadcast: Boolean(wantsBroadcast),
-    createdAt: new Date()
-   };
-   localMsgs.push(newMsg);
-   renderMessages(localMsgs);
-   return;
-  }
   if(wantsBroadcast){
    await httpsCallable(getFunctions(),'broadcastGroupMessage')({groupId,text});
    if(broadcastCheck)broadcastCheck.checked=false;
@@ -116,17 +102,8 @@ document.addEventListener('submit',async e=>{
    await addDoc(collection(db,'groups',groupId,'messages'),{text,authorId:currentUser.uid,authorName:currentProfile?.displayName||'Student',pinned:false,broadcast:false,createdAt:serverTimestamp()});
   }
  }catch(err){
-  // fallback local message
-  localMsgs.push({
-    id: `local-m-${Date.now()}`,
-    text,
-    authorId: currentUser?.uid || 'demo-user',
-    authorName: currentProfile?.displayName || 'Student',
-    pinned: false,
-    broadcast: false,
-    createdAt: new Date()
-  });
-  renderMessages(localMsgs);
+  input.value=text;
+  toast(err?.message||'Could not send message.','error');
  }
  finally{if(btn)btn.disabled=false}
 });

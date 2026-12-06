@@ -1,19 +1,41 @@
 import './theme.js';
 import { getTheme } from './theme.js';
-import { $ } from './utils.js';
+import { $, escapeHtml, formatDateTime, toast } from './utils.js';
 import { onAuthStateChanged } from 'https://www.gstatic.com/firebasejs/12.2.1/firebase-auth.js';
 import { subscribeNewsletter } from './services.js';
-import { toast } from './utils.js';
 import { initChatbot } from './chatbot.js';
 import { auth, db, functions, isFirebaseConfigured } from './firebase.js';
 import { doc, getDoc, getDocFromCache, getDocs, collection, query, where, limit, getCountFromServer } from 'https://www.gstatic.com/firebasejs/12.2.1/firebase-firestore.js';
 import { httpsCallable } from 'https://www.gstatic.com/firebasejs/12.2.1/firebase-functions.js';
-import { initQuickRsvp, hydrateQuickRsvpButtons } from './quick-rsvp.js';
+import { initQuickRsvp, hydrateQuickRsvpButtons, fetchUpcomingEventPreviews } from './quick-rsvp.js';
 import './pwa.js';
 
 initChatbot();
 initQuickRsvp();
 hydrateQuickRsvpButtons(document);
+
+async function loadLandingEventPreview() {
+  const card = document.getElementById('landingPreviewEventCard');
+  if (!card) return;
+  try {
+    const items = await fetchUpcomingEventPreviews(1);
+    const ev = items[0];
+    if (!ev) {
+      card.hidden = true;
+      return;
+    }
+    const baseCount = Math.max(0, Number(ev.interestedCount ?? ev.rsvpCount ?? 0) || 0);
+    const title = ev.title || 'Upcoming event';
+    const meta = [formatDateTime(ev.date), ev.venue].filter(Boolean).join(' · ');
+    card.dataset.previewEventId = ev.id;
+    card.innerHTML = `<div class="preview-event-meta small muted">${escapeHtml(meta)}</div><h3>${escapeHtml(title)}</h3><div class="preview-event-footer"><span class="small muted">${escapeHtml(ev.organizer || 'Campus event')}</span><button type="button" class="quick-rsvp-badge sm" data-quick-rsvp="${escapeHtml(ev.id)}" data-rsvp-title="${escapeHtml(title)}" data-base-count="${baseCount}" aria-pressed="false" title="Register / RSVP in one click"><i data-lucide="calendar-plus"></i><span class="rsvp-label">Quick RSVP</span><span class="rsvp-count">${baseCount}</span></button></div>`;
+    card.hidden = false;
+    window.lucide?.createIcons({ root: card });
+    hydrateQuickRsvpButtons(card);
+  } catch {
+    card.hidden = true;
+  }
+}
 
 const root = $('[data-landing]');
 if (root) {
@@ -222,25 +244,21 @@ async function loadLandingStats() {
   }
 }
 
-// Check demo or signed-in state first so we don't fire network requests that get aborted on redirect
-const isDemo = sessionStorage.getItem('cc-demo') === '1' || localStorage.getItem('cc-demo') === '1';
-if (isDemo) {
-  location.replace('home.html');
+initLiveStatsScrollTrigger();
+if (!isFirebaseConfigured || !auth) {
+  document.documentElement.dataset.firebaseReady = 'false';
+  loadLandingStats();
+  loadLandingEventPreview();
 } else {
-  initLiveStatsScrollTrigger();
-  if (!isFirebaseConfigured || !auth) {
-    document.documentElement.dataset.firebaseReady = 'false';
+  document.documentElement.dataset.firebaseReady = 'true';
+  onAuthStateChanged(auth, (user) => {
+    if (user) {
+      location.replace('home.html');
+      return;
+    }
     loadLandingStats();
-  } else {
-    document.documentElement.dataset.firebaseReady = 'true';
-    onAuthStateChanged(auth, (user) => {
-      if (user) {
-        location.replace('home.html');
-        return;
-      }
-      loadLandingStats();
-    });
-  }
+    loadLandingEventPreview();
+  });
 }
 
 // Working Newsletter Subscription Listener with real-time email validation and feedback

@@ -14,24 +14,24 @@ function render(p) {
   $('[data-profile-bio]').textContent = p.bio || 'Part of the Campus Connect One community.';
   $('[data-profile-avatar]').innerHTML = p.photoURL ? `<img src="${escapeHtml(p.photoURL)}" alt="Profile photo">` : escapeHtml(initials(p.displayName));
   $('[data-profile-academic]').textContent = [p.course, p.branch, p.year].filter(Boolean).join(' • ') || 'Student';
-  $('#profileCollege').textContent = p.college || 'Nitra Technical Campus';
+  $('#profileCollege').textContent = p.college || '';
   const sectionEl = $('#profileSection');
   if (sectionEl) sectionEl.textContent = p.section ? `Section ${p.section}` : '';
 }
 
 function edit() {
-  const userEmail = currentUser?.email || profile.email || 'student@campusconnectone.online';
+  const userEmail = currentUser?.email || profile.email || '';
   showModal('Edit profile', `<form class="form" id="profileForm">
     <div class="field"><label>Name (Locked)</label><input value="${escapeHtml(profile.displayName || '')}" disabled style="opacity:.7;cursor:not-allowed"><small class="muted">Name credentials are locked.</small></div>
     <div class="field"><label>Email (Locked)</label><input value="${escapeHtml(userEmail)}" disabled style="opacity:.7;cursor:not-allowed"><small class="muted">Account email is locked.</small></div>
-    <div class="field"><label>College / Institution</label><input name="college" value="${escapeHtml(profile.college || 'Nitra Technical Campus')}" required placeholder="e.g. Nitra Technical Campus"></div>
+    <div class="field"><label>College / Institution</label><input name="college" value="${escapeHtml(profile.college || '')}" required placeholder="e.g. Your College or University"></div>
     <div class="field"><label>Bio</label><textarea name="bio" maxlength="250">${escapeHtml(profile.bio || '')}</textarea></div>
     <div class="field"><label>Profile photo</label><input id="profilePhoto" type="file" accept="image/*"><div id="profileUploadStatus" class="small muted">Use a clear image under 8 MB.</div></div>
     <div class="grid grid-2">
-      <div class="field"><label>Course</label><input name="course" value="${escapeHtml(profile.course || 'B.Tech')}"></div>
-      <div class="field"><label>Branch</label><input name="branch" value="${escapeHtml(profile.branch || 'CSE')}"></div>
-      <div class="field"><label>Year</label><input name="year" value="${escapeHtml(profile.year || '1st Year')}"></div>
-      <div class="field"><label>Section</label><input name="section" value="${escapeHtml(profile.section || 'A')}"></div>
+      <div class="field"><label>Course</label><input name="course" value="${escapeHtml(profile.course || '')}" placeholder="e.g. B.Tech"></div>
+      <div class="field"><label>Branch</label><input name="branch" value="${escapeHtml(profile.branch || '')}" placeholder="e.g. CSE"></div>
+      <div class="field"><label>Year</label><input name="year" value="${escapeHtml(profile.year || '')}" placeholder="e.g. 2nd Year"></div>
+      <div class="field"><label>Section</label><input name="section" value="${escapeHtml(profile.section || '')}" placeholder="e.g. A"></div>
     </div>
     <div class="field"><label>GitHub Profile URL</label><input name="githubURL" type="url" value="${escapeHtml(profile.githubURL || '')}" placeholder="https://github.com/username"></div>
     <div class="field"><label>LinkedIn Profile URL</label><input name="linkedinURL" type="url" value="${escapeHtml(profile.linkedinURL || '')}" placeholder="https://linkedin.com/in/username"></div>
@@ -41,6 +41,10 @@ function edit() {
 
   $('#profileForm')?.addEventListener('submit', async e => {
     e.preventDefault();
+    if (!db || !currentUser?.uid) {
+      toast('Service unavailable. Could not save profile.', 'error');
+      return;
+    }
     const btn = e.currentTarget.querySelector('button[type="submit"]');
     btn.disabled = true;
     const fd = new FormData(e.currentTarget);
@@ -54,7 +58,7 @@ function edit() {
           console.warn('Avatar upload fallback:', upErr);
         }
       }
-      const collegeName = String(fd.get('college') || 'Nitra Technical Campus').trim();
+      const collegeName = String(fd.get('college') || '').trim();
       const values = {
         college: collegeName,
         collegeKey: collegeName.toLowerCase(),
@@ -69,9 +73,7 @@ function edit() {
         photoURL,
         updatedAt: serverTimestamp()
       };
-      if (db && currentUser?.uid && currentUser.uid !== 'demo-user') {
-        await updateDoc(doc(db, 'users', profile.uid), values);
-      }
+      await updateDoc(doc(db, 'users', profile.uid), values);
       Object.assign(profile, values);
       render(profile);
       document.querySelector('.modal-backdrop')?.remove();
@@ -87,77 +89,57 @@ function empty(icon, title, body) {
   return `<div class="card empty"><i data-lucide="${icon}"></i><h3>${title}</h3><p class="muted">${body}</p></div>`;
 }
 
-const DEMO_SAVED = [
-  { id: 'demo-p-1', text: 'Central Library silent reading room schedule during exam month.', createdAt: new Date(Date.now() - 3600000 * 5) }
-];
-
-const DEMO_GROUPS = [
-  { id: 'demo-grp-coders', name: 'Campus Coders', category: 'Coding' },
-  { id: 'demo-grp-placement', name: 'Placement Prep 2026', category: 'Placement' }
-];
-
 async function loadPosts() {
   const box = $('[data-ptab-panel="posts"]');
   if (!box) return;
-  let posts = [];
-  if (db && currentUser?.uid && currentUser.uid !== 'demo-user') {
-    try {
-      const [snap, reposts] = await Promise.all([
-        getDocs(query(collection(db, 'posts'), where('authorId', '==', currentUser.uid), orderBy('createdAt', 'desc'), limit(30))),
-        getMyReposts(currentUser.uid).catch(() => [])
-      ]);
-      posts = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-      const combined = [...posts, ...reposts].sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0));
-      $('[data-stat-posts]').textContent = combined.length;
-
-      box.innerHTML = combined.length ? combined.map(p => `
-        <article class="card post-card" data-post-id="${p.id}">
-          ${p._reposted ? `<div class="small muted row" style="gap:4px;margin-bottom:6px"><i data-lucide="repeat-2"></i>You reposted</div>` : ''}
-          <div class="split" style="margin-bottom:8px">
-            <div class="row" style="gap:8px">
-              <span class="badge primary">${escapeHtml(profile?.college || 'Nitra Technical Campus')}</span>
-              <span class="small muted">${timeAgo(p.createdAt)}</span>
-            </div>
-            ${!p._reposted ? `<button class="btn icon ghost danger sm" data-delete-my-post="${p.id}" title="Delete post"><i data-lucide="trash-2"></i></button>` : ''}
-          </div>
-          <div class="post-text">${linkifyHtml(p.text || '')}</div>
-          ${p.imageURL ? `<img class="post-media" src="${escapeHtml(p.imageURL)}" alt="Post image">` : ''}
-          <div class="small muted" style="margin-top:8px">${p.likes || 0} likes · ${p.comments || 0} comments</div>
-        </article>
-      `).join('') : empty('pen-line', 'No posts yet', 'Share your first update with your campus.');
-      window.lucide?.createIcons();
-      return;
-    } catch (e) {
-      console.warn('Error loading posts:', e);
-    }
+  if (!db || !currentUser?.uid) {
+    $('[data-stat-posts]').textContent = '0';
+    box.innerHTML = empty('pen-line', 'No posts yet', 'Share your first update with your campus.');
+    window.lucide?.createIcons();
+    return;
   }
+  try {
+    const [snap, reposts] = await Promise.all([
+      getDocs(query(collection(db, 'posts'), where('authorId', '==', currentUser.uid), orderBy('createdAt', 'desc'), limit(30))),
+      getMyReposts(currentUser.uid).catch(() => [])
+    ]);
+    const posts = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    const combined = [...posts, ...reposts].sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0));
+    $('[data-stat-posts]').textContent = combined.length;
 
-  $('[data-stat-posts]').textContent = '1';
-  box.innerHTML = `
-    <article class="card post-card">
-      <div class="split" style="margin-bottom:8px">
-        <div class="row" style="gap:8px">
-          <span class="badge primary">${escapeHtml(profile?.college || 'Nitra Technical Campus')}</span>
-          <span class="small muted">Just now</span>
+    box.innerHTML = combined.length ? combined.map(p => `
+      <article class="card post-card" data-post-id="${p.id}">
+        ${p._reposted ? `<div class="small muted row" style="gap:4px;margin-bottom:6px"><i data-lucide="repeat-2"></i>You reposted</div>` : ''}
+        <div class="split" style="margin-bottom:8px">
+          <div class="row" style="gap:8px">
+            ${(p.college || profile?.college) ? `<span class="badge primary">${escapeHtml(p.college || profile.college)}</span>` : ''}
+            <span class="small muted">${timeAgo(p.createdAt)}</span>
+          </div>
+          ${!p._reposted ? `<button class="btn icon ghost danger sm" data-delete-my-post="${p.id}" title="Delete post"><i data-lucide="trash-2"></i></button>` : ''}
         </div>
-      </div>
-      <div class="post-text">Excited to be using Campus Connect One for college collaboration!</div>
-      <div class="small muted" style="margin-top:8px">4 likes · 1 comment</div>
-    </article>
-  `;
-  window.lucide?.createIcons();
+        <div class="post-text">${linkifyHtml(p.text || '')}</div>
+        ${p.imageURL ? `<img class="post-media" src="${escapeHtml(p.imageURL)}" alt="Post image">` : ''}
+        <div class="small muted" style="margin-top:8px">${p.likes || 0} likes · ${p.comments || 0} comments</div>
+      </article>
+    `).join('') : empty('pen-line', 'No posts yet', 'Share your first update with your campus.');
+    window.lucide?.createIcons();
+  } catch (e) {
+    console.warn('Error loading posts:', e);
+    $('[data-stat-posts]').textContent = '0';
+    box.innerHTML = empty('alert-triangle', 'Could not load posts', e.message || 'Please check your connection and try again.');
+    window.lucide?.createIcons();
+  }
 }
 
 async function loadGroups() {
   const box = $('[data-ptab-panel="groups"]');
   if (!box) return;
   let groups = [];
-  if (db && currentUser?.uid && currentUser.uid !== 'demo-user') {
+  if (db && currentUser?.uid) {
     try {
       groups = await getMyGroups();
     } catch (e) {}
   }
-  if (!groups.length) groups = DEMO_GROUPS;
   $('[data-stat-groups]').textContent = groups.length;
   box.innerHTML = groups.length ? groups.map(g => `<a class="card" href="group.html?id=${encodeURIComponent(g.id)}"><strong>${escapeHtml(g.name || 'Group')}</strong><div class="small muted">${escapeHtml(g.category || '')}</div></a>`).join('') : empty('users-round', 'No groups yet', 'Join a community from the Groups tab.');
   window.lucide?.createIcons();
@@ -167,12 +149,11 @@ async function loadSaved() {
   const box = $('[data-ptab-panel="saved"]');
   if (!box) return;
   let posts = [];
-  if (db && currentUser?.uid && currentUser.uid !== 'demo-user') {
+  if (db && currentUser?.uid) {
     try {
       posts = await getSavedPosts();
     } catch (e) {}
   }
-  if (!posts.length) posts = DEMO_SAVED;
   $('[data-stat-saved]').textContent = posts.length;
   box.innerHTML = posts.length ? posts.map(p => `<article class="card post-card"><div class="post-text">${linkifyHtml(p.text || '')}</div><div class="small muted" style="margin-top:8px">${timeAgo(p.createdAt)}</div></article>`).join('') : empty('bookmark', 'No saved posts', 'Tap Save on a post in the feed to keep it here.');
   window.lucide?.createIcons();
@@ -182,12 +163,11 @@ async function loadEvents() {
   const box = $('[data-ptab-panel="events"]');
   if (!box) return;
   let events = [];
-  if (db && currentUser?.uid && currentUser.uid !== 'demo-user') {
+  if (db && currentUser?.uid) {
     try {
       events = await getMyEventInterest();
     } catch (e) {}
   }
-  if (!events.length) events = [{ id: 'demo-ev-1', title: 'Campus Hacknight 2026', venue: 'Main Lab Block B' }];
   box.innerHTML = events.length ? events.map(e => `<a class="card" href="events.html"><strong>${escapeHtml(e.title || 'Event')}</strong><div class="small muted">${escapeHtml(e.venue || '')}</div></a>`).join('') : empty('calendar-days', 'No events yet', 'Mark yourself interested in an event to see it here.');
   window.lucide?.createIcons();
 }

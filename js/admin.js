@@ -27,12 +27,12 @@ function errorBox(msg){return `<div class="card empty"><i data-lucide="alert-tri
 function errorRow(cols,msg){return `<tr><td colspan="${cols}" class="muted">${escapeHtml(msg)}</td></tr>`}
 
 async function count(name,q){
-  if(!db) return Math.floor(Math.random() * 50) + 10;
+  if(!db) return '—';
   try{return (await getCountFromServer(q||collection(db,name))).data().count}catch{return '—'}
 }
 
 async function loadStats(){
- const jobs=[
+ const jobs=db?[
   ['users',count('users')],
   ['posts',count('posts')],
   ['comments',count('comments',collectionGroup(db,'comments'))],
@@ -41,6 +41,15 @@ async function loadStats(){
   ['issues',count('issues',query(collection(db,'issues'),where('status','in',['Open','Under Review','In Progress'])))],
   ['reports',count('reports')],
   ['events',count('events')],
+ ]:[
+  ['users',Promise.resolve('—')],
+  ['posts',Promise.resolve('—')],
+  ['comments',Promise.resolve('—')],
+  ['groups',Promise.resolve('—')],
+  ['groupRequests',Promise.resolve('—')],
+  ['issues',Promise.resolve('—')],
+  ['reports',Promise.resolve('—')],
+  ['events',Promise.resolve('—')],
  ];
  for(const [key,job] of jobs){
    const val = await job;
@@ -83,11 +92,6 @@ async function loadReports(){
     if(db){
       const snap=await getDocs(query(collection(db,'reports'),orderBy('createdAt','desc'),limit(30)));
       items=snap.docs.map(d=>({id:d.id,...d.data()}));
-    } else {
-      items = [
-        { id: 'rep-1', type: 'post', reason: 'Inappropriate content', status: 'pending', createdAt: new Date() },
-        { id: 'rep-2', type: 'comment', reason: 'Spam', status: 'pending', createdAt: new Date(Date.now() - 3600000) }
-      ];
     }
     rawReports = items;
     renderReports();
@@ -124,11 +128,6 @@ async function loadUsers(reset=true){
       const snap=await getDocs(query(...constraints));
       userCursor=snap.docs.at(-1)||userCursor;
       newRows=snap.docs.map(d=>({id:d.id,...d.data()}));
-    } else {
-      newRows = [
-        { id: 'u1', displayName: 'Ayush Kumar', email: 'ayush@example.edu', college: 'NITRA Technical Campus', role: 'student', createdAt: new Date() },
-        { id: 'u2', displayName: 'Priya Singh', email: 'priya@example.edu', college: 'IIT Delhi', role: 'moderator', createdAt: new Date(Date.now() - 86400000) }
-      ];
     }
     rawUsers=reset?newRows:rawUsers.concat(newRows);
     renderUsers();
@@ -198,11 +197,6 @@ async function loadPosts(){
     if(db){
       const snap=await getDocs(query(collection(db,'posts'),orderBy('createdAt','desc'),limit(30)));
       items=snap.docs.map(d=>({id:d.id,...d.data()}));
-    } else {
-      items = [
-        { id: 'p1', authorName: 'Aarav Sharma', text: 'Has anyone seen my library card? I lost it near the cafeteria.', likes: 5, comments: 2, reportCount: 0, createdAt: new Date() },
-        { id: 'p2', authorName: 'Sneha Verma', text: 'The canteen special today is actually good for once! 😂', likes: 24, comments: 8, reportCount: 1, createdAt: new Date(Date.now() - 7200000) }
-      ];
     }
     rawPosts = items;
     renderPosts();
@@ -229,10 +223,6 @@ async function loadGroups(){
     if(db){
       const snap=await getDocs(query(collection(db,'groups'),where('status','==','pending'),orderBy('createdAt','desc'),limit(15)));
       items = snap.docs.map(d=>({id:d.id, ...d.data()}));
-    } else {
-      items = [
-        { id: 'g-pend-1', name: 'Campus Photography Club', category: 'Arts', description: 'A place for shutterbugs to share their work.', createdAt: new Date() }
-      ];
     }
     const pendingCount = items.length;
     const badge=$('#badgePendingGroups');
@@ -252,11 +242,6 @@ async function loadGroupsTable(){
     if(db){
       const snap=await getDocs(query(collection(db,'groups'),orderBy('createdAt','desc'),limit(50)));
       items=snap.docs.map(d=>({id:d.id,...d.data()}));
-    } else {
-      items = [
-        { id: 'g1', name: 'Campus Coders', category: 'Technology', memberCount: 156, status: 'approved', createdAt: new Date(Date.now() - 86400000 * 30) },
-        { id: 'g2', name: 'Cricket Warriors', category: 'Sports', memberCount: 42, status: 'approved', createdAt: new Date(Date.now() - 86400000 * 15) }
-      ];
     }
     rawGroups = items;
     renderGroupsTable();
@@ -310,11 +295,6 @@ async function loadIssues(){
     if(db){
       const snap=await getDocs(query(collection(db,'issues'),orderBy('createdAt','desc'),limit(25)));
       items=snap.docs.map(d=>({id:d.id,...d.data()}));
-    } else {
-      items = [
-        { id: 'is1', title: 'Water cooler broken in Block C', description: 'It has been leaking for 3 days and now it stopped cooling.', status: 'Open', category: 'Infrastructure', location: 'Block C, 2nd Floor', supportCount: 15, createdAt: new Date() },
-        { id: 'is2', title: 'Library Wi-Fi very slow', description: 'Cannot even open Google Docs in the evening.', status: 'In Progress', category: 'IT Services', location: 'Central Library', supportCount: 42, createdAt: new Date(Date.now() - 86400000) }
-      ];
     }
     rawIssues=items;
     renderIssues();
@@ -357,10 +337,6 @@ async function loadEvents(){
       if(db){
         const psnap=await getDocs(query(collection(db,'events'),where('status','==','pending'),orderBy('createdAt','desc'),limit(20)));
         pitems = psnap.docs.map(d=>({id:d.id, ...d.data()}));
-      } else {
-        pitems = [
-          { id: 'ev-pend-1', title: 'Guest Lecture: AI in 2025', organizer: 'IEEE Student Branch', date: new Date(Date.now() + 86400000 * 5), venue: 'Main Auditorium' }
-        ];
       }
       pendingBox.innerHTML=pitems.length?pitems.map(ev=>{
         return `<div class="moderation-item"><div><strong>${escapeHtml(ev.title||'Untitled event')}</strong><div class="small muted">${escapeHtml(ev.organizer||'')} · ${formatDateTime(ev.date)} · ${escapeHtml(ev.venue||'')}</div></div><div class="toolbar"><button class="btn sm primary" data-approve-event="${ev.id}">Approve</button><button class="btn sm danger" data-reject-event="${ev.id}">Reject</button></div></div>`;
@@ -374,11 +350,6 @@ async function loadEvents(){
     if(db){
       const snap=await getDocs(query(collection(db,'events'),orderBy('date','asc'),limit(30)));
       items = snap.docs.map(d=>({id:d.id,...d.data()}));
-    } else {
-      items = [
-        { id: 'ev1', title: 'Tech Fest 2024', status: 'approved', organizer: 'Tech Society', date: new Date(Date.now() + 86400000 * 10), venue: 'Campus Grounds', interestedCount: 450 },
-        { id: 'ev2', title: 'Blood Donation Camp', status: 'approved', organizer: 'Red Cross', date: new Date(Date.now() + 86400000 * 2), venue: 'Health Center', interestedCount: 85 }
-      ];
     }
     box.innerHTML=items.length?items.map(ev=>`<div class="moderation-item"><div><strong>${escapeHtml(ev.title||'Untitled event')}</strong> <span class="badge ${ev.status==='approved'?'success':ev.status==='rejected'?'danger':'warning'}">${escapeHtml(ev.status||'pending')}</span><div class="small muted">${escapeHtml(ev.organizer||'')} · ${formatDateTime(ev.date)} · ${escapeHtml(ev.venue||'')}</div></div><div class="toolbar"><span class="badge">${Number(ev.interestedCount||0)} interested</span><button class="btn sm danger" data-remove-event="${ev.id}">Remove</button></div></div>`).join(''):'<div class="empty"><i data-lucide="calendar"></i><h3>No events yet</h3></div>';
     window.lucide?.createIcons();
@@ -390,15 +361,7 @@ async function loadAudit(){
   const box=$('[data-audit-rows]');
   if(!box) return;
   try{
-    let rows = [];
-    if(db){
-      rows = await listAuditLogs();
-    } else {
-      rows = [
-        { action: 'user_suspended', actorUid: 'admin-1', targetId: 'u1', createdAt: new Date() },
-        { action: 'post_deleted', actorUid: 'mod-1', targetId: 'p2', createdAt: new Date(Date.now() - 3600000) }
-      ];
-    }
+    const rows = db ? await listAuditLogs() : [];
     box.innerHTML=rows.length?rows.map(a=>`<tr><td><strong>${escapeHtml(a.action||'')}</strong></td><td class="small muted">${escapeHtml(a.actorUid||'—')}</td><td class="small muted">${escapeHtml(a.targetId||'—')}</td><td class="small muted">${formatDateTime(a.createdAt)}</td></tr>`).join(''):'<tr><td colspan="4" class="muted">No audit entries logged yet.</td></tr>';
   }catch(e){box.innerHTML=errorRow(4,e.message||'Could not load audit log.')}
 }
@@ -412,10 +375,6 @@ async function loadGroupRequests(){
     if(db){
       const snap=await getDocs(query(collection(db,'groupRequests'),where('status','==','pending'),orderBy('createdAt','desc'),limit(15)));
       items = snap.docs.map(d=>({id:d.id, ...d.data()}));
-    } else {
-      items = [
-        { id: 'req1', displayName: 'Rahul Mehra', groupName: 'Campus Coders', createdAt: new Date() }
-      ];
     }
     box.innerHTML=items.length?items.map(r=>{
       return `<div class="moderation-item"><div><strong>${escapeHtml(r.displayName||'A student')}</strong><div class="small muted">Wants to join ${escapeHtml(r.groupName||'a group')} · ${formatDateTime(r.createdAt)}</div></div><div class="toolbar"><button class="btn sm primary" data-approve-request="${r.id}">Approve</button><button class="btn sm" data-reject-request="${r.id}">Reject</button></div></div>`;
@@ -950,16 +909,11 @@ async function populateLiveRecordOptions() {
     } catch {}
   }
 
-  if (!records.length) {
-    records.push(
-      { id: 'demo-ev', label: 'Demo Event Registration: Campus Hacknight', payload: SAMPLE_PAYLOADS.event_registration },
-      { id: 'demo-iss', label: 'Demo Issue Update: Library Wi-Fi', payload: SAMPLE_PAYLOADS.issue_update },
-      { id: 'demo-grp', label: 'Demo Community Request: Campus Coders', payload: SAMPLE_PAYLOADS.community_join_request }
-    );
-  }
   studioState.liveRecords = records;
-  sel.innerHTML = '<option value="">Load Live Campus Record…</option>' +
-    records.map((r) => `<option value="${escapeHtml(r.id)}">${escapeHtml(r.label)}</option>`).join('');
+  sel.innerHTML = records.length
+    ? '<option value="">Load Live Campus Record…</option>' +
+      records.map((r) => `<option value="${escapeHtml(r.id)}">${escapeHtml(r.label)}</option>`).join('')
+    : '<option value="">No live records available</option>';
 }
 
 async function loadAutoEmailLogs() {
@@ -1159,14 +1113,6 @@ document.addEventListener('change', (e) => {
 subscribeAuth((u,p)=>{
   if(!requireAuth())return;
   adminProfile=p;
-  if(!db){
-    const banner=document.createElement('div');
-    banner.className='notice warning';
-    banner.style.marginBottom='16px';
-    banner.innerHTML='<strong>Demo mode.</strong> Showing simulated moderation data. Connect Firebase to manage live campus data.';
-    const target=document.querySelector('.page-head');
-    target?.parentElement?.insertBefore(banner,target.nextSibling);
-  }
   if(db && !hasRole('platformAdmin','moderator')){
     const root=document.querySelector('[data-app-main] section')||document.querySelector('main section');
     if(root){

@@ -1,46 +1,12 @@
 import {toggleEventInterest} from "./interactions.js";
 import {isEventInterested} from "./data-layer.js";
-import {getLocalRsvpMap, setLocalRsvp} from "./quick-rsvp.js";
 import './theme.js';
 import {db} from './firebase.js';
 import {subscribeAuth,requireAuth,currentUser} from './auth.js';
-import {collection,getDoc,getDocs,addDoc,updateDoc,deleteDoc,doc,query,where,orderBy,limit,serverTimestamp} from 'https://www.gstatic.com/firebasejs/12.2.1/firebase-firestore.js';
+import {collection,getDocs,addDoc,updateDoc,deleteDoc,doc,query,where,orderBy,limit,serverTimestamp} from 'https://www.gstatic.com/firebasejs/12.2.1/firebase-firestore.js';
 import { $, $$, escapeHtml, linkifyHtml, formatDateTime, toast, showModal } from './utils.js';
 
-const DEMO_EVENTS = [
-  {
-    id: 'demo-ev-1',
-    title: 'Campus Hacknight 2026',
-    organizer: 'Campus Coders',
-    venue: 'Main Lab Block B',
-    description: 'A 24-hour non-stop prototyping hackathon focusing on AI, Web3, and student campus utilities. Free food, mentor reviews and prizes!',
-    date: new Date(Date.now() + 86400000 * 3),
-    interestedCount: 78,
-    status: 'approved'
-  },
-  {
-    id: 'demo-ev-2',
-    title: 'Placement Talk: Tech Career Roadmap & System Design',
-    organizer: 'Placement Cell',
-    venue: 'Auditorium A',
-    description: 'Senior engineers share tips on cracking tech interviews, resume crafting, and portfolio building.',
-    date: new Date(Date.now() + 86400000 * 6),
-    interestedCount: 145,
-    status: 'approved'
-  },
-  {
-    id: 'demo-ev-3',
-    title: 'Annual Cultural Fest Auditions',
-    organizer: 'Music & Arts Society',
-    venue: 'Open Amphitheatre',
-    description: 'Calling all singers, dancers, instrumentalists, and stage actors for the annual college fest auditions.',
-    date: new Date(Date.now() + 86400000 * 10),
-    interestedCount: 92,
-    status: 'approved'
-  }
-];
-
-let allEvents = [...DEMO_EVENTS];
+let allEvents = [];
 
 function card(e){
   const d = e.date?.toDate ? e.date.toDate() : new Date(e.date);
@@ -76,17 +42,33 @@ export async function load(){
   if(!box) return;
 
   let items = [];
+  let loadError = null;
   if(db){
     try{
       const snap = await getDocs(query(collection(db,'events'),where('status','==','approved'),orderBy('date','asc'),limit(30)));
       items = snap.docs.map(d=>({id:d.id,...d.data()}));
     }catch(e){
-      console.warn('Events fetch fallback:', e);
-      items = DEMO_EVENTS;
+      console.warn('Events fetch error:', e);
+      loadError = e;
     }
+  } else {
+    loadError = new Error('Service unavailable.');
   }
-  if(!items.length) items = DEMO_EVENTS;
+
+  if(loadError){
+    allEvents = [];
+    box.innerHTML = `<div class="card empty"><i data-lucide="wifi-off"></i><h3>Could not load events</h3><p class="muted">${escapeHtml(loadError.message || 'Check your connection and try again.')}</p><button type="button" class="btn sm primary" id="retryEventsBtn" style="margin-top:12px"><i data-lucide="refresh-cw"></i>Retry</button></div>`;
+    window.lucide?.createIcons({ root: box });
+    document.getElementById('retryEventsBtn')?.addEventListener('click', () => load());
+    return;
+  }
+
   allEvents = items;
+  if(!items.length){
+    box.innerHTML = `<div class="card empty"><i data-lucide="calendar-days"></i><h3>No upcoming events</h3><p class="muted">Be the first to propose a campus event.</p><button type="button" class="btn primary sm" data-propose-event style="margin-top:12px"><i data-lucide="calendar-plus"></i>Propose an event</button></div>`;
+    window.lucide?.createIcons({ root: box });
+    return;
+  }
 
   box.innerHTML = items.map(card).join('');
   window.lucide?.createIcons();
@@ -102,7 +84,7 @@ function proposeForm(existing){
     <div class="grid grid-2">
       <div class="field">
         <label>Title</label>
-        <input name="title" required maxlength="140" value="${existing?escapeHtml(existing.title):''}" placeholder="e.g. Campus Hacknight">
+        <input name="title" required maxlength="140" value="${existing?escapeHtml(existing.title):''}" placeholder="e.g. Annual Tech Workshop">
       </div>
       <div class="field">
         <label>Organizer</label>
@@ -151,28 +133,19 @@ function proposeForm(existing){
         date: new Date(dateVal)
       };
 
+      if(!db || !currentUser?.uid) throw new Error('Service unavailable.');
       if(isEdit){
-        if(db && !existing.id.startsWith('demo')) await updateDoc(doc(db,'events',existing.id),payload);
+        await updateDoc(doc(db,'events',existing.id),payload);
         toast('Event updated');
       }else{
-        if(db){
-          await addDoc(collection(db,'events'),{
-            ...payload,
-            searchName: payload.title.toLowerCase(),
-            status: 'approved',
-            interestedCount: 0,
-            createdBy: currentUser?.uid || 'demo-user',
-            createdAt: serverTimestamp()
-          });
-        } else {
-          allEvents.unshift({
-            id: `ev-${Date.now()}`,
-            ...payload,
-            interestedCount: 0,
-            status: 'approved',
-            createdBy: currentUser?.uid || 'demo-user'
-          });
-        }
+        await addDoc(collection(db,'events'),{
+          ...payload,
+          searchName: payload.title.toLowerCase(),
+          status: 'approved',
+          interestedCount: 0,
+          createdBy: currentUser.uid,
+          createdAt: serverTimestamp()
+        });
         toast('Event submitted and scheduled!');
       }
       document.querySelector('.modal-backdrop')?.remove();
@@ -191,7 +164,7 @@ function toLocalInput(d){
 }
 
 document.addEventListener('click',async e=>{
-  if(e.target.closest('#proposeEventBtn')){
+  if(e.target.closest('#proposeEventBtn, [data-propose-event]')){
     proposeForm(null);
     return;
   }
@@ -201,32 +174,33 @@ document.addEventListener('click',async e=>{
     const cardEl = b.closest('[data-event-id]');
     const id = cardEl?.dataset.eventId;
     if(!id) return;
+    if(!db || !currentUser?.uid){
+      toast('Please sign in to RSVP.', 'error');
+      return;
+    }
 
     const wasActive = b.classList.contains('active');
     const nextActive = !wasActive;
     b.classList.toggle('active', nextActive);
 
     const span = b.querySelector('[data-interest-count]');
-    let nextCount = 0;
+    const prevCount = span ? Number((span.textContent.match(/\d+/)||[0])[0]) : 0;
+    const nextCount = Math.max(0, prevCount + (nextActive ? 1 : -1));
     if(span){
-      const n = Number((span.textContent.match(/\d+/)||[0])[0]);
-      nextCount = Math.max(0, n + (nextActive ? 1 : -1));
       span.textContent = `Interested · ${nextCount}`;
     }
-    setLocalRsvp(id, nextActive, nextCount);
-    toast(nextActive ? 'Marked interested!' : 'Interest removed');
 
-    if(db && !id.startsWith('demo')){
-      toggleEventInterest(id).catch(err => {
+    toggleEventInterest(id)
+      .then(() => {
+        toast(nextActive ? 'Marked interested!' : 'Interest removed');
+      })
+      .catch(err => {
         b.classList.toggle('active', wasActive);
         if(span){
-          const revertCount = Math.max(0, nextCount + (wasActive ? 1 : -1));
-          span.textContent = `Interested · ${revertCount}`;
-          setLocalRsvp(id, wasActive, revertCount);
+          span.textContent = `Interested · ${prevCount}`;
         }
         toast(err?.message || 'Could not update RSVP.', 'error');
       });
-    }
     return;
   }
 
@@ -243,7 +217,8 @@ document.addEventListener('click',async e=>{
     if(!confirm('Remove this event?')) return;
     const evId = delBtn.dataset.deleteEvent;
     try{
-      if(db && !evId.startsWith('demo')) await deleteDoc(doc(db,'events',evId));
+      if(!db) throw new Error('Service unavailable.');
+      await deleteDoc(doc(db,'events',evId));
       allEvents = allEvents.filter(x => x.id !== evId);
       toast('Event removed');
       load();
@@ -257,19 +232,8 @@ document.addEventListener('click',async e=>{
 subscribeAuth((u,p)=>{if(document.body.dataset.page && document.body.dataset.page !== 'events') return;if(!requireAuth())return;load()});
 
 export async function refreshEventInterestButton(eventId,button){
-  if(!button) return;
+  if(!button || !db) return;
   try{
-    if(db && !eventId.startsWith('demo')){
-      button.classList.toggle("active", await isEventInterested(eventId));
-      return;
-    }
-    const local = getLocalRsvpMap()[eventId];
-    if(local){
-      button.classList.toggle("active", Boolean(local.joined));
-      const span = button.querySelector('[data-interest-count]');
-      if(span && typeof local.count === 'number'){
-        span.textContent = `Interested · ${local.count}`;
-      }
-    }
+    button.classList.toggle("active", await isEventInterested(eventId));
   }catch(e){}
 }

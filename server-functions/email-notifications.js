@@ -94,14 +94,14 @@ const EVENT_TYPES = {
       { label: "Registration ID", value: "{{registrationId}}" }
     ],
     placeholders: [
-      { key: "recipientName", label: "Recipient Name", required: true, example: "Aarav Sharma" },
-      { key: "recipientEmail", label: "Recipient Email", required: true, example: "aarav@campus.edu" },
-      { key: "eventTitle", label: "Event Title", required: true, example: "Campus Hacknight 2026" },
-      { key: "eventOrganizer", label: "Organizer / Club", required: false, example: "Campus Coders" },
+      { key: "recipientName", label: "Recipient Name", required: true, example: "Student Name" },
+      { key: "recipientEmail", label: "Recipient Email", required: true, example: "student@campus.edu" },
+      { key: "eventTitle", label: "Event Title", required: true, example: "Annual Tech Workshop" },
+      { key: "eventOrganizer", label: "Organizer / Club", required: false, example: "Campus Organizing Team" },
       { key: "eventDate", label: "Event Date & Time", required: false, example: "Fri, 20 Nov 2026, 10:00 AM IST" },
-      { key: "eventVenue", label: "Event Venue", required: false, example: "Main Lab Block B" },
-      { key: "registrationId", label: "Registration Reference", required: false, example: "EVT-94821" },
-      { key: "organiserNote", label: "Organizer Note", required: false, example: "Please bring your student ID card and laptop." },
+      { key: "eventVenue", label: "Event Venue", required: false, example: "Main Seminar Hall" },
+      { key: "registrationId", label: "Registration Reference", required: false, example: "EVT-00001" },
+      { key: "organiserNote", label: "Organizer Note", required: false, example: "Please bring your student ID card." },
       { key: "actionUrl", label: "Dashboard / Event URL", required: false, example: "https://campusconnectone.online/events.html" }
     ]
   },
@@ -131,8 +131,8 @@ const EVENT_TYPES = {
       { label: "Status", value: "{{eventStatus}}" }
     ],
     placeholders: [
-      { key: "recipientName", label: "Organizer Name", required: true, example: "Priya Patel" },
-      { key: "recipientEmail", label: "Organizer Email", required: true, example: "priya@campus.edu" },
+      { key: "recipientName", label: "Organizer Name", required: true, example: "Organizer Name" },
+      { key: "recipientEmail", label: "Organizer Email", required: true, example: "organizer@campus.edu" },
       { key: "eventTitle", label: "Event Title", required: true, example: "AI Systems Workshop" },
       { key: "eventOrganizer", label: "Club / Organizer", required: false, example: "IEEE Student Branch" },
       { key: "eventDate", label: "Event Date & Time", required: false, example: "Sat, 28 Nov 2026, 2:00 PM IST" },
@@ -279,11 +279,11 @@ const EVENT_TYPES = {
       { label: "Submitted", value: "{{requestedAt}}" }
     ],
     placeholders: [
-      { key: "recipientName", label: "Community Leader Name", required: true, example: "Rohan Verma" },
-      { key: "recipientEmail", label: "Leader Email", required: true, example: "rohan@campus.edu" },
-      { key: "communityName", label: "Community Name", required: true, example: "Campus Coders" },
+      { key: "recipientName", label: "Community Leader Name", required: true, example: "Community Lead" },
+      { key: "recipientEmail", label: "Leader Email", required: true, example: "lead@campus.edu" },
+      { key: "communityName", label: "Community Name", required: true, example: "Campus Community" },
       { key: "communityCategory", label: "Community Category", required: false, example: "Coding" },
-      { key: "requesterName", label: "Requester Name", required: true, example: "Ananya Gupta" },
+      { key: "requesterName", label: "Requester Name", required: true, example: "Applicant Name" },
       { key: "requesterMeta", label: "Requester Branch/Year", required: false, example: " (CSE · 2nd Year)" },
       { key: "requestStatus", label: "Request Status", required: false, example: "Pending Review" },
       { key: "requestedAt", label: "Submitted At", required: false, example: "Sun, 15 Nov 2026, 6:15 PM IST" },
@@ -316,9 +316,9 @@ const EVENT_TYPES = {
       { label: "Approved By", value: "{{reviewerName}}" }
     ],
     placeholders: [
-      { key: "recipientName", label: "Member Name", required: true, example: "Ananya Gupta" },
-      { key: "recipientEmail", label: "Member Email", required: true, example: "ananya@campus.edu" },
-      { key: "communityName", label: "Community Name", required: true, example: "Campus Coders" },
+      { key: "recipientName", label: "Member Name", required: true, example: "Applicant Name" },
+      { key: "recipientEmail", label: "Member Email", required: true, example: "applicant@campus.edu" },
+      { key: "communityName", label: "Community Name", required: true, example: "Campus Community" },
       { key: "communityCategory", label: "Category", required: false, example: "Coding" },
       { key: "requestStatus", label: "Membership Status", required: false, example: "Approved" },
       { key: "reviewerName", label: "Reviewed By", required: false, example: "Community Lead" },
@@ -351,9 +351,9 @@ const EVENT_TYPES = {
       { label: "Decision", value: "{{requestStatus}}" }
     ],
     placeholders: [
-      { key: "recipientName", label: "Applicant Name", required: true, example: "Ananya Gupta" },
-      { key: "recipientEmail", label: "Applicant Email", required: true, example: "ananya@campus.edu" },
-      { key: "communityName", label: "Community Name", required: true, example: "Robotics Core Team" },
+      { key: "recipientName", label: "Applicant Name", required: true, example: "Applicant Name" },
+      { key: "recipientEmail", label: "Applicant Email", required: true, example: "applicant@campus.edu" },
+      { key: "communityName", label: "Community Name", required: true, example: "Campus Community" },
       { key: "communityCategory", label: "Category", required: false, example: "Robotics" },
       { key: "requestStatus", label: "Decision", required: false, example: "Not Approved" },
       { key: "rejectionReason", label: "Reason / Note", required: false, example: "Cohort intake is currently full for this semester." },
@@ -385,9 +385,9 @@ const EVENT_TYPES = {
       { label: "Venue / Mode", value: "{{eventVenue}}" }
     ],
     placeholders: [
-      { key: "recipientName", label: "Participant Name", required: true, example: "Kabir Malhotra" },
-      { key: "recipientEmail", label: "Participant Email", required: true, example: "kabir@campus.edu" },
-      { key: "hackathonTitle", label: "Hackathon Title", required: true, example: "ABC — Any Buddy Can Code" },
+      { key: "recipientName", label: "Participant Name", required: true, example: "Participant Name" },
+      { key: "recipientEmail", label: "Participant Email", required: true, example: "participant@campus.edu" },
+      { key: "hackathonTitle", label: "Hackathon Title", required: true, example: "Campus Hackathon" },
       { key: "teamName", label: "Team Name", required: false, example: "Team Quantum" },
       { key: "eventDate", label: "Hackathon Schedule", required: false, example: "20 Nov – 21 Nov 2026 IST" },
       { key: "eventVenue", label: "Venue / Mode", required: false, example: "Campus Connect One Online" },

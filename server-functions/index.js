@@ -1,5 +1,6 @@
 const {onCall,HttpsError}=require("firebase-functions/v2/https");
 const {onDocumentCreated,onDocumentUpdated}=require("firebase-functions/v2/firestore");
+const {onSchedule}=require("firebase-functions/v2/scheduler");
 const {defineSecret,defineString}=require("firebase-functions/params");
 const admin=require("firebase-admin");
 admin.initializeApp();
@@ -354,3 +355,68 @@ exports.onGroupRequestUpdated=onDocumentUpdated({document:"groupRequests/{reques
     });
   }catch(e){ console.error("onGroupRequestUpdated email failed:",e); }
 });
+
+function utcDateKey(dateObj = new Date()) {
+  return dateObj.toISOString().slice(0, 10);
+}
+
+async function safeCount(queryRef, label) {
+  try {
+    const snap = await queryRef.count().get();
+    return Number(snap.data().count || 0);
+  } catch (err) {
+    console.warn(`[dailyStats] count skipped (${label}):`, err?.message || err);
+    return 0;
+  }
+}
+
+async function computeDailyStatsForDate(dateKey) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) {
+    throw new Error(`Invalid dateKey: ${dateKey}`);
+  }
+  const start = new Date(`${dateKey}T00:00:00.000Z`);
+  const end = new Date(start.getTime() + 86400000);
+  const startTs = admin.firestore.Timestamp.fromDate(start);
+  const endTs = admin.firestore.Timestamp.fromDate(end);
+
+  const [posts, issues, comments, newUsers] = await Promise.all([
+    safeCount(db.collection("posts").where("createdAt", ">=", startTs).where("createdAt", "<", endTs), `posts:${dateKey}`),
+    safeCount(db.collection("issues").where("createdAt", ">=", startTs).where("createdAt", "<", endTs), `issues:${dateKey}`),
+    safeCount(db.collectionGroup("comments").where("createdAt", ">=", startTs).where("createdAt", "<", endTs), `comments:${dateKey}`),
+    safeCount(db.collection("users").where("createdAt", ">=", startTs).where("createdAt", "<", endTs), `users:${dateKey}`)
+  ]);
+
+  const docData = {
+    date: dateKey,
+    posts,
+    issues,
+    comments,
+    newUsers,
+    updatedAt: admin.firestore.FieldValue.serverTimestamp()
+  };
+
+  await db.collection("publicStats").doc("daily").collection("days").doc(dateKey).set(docData, { merge: true });
+  return { date: dateKey, posts, issues, comments, newUsers };
+}
+
+exports.scheduledDailyPublicStats = onSchedule({ schedule: "55 23 * * *", timeZone: "UTC" }, async () => {
+  return computeDailyStatsForDate(utcDateKey(new Date()));
+});
+
+exports.refreshDailyPublicStats = onCall({ cors: true, invoker: "public" }, safe(async (request) => {
+  await requireStaff(request);
+  const d = request.data || {};
+  if (typeof d.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d.date.trim())) {
+    const entry = await computeDailyStatsForDate(d.date.trim());
+    return { ok: true, days: [entry] };
+  }
+  const numDays = Math.min(14, Math.max(1, Number(d.days) || 7));
+  const now = new Date();
+  const keys = [];
+  for (let i = numDays - 1; i >= 0; i--) {
+    const dt = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - i));
+    keys.push(utcDateKey(dt));
+  }
+  const results = await Promise.all(keys.map((k) => computeDailyStatsForDate(k)));
+  return { ok: true, days: results };
+}));

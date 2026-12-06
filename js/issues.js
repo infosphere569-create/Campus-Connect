@@ -127,31 +127,23 @@ async function raise(){
 
     try{
       let createdId = '';
-      if(db){
-        try{
-          const call=httpsCallable(getFunctions(),'submitAnonymousIssue');
-          const result=await call({title,description,category,severity,location});
-          createdId = result.data.id;
-        }catch(fnErr){
-          console.warn('submitAnonymousIssue function fallback:', fnErr);
-          const now = serverTimestamp();
-          const docRef = await addDoc(collection(db, 'issues'), {
-            title, description, category, severity, location,
-            status: 'Open', supportCount: 0,
-            displayName: 'Anonymous Student', isAnonymous: true,
-            authorUid: currentUser?.uid || 'anon',
-            authorId: currentUser?.uid || 'anon',
-            createdAt: now, updatedAt: now
-          });
-          createdId = docRef.id;
-        }
-      } else {
-        createdId = `local-iss-${Date.now()}`;
-        all.unshift({
-          id: createdId,
+      if(!db || !currentUser?.uid) throw new Error('Service unavailable.');
+      try{
+        const call=httpsCallable(getFunctions(),'submitAnonymousIssue');
+        const result=await call({title,description,category,severity,location});
+        createdId = result.data.id;
+      }catch(fnErr){
+        console.warn('submitAnonymousIssue function fallback:', fnErr);
+        const now = serverTimestamp();
+        const docRef = await addDoc(collection(db, 'issues'), {
           title, description, category, severity, location,
-          status: 'Open', supportCount: 0, createdAt: new Date()
+          status: 'Open', supportCount: 0,
+          displayName: 'Anonymous Student', isAnonymous: true,
+          authorUid: currentUser.uid,
+          authorId: currentUser.uid,
+          createdAt: now, updatedAt: now
         });
+        createdId = docRef.id;
       }
 
       document.querySelector('.modal-backdrop')?.remove();
@@ -180,24 +172,30 @@ document.addEventListener('click',async e=>{
   if(btn){
     const id=btn.dataset.support;
     if(!id)return;
+    if(!db || !currentUser?.uid){
+      toast('Please sign in to support issues.','error');
+      return;
+    }
     const cardEl=btn.closest('.issue-card');
     const countEl=cardEl?.querySelector('[data-support-count]');
     const wasActive=btn.classList.contains('active');
     const nextActive=!wasActive;
+    const prevVal=countEl?Number(countEl.textContent||0):0;
 
     btn.classList.toggle('active',nextActive);
     if(countEl){
-      const currentVal=Number(countEl.textContent||0);
-      countEl.textContent=String(Math.max(0,currentVal+(nextActive?1:-1)));
+      countEl.textContent=String(Math.max(0,prevVal+(nextActive?1:-1)));
     }
-    toast(nextActive?'Support recorded.':'Support removed.');
 
-    if(db && !id.startsWith('demo') && !id.startsWith('local')){
-      supportIssue(id,currentUser?.uid).catch(err=>{
+    supportIssue(id,currentUser.uid)
+      .then(()=>{
+        toast(nextActive?'Support recorded.':'Support removed.');
+      })
+      .catch(err=>{
         btn.classList.toggle('active',wasActive);
-        toast(err.message||'Could not save support.','error');
+        if(countEl)countEl.textContent=String(prevVal);
+        toast(err?.message||'Could not save support.','error');
       });
-    }
   }
 });
 

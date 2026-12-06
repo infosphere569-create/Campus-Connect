@@ -5,12 +5,6 @@ import {getLatestPosts,getNotifications,getLatestIssues} from './services.js';
 import { $, escapeHtml, initials, timeAgo, toast } from './utils.js';
 import { loadEventPreviewsInto } from './quick-rsvp.js';
 
-const DEMO_POSTS = [
-  { id: 'demo-post-1', authorName: 'Aarav Sharma', branch: 'CSE 3rd Year', text: 'Anyone forming teams for the upcoming inter-college hackathon? We need a frontend dev and designer!', likes: 16, hearts: 5, fires: 3, comments: 8, createdAt: new Date(Date.now() - 3600000 * 2) },
-  { id: 'demo-post-2', authorName: 'Priya Patel', branch: 'ECE 2nd Year', text: 'Library 2nd floor silent study room is now open until 10 PM throughout exam week.', likes: 26, hearts: 11, fires: 5, comments: 5, createdAt: new Date(Date.now() - 3600000 * 5) },
-  { id: 'demo-post-3', authorName: 'Campus Placement Prep', branch: 'Career Cell', text: 'Mock technical interview sessions starting this Saturday. Register through the Groups tab.', likes: 38, hearts: 16, fires: 11, comments: 14, createdAt: new Date(Date.now() - 3600000 * 12) }
-];
-
 function postCard(p){
   return `<article class="card post-card compact-post">
     <div class="post-head">
@@ -45,14 +39,14 @@ export async function load(){
     try{
       posts=await getLatestPosts(3);
     }catch(e){
-      posts=DEMO_POSTS;
+      console.warn('Home posts load error:', e);
+      posts=[];
     }
   }
-  if(!posts.length) posts=DEMO_POSTS;
 
   const trending=posts.length
     ? `<div class="stack">${posts.map(postCard).join('')}</div>`
-    : `<div class="card empty"><i data-lucide="pen-line"></i><h3>No posts yet</h3><p class="muted">Be the first to share something with your campus.</p></div>`;
+    : `<div class="card empty"><i data-lucide="pen-line"></i><h3>No posts yet</h3><p class="muted">Be the first to share something with your campus.</p><a class="btn primary sm" href="feed.html?compose=1" style="margin-top:12px">Create post</a></div>`;
 
   let issues = [];
   try {

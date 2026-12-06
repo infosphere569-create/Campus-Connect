@@ -4,71 +4,10 @@ import { toggleEventInterest } from './interactions.js';
 import { isEventInterested } from './data-layer.js';
 import { $, $$, escapeHtml, formatDateTime, toast } from './utils.js';
 
-const STORAGE_KEY = 'cc-quick-rsvps';
 let delegationBound = false;
 
-export const DEMO_EVENTS = [
-  {
-    id: 'demo-ev-1',
-    title: 'Campus Hacknight 2026',
-    organizer: 'Campus Coders',
-    venue: 'Main Lab Block B',
-    date: new Date(Date.now() + 86400000 * 2),
-    interestedCount: 78,
-    status: 'approved'
-  },
-  {
-    id: 'demo-ev-2',
-    title: 'Placement Talk: Tech Career Roadmap',
-    organizer: 'Placement Cell',
-    venue: 'Auditorium A',
-    date: new Date(Date.now() + 86400000 * 5),
-    interestedCount: 145,
-    status: 'approved'
-  },
-  {
-    id: 'demo-ev-3',
-    title: 'Annual Cultural Fest Auditions',
-    organizer: 'Music & Arts Society',
-    venue: 'Open Amphitheatre',
-    date: new Date(Date.now() + 86400000 * 9),
-    interestedCount: 92,
-    status: 'approved'
-  }
-];
-
-export function getLocalRsvpMap() {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    const parsed = raw ? JSON.parse(raw) : {};
-    return parsed && typeof parsed === 'object' ? parsed : {};
-  } catch {
-    return {};
-  }
-}
-
-export function setLocalRsvp(eventId, joined, count) {
-  try {
-    const map = getLocalRsvpMap();
-    map[eventId] = {
-      joined: Boolean(joined),
-      count: Math.max(0, Number(count) || 0),
-      updatedAt: Date.now()
-    };
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(map));
-  } catch {
-    // Ignore storage quota errors cleanly
-  }
-}
-
 function isLiveFirestoreEvent(eventId) {
-  return Boolean(
-    db &&
-    auth?.currentUser?.uid &&
-    eventId &&
-    !String(eventId).startsWith('demo') &&
-    !String(eventId).startsWith('preview-')
-  );
+  return Boolean(db && auth?.currentUser?.uid && eventId);
 }
 
 function getButtonCount(btn) {
@@ -104,24 +43,16 @@ export async function hydrateQuickRsvpButtons(root = document) {
   const buttons = [...scope.querySelectorAll('[data-quick-rsvp]')];
   if (!buttons.length) return;
 
-  const localMap = getLocalRsvpMap();
   const seenIds = new Set();
 
   for (const btn of buttons) {
     const eventId = btn.dataset.quickRsvp;
     if (!eventId) continue;
     const baseCount = Math.max(0, Number(btn.dataset.baseCount || getButtonCount(btn)) || 0);
-    const localEntry = localMap[eventId];
-    if (localEntry && typeof localEntry.joined === 'boolean') {
-      const nextCount = typeof localEntry.count === 'number' ? localEntry.count : baseCount + (localEntry.joined ? 1 : 0);
-      applyQuickRsvpButtonState(btn, localEntry.joined, nextCount);
-    } else {
-      applyQuickRsvpButtonState(btn, btn.classList.contains('is-joined'), baseCount);
-    }
+    applyQuickRsvpButtonState(btn, btn.classList.contains('is-joined'), baseCount);
     seenIds.add(eventId);
   }
 
-  // Upgrade with authoritative Firestore state for real signed-in users & live events
   await Promise.all([...seenIds].map(async (eventId) => {
     if (!isLiveFirestoreEvent(eventId)) return;
     try {
@@ -132,7 +63,7 @@ export async function hydrateQuickRsvpButtons(root = document) {
         applyQuickRsvpButtonState(btn, joined, baseCount);
       });
     } catch {
-      // Keep current rendered fallback state if network is temporarily unavailable
+      // Leave rendered state unchanged if check fails
     }
   }));
 }
@@ -152,70 +83,62 @@ export function initQuickRsvp() {
     const eventId = btn.dataset.quickRsvp;
     if (!eventId) return;
 
+    if (!db || !auth?.currentUser?.uid) {
+      toast('Please sign in to RSVP for events.', 'error');
+      return;
+    }
+
     const title = btn.dataset.rsvpTitle || 'this event';
     const wasJoined = btn.classList.contains('is-joined');
     const prevCount = getButtonCount(btn);
     const nextJoined = !wasJoined;
     const nextCount = Math.max(0, prevCount + (nextJoined ? 1 : -1));
 
-    // Optimistic update immediately (< 16ms) across all matching cards
     btn.dataset.busy = '1';
     btn.classList.add('is-busy');
     syncAllButtonsForEvent(eventId, nextJoined, nextCount);
-    setLocalRsvp(eventId, nextJoined, nextCount);
 
-    toast(
-      nextJoined ? `RSVP confirmed for ${title}!` : `RSVP cancelled for ${title}`,
-      nextJoined ? 'success' : 'info'
-    );
-
-    if (isLiveFirestoreEvent(eventId)) {
-      try {
-        const serverJoined = await toggleEventInterest(eventId);
-        // If server state disagrees with optimistic toggle, align cleanly
-        if (serverJoined !== nextJoined) {
-          const correctedCount = Math.max(0, prevCount + (serverJoined === wasJoined ? 0 : (serverJoined ? 1 : -1)));
-          syncAllButtonsForEvent(eventId, serverJoined, correctedCount);
-          setLocalRsvp(eventId, serverJoined, correctedCount);
-        }
-      } catch (err) {
-        // Rollback optimistic update on failure
-        syncAllButtonsForEvent(eventId, wasJoined, prevCount);
-        setLocalRsvp(eventId, wasJoined, prevCount);
-        toast(err?.message || 'Could not update RSVP. Please try again.', 'error');
+    let finalJoined = nextJoined;
+    let finalCount = nextCount;
+    try {
+      const serverJoined = await toggleEventInterest(eventId);
+      finalJoined = serverJoined;
+      if (serverJoined !== nextJoined) {
+        finalCount = Math.max(0, prevCount + (serverJoined === wasJoined ? 0 : (serverJoined ? 1 : -1)));
+        syncAllButtonsForEvent(eventId, serverJoined, finalCount);
       }
+      toast(
+        finalJoined ? `RSVP confirmed for ${title}!` : `RSVP cancelled for ${title}`,
+        finalJoined ? 'success' : 'info'
+      );
+      window.dispatchEvent(new CustomEvent('cc:rsvp-changed', {
+        detail: { eventId, joined: finalJoined, count: finalCount }
+      }));
+    } catch (err) {
+      syncAllButtonsForEvent(eventId, wasJoined, prevCount);
+      toast(err?.message || 'Could not update RSVP. Please try again.', 'error');
+    } finally {
+      btn.dataset.busy = '0';
+      btn.classList.remove('is-busy');
     }
-
-    btn.dataset.busy = '0';
-    btn.classList.remove('is-busy');
-
-    window.dispatchEvent(new CustomEvent('cc:rsvp-changed', {
-      detail: { eventId, joined: nextJoined, count: nextCount }
-    }));
   });
 }
 
 export async function fetchUpcomingEventPreviews(limitCount = 3) {
-  let items = [];
-  if (db) {
-    try {
-      const snap = await getDocs(
-        query(
-          collection(db, 'events'),
-          where('status', '==', 'approved'),
-          orderBy('date', 'asc'),
-          limit(limitCount)
-        )
-      );
-      items = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-    } catch {
-      items = [];
-    }
+  if (!db) return [];
+  try {
+    const snap = await getDocs(
+      query(
+        collection(db, 'events'),
+        where('status', '==', 'approved'),
+        orderBy('date', 'asc'),
+        limit(limitCount)
+      )
+    );
+    return snap.docs.map(d => ({ id: d.id, ...d.data() }));
+  } catch {
+    return [];
   }
-  if (!items.length) {
-    items = DEMO_EVENTS.slice(0, limitCount);
-  }
-  return items;
 }
 
 export function renderEventPreviewCard(ev) {
@@ -224,9 +147,6 @@ export function renderEventPreviewCard(ev) {
   const monthLabel = validDate ? d.toLocaleString(undefined, { month: 'short' }).toUpperCase() : 'SOON';
   const dayLabel = validDate ? String(d.getDate()) : '—';
   const baseCount = Math.max(0, Number(ev.interestedCount ?? ev.rsvpCount ?? 0) || 0);
-  const localEntry = getLocalRsvpMap()[ev.id];
-  const initialJoined = localEntry ? Boolean(localEntry.joined) : false;
-  const initialCount = localEntry && typeof localEntry.count === 'number' ? localEntry.count : baseCount;
   const title = ev.title || 'Untitled event';
   const venue = ev.venue || 'Campus';
   const organizer = ev.organizer || 'Campus event';
@@ -247,15 +167,15 @@ export function renderEventPreviewCard(ev) {
       <span class="small muted event-preview-org">${escapeHtml(organizer)}</span>
       <button
         type="button"
-        class="quick-rsvp-badge ${initialJoined ? 'is-joined' : ''}"
+        class="quick-rsvp-badge"
         data-quick-rsvp="${escapeHtml(ev.id)}"
         data-rsvp-title="${escapeHtml(title)}"
         data-base-count="${baseCount}"
-        aria-pressed="${initialJoined ? 'true' : 'false'}"
-        title="${initialJoined ? 'Click to cancel RSVP' : 'Register / RSVP in one click'}">
-        <i data-lucide="${initialJoined ? 'check' : 'calendar-plus'}"></i>
-        <span class="rsvp-label">${initialJoined ? 'Going' : 'Quick RSVP'}</span>
-        <span class="rsvp-count">${initialCount}</span>
+        aria-pressed="false"
+        title="Register / RSVP in one click">
+        <i data-lucide="calendar-plus"></i>
+        <span class="rsvp-label">Quick RSVP</span>
+        <span class="rsvp-count">${baseCount}</span>
       </button>
     </div>
   </article>`;
@@ -269,9 +189,6 @@ export function renderMobileFeaturedEvent(ev) {
     ? `${d.toLocaleString(undefined, { month: 'short' }).toUpperCase()} ${d.getDate()}`
     : 'UPCOMING';
   const baseCount = Math.max(0, Number(ev.interestedCount ?? ev.rsvpCount ?? 0) || 0);
-  const localEntry = getLocalRsvpMap()[ev.id];
-  const initialJoined = localEntry ? Boolean(localEntry.joined) : false;
-  const initialCount = localEntry && typeof localEntry.count === 'number' ? localEntry.count : baseCount;
   const title = ev.title || 'Untitled event';
 
   return `<div class="card feed-event-spotlight" data-preview-event-id="${escapeHtml(ev.id)}">
@@ -283,14 +200,14 @@ export function renderMobileFeaturedEvent(ev) {
     <div class="feed-event-spotlight-action">
       <button
         type="button"
-        class="quick-rsvp-badge ${initialJoined ? 'is-joined' : ''}"
+        class="quick-rsvp-badge"
         data-quick-rsvp="${escapeHtml(ev.id)}"
         data-rsvp-title="${escapeHtml(title)}"
         data-base-count="${baseCount}"
-        aria-pressed="${initialJoined ? 'true' : 'false'}">
-        <i data-lucide="${initialJoined ? 'check' : 'calendar-plus'}"></i>
-        <span class="rsvp-label">${initialJoined ? 'Going' : 'Quick RSVP'}</span>
-        <span class="rsvp-count">${initialCount}</span>
+        aria-pressed="false">
+        <i data-lucide="calendar-plus"></i>
+        <span class="rsvp-label">Quick RSVP</span>
+        <span class="rsvp-count">${baseCount}</span>
       </button>
     </div>
   </div>`;
@@ -307,7 +224,7 @@ export async function loadEventPreviewsInto({ listSelector, mobileSelector, limi
   if (listEl) {
     listEl.innerHTML = items.length
       ? items.map(renderEventPreviewCard).join('')
-      : '<div class="small muted">No upcoming events right now.</div>';
+      : '<div class="small muted">No upcoming events right now. <a href="events.html">Propose an event</a></div>';
     window.lucide?.createIcons({ root: listEl });
     hydrateQuickRsvpButtons(listEl);
   }

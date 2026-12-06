@@ -5,14 +5,6 @@ import {subscribeAuth,requireAuth,currentUser} from './auth.js';
 import {getNotifications,markNotificationRead} from './services.js';
 import { $, escapeHtml, timeAgo, toast } from './utils.js';
 
-const DEMO_NOTIFICATIONS = [
-  { id: 'notif-1', type: 'system', title: 'Welcome to Campus Connect One', body: 'Discover groups, join discussions and raise campus issues with full privacy.', createdAt: new Date(Date.now() - 3600000 * 2), read: false },
-  { id: 'notif-2', type: 'group', title: 'New event in Campus Coders', body: 'Campus Hacknight 2026 has been scheduled for this weekend.', targetId: 'demo-grp-coders', createdAt: new Date(Date.now() - 3600000 * 6), read: false },
-  { id: 'notif-3', type: 'issue', title: 'Campus Issue Update', body: 'Your raised issue regarding Library Wi-Fi has received 60+ student supports.', createdAt: new Date(Date.now() - 3600000 * 12), read: true }
-];
-
-let localNotifs = [...DEMO_NOTIFICATIONS];
-
 function icon(type){
   return {like:'heart',comment:'message-circle',group:'users-round',event:'calendar-days',issue:'circle-alert',system:'bell'}[type]||'bell';
 }
@@ -22,15 +14,26 @@ export async function load(){
   const box = $('#notificationList');
   if(!box) return;
 
-  let items = [];
-  if(db && currentUser?.uid){
-    try{
-      items = await getNotifications(currentUser.uid);
-    }catch(e){
-      items = localNotifs;
-    }
+  if(!db || !currentUser?.uid){
+    box.innerHTML = '<div class="card empty"><i data-lucide="bell"></i><h3>All caught up</h3><p class="muted">You have no notifications right now.</p></div>';
+    window.lucide?.createIcons();
+    return;
   }
-  if(!items.length) items = localNotifs;
+
+  let items = [];
+  try{
+    items = await getNotifications(currentUser.uid);
+  }catch(e){
+    box.innerHTML = '<div class="card empty"><i data-lucide="alert-triangle"></i><h3>Could not load notifications</h3><p class="muted">Please check your connection and try again.</p><button class="btn sm primary" id="retryNotifsBtn" type="button">Retry</button></div>';
+    window.lucide?.createIcons();
+    return;
+  }
+
+  if(!items.length){
+    box.innerHTML = '<div class="card empty"><i data-lucide="bell"></i><h3>All caught up</h3><p class="muted">New activity from your communities and campus will appear here.</p></div>';
+    window.lucide?.createIcons();
+    return;
+  }
 
   box.innerHTML = items.map(n => `<button class="notification-item ${n.read?'read':''}" data-notification="${escapeHtml(n.id)}" data-type="${escapeHtml(n.type||'')}" data-target="${escapeHtml(n.targetId||'')}">
     <span class="notif-icon"><i data-lucide="${icon(n.type)}"></i></span>
@@ -45,19 +48,19 @@ export async function load(){
 }
 
 document.addEventListener('click', async e => {
+  if(e.target.closest('#retryNotifsBtn')){ load(); return; }
   const n = e.target.closest('[data-notification]');
   if(!n) return;
   const id = n.dataset.notification;
   n.classList.add('read');
   n.querySelector('.unread-dot')?.remove();
 
-  if(db && currentUser?.uid && !id.startsWith('notif-')){
+  if(db && currentUser?.uid && id){
     try{
       await markNotificationRead(currentUser.uid, id);
-    }catch(err){}
-  } else {
-    const item = localNotifs.find(x => x.id === id);
-    if(item) item.read = true;
+    }catch(err){
+      toast(err.message || 'Could not mark notification read.', 'error');
+    }
   }
 
   // Optional navigation to target

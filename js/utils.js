@@ -61,24 +61,19 @@ export function showModal(title,content,options={}){
 export function getQuery(name){return new URLSearchParams(location.search).get(name)}
 export function setPageMeta(title,description='Campus Connect One — Your Campus. Your Community.'){document.title=title;const m=document.querySelector('meta[name="description"]');if(m)m.content=description}
 
-export function isDemo() {
-  return sessionStorage.getItem('cc-demo') === '1' || localStorage.getItem('cc-demo') === '1';
-}
-
-export function demoProfile() {
-  return {
-    uid: 'demo-user',
-    displayName: 'Ayush Kumar',
-    email: 'ayush@campusconnect.edu',
-    college: 'Campus Connect One Institute of Technology',
-    course: 'B.Tech',
-    branch: 'Computer Science & Engineering',
-    year: '3rd Year',
-    bio: 'Tech enthusiast, code lover & student community lead.',
-    role: 'student',
-    photoURL: '',
-    createdAt: new Date().toISOString()
-  };
+export function renderServiceUnavailable(title = 'Service unavailable', message = 'The platform service is temporarily unavailable. Please try again shortly.') {
+  if (typeof document === 'undefined') return;
+  const target = document.querySelector('[data-app-main]') || document.querySelector('main') || document.body;
+  if (!target) return;
+  target.innerHTML = `<section class="container" style="min-height:70vh;display:grid;place-items:center;padding:32px 16px">
+    <div class="card empty" style="max-width:440px;width:100%;text-align:center">
+      <i data-lucide="wifi-off"></i>
+      <h1 style="font-size:1.35rem;margin:8px 0 6px">${escapeHtml(title)}</h1>
+      <p class="muted" style="margin-bottom:16px">${escapeHtml(message)}</p>
+      <button type="button" class="btn primary sm" onclick="location.reload()"><i data-lucide="refresh-cw"></i>Retry</button>
+    </div>
+  </section>`;
+  window.lucide?.createIcons({ root: target });
 }
 
 export function normalizeInstitutionKey(name = '') {

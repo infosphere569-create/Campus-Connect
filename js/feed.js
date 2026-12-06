@@ -4,7 +4,7 @@ import {doc,getDoc,updateDoc,deleteDoc,increment,serverTimestamp} from 'https://
 import {subscribeAuth,requireAuth,currentProfile,currentUser} from './auth.js';
 import {getLatestPosts,createPost,FEED_REACTIONS,getUserPostReactions,togglePostReaction,getPostComments,addComment,editComment,deleteComment,toggleSave,toggleRepost,uploadImage} from './services.js';
 import {paginatePosts} from './content-actions.js';
-import { $, $$, escapeHtml, linkifyHtml, initials, timeAgo, toast, showModal, isDemo, getQuery, isSameInstitution } from './utils.js';
+import { $, $$, escapeHtml, linkifyHtml, initials, timeAgo, toast, showModal, getQuery, isSameInstitution } from './utils.js';
 import {observeLazyImages} from './performance.js';
 import {rankPosts} from './algorithm.js';
 import {loadEventPreviewsInto} from './quick-rsvp.js';
@@ -14,70 +14,6 @@ let allFetchedPosts = [];
 let activeTab = 'For You';
 let feedCursor = null, feedLoading = false, feedExhausted = false;
 
-const FALLBACK_POSTS = [
-  {
-    id: 'demo-post-1',
-    authorName: 'Aarav Sharma',
-    authorId: 'demo-aarav',
-    branch: 'CSE',
-    college: 'NITRA Technical Campus',
-    text: 'Building a student team for the National Smart India Hackathon! We need someone proficient with React / Node.js and UI/UX design. Drop a comment if interested!',
-    likes: 24,
-    hearts: 9,
-    fires: 5,
-    comments: 12,
-    reposts: 4,
-    shares: 6,
-    saves: 9,
-    createdAt: new Date(Date.now() - 3600000 * 2)
-  },
-  {
-    id: 'demo-post-2',
-    authorName: 'Sneha Verma',
-    authorId: 'demo-sneha',
-    branch: 'ECE',
-    college: 'NITRA Technical Campus',
-    text: 'Reminder: The Central Library silent reading room is extending its hours until 10 PM starting this Monday for mid-term preparations.',
-    likes: 34,
-    hearts: 14,
-    fires: 6,
-    comments: 7,
-    reposts: 2,
-    shares: 8,
-    saves: 15,
-    createdAt: new Date(Date.now() - 3600000 * 5)
-  },
-  {
-    id: 'demo-post-3',
-    authorName: 'Campus Placement Cell',
-    authorId: 'official-placement',
-    role: 'platformAdmin',
-    branch: 'Career Development',
-    college: 'NITRA Technical Campus',
-    text: 'Upcoming campus drive: Tech Mahindra and TCS aptitude screening registrations close tonight at 11:59 PM. Make sure your resume is updated in your profile!',
-    likes: 48,
-    hearts: 22,
-    fires: 19,
-    comments: 26,
-    reposts: 19,
-    shares: 32,
-    saves: 44,
-    createdAt: new Date(Date.now() - 3600000 * 8)
-  }
-];
-
-function reactionStorageKey(){
-  return `cc-feed-reactions-${currentUser?.uid || 'guest'}`;
-}
-function loadLocalReactions(){
-  try {
-    const raw = localStorage.getItem(reactionStorageKey());
-    return raw ? JSON.parse(raw) : {};
-  } catch { return {}; }
-}
-function saveLocalReactions(map){
-  try { localStorage.setItem(reactionStorageKey(), JSON.stringify(map)); } catch {}
-}
 function getReactionCount(p, type){
   if(type === 'like') return Math.max(0, Number(p.likes ?? p.reactions?.like ?? 0));
   if(type === 'heart') return Math.max(0, Number(p.hearts ?? p.reactions?.heart ?? 0));
@@ -94,23 +30,12 @@ function totalReactions(p){
   return getReactionCount(p, 'like') + getReactionCount(p, 'heart') + getReactionCount(p, 'fire');
 }
 async function hydrateUserReactions(items){
-  const localMap = loadLocalReactions();
   let remoteMap = new Map();
-  if(db && currentUser?.uid && !isDemo()){
+  if(db && currentUser?.uid){
     remoteMap = await getUserPostReactions(currentUser.uid);
   }
   for(const p of items){
-    const active = new Set(remoteMap.get(p.id) || []);
-    const localTypes = Array.isArray(localMap[p.id]) ? localMap[p.id] : [];
-    for(const t of localTypes){
-      if(!active.has(t)){
-        active.add(t);
-        if(p.id.startsWith('demo') || p.id.startsWith('local')){
-          setReactionCount(p, t, getReactionCount(p, t) + 1);
-        }
-      }
-    }
-    p._reactions = active;
+    p._reactions = new Set(remoteMap.get(p.id) || []);
   }
 }
 
@@ -155,8 +80,8 @@ function postTemplate(p){
   </article>`;
 }
 
-function emptyState(icon,title,body){
-  return `<div class="card empty" id="feedEmpty"><i data-lucide="${icon}"></i><h3>${title}</h3><p class="muted">${body}</p></div>`;
+function emptyState(icon,title,body,ctaHtml=''){
+  return `<div class="card empty" id="feedEmpty"><i data-lucide="${icon}"></i><h3>${escapeHtml(title)}</h3><p class="muted">${escapeHtml(body)}</p>${ctaHtml}</div>`;
 }
 
 function renderActivePosts(){
@@ -166,7 +91,6 @@ function renderActivePosts(){
   let filtered = [...allFetchedPosts];
   if (activeTab === 'Following') {
     filtered = filtered.filter(p => isSameInstitution(p.college, profile?.college) || p.authorId === currentUser?.uid || p.role === 'platformAdmin');
-    if (!filtered.length) filtered = allFetchedPosts.slice(0, 5);
   } else if (activeTab === 'Latest') {
     filtered.sort((a,b) => (b.createdAt?.toMillis?.() || new Date(b.createdAt).getTime() || 0) - (a.createdAt?.toMillis?.() || new Date(a.createdAt).getTime() || 0));
   } else {
@@ -175,7 +99,12 @@ function renderActivePosts(){
   }
 
   if (!filtered.length) {
-    box.innerHTML = emptyState('pen-line', 'No posts yet', 'Be the first to share an update, question or idea with your campus.');
+    box.innerHTML = emptyState(
+      'pen-line',
+      'No posts yet',
+      'Be the first to share an update, question or idea with your campus.',
+      '<button type="button" class="btn primary sm" style="margin-top:12px" data-create-post><i data-lucide="pen-line"></i>Create post</button>'
+    );
   } else {
     box.innerHTML = filtered.map(postTemplate).join('');
   }
@@ -197,12 +126,13 @@ async function loadPosts(){
   if(loadMoreBtn){ loadMoreBtn.disabled = false; loadMoreBtn.textContent = 'Load more'; loadMoreBtn.hidden = false; }
 
   let items = [];
+  let loadError = null;
   const timeoutId = setTimeout(() => {
     if (!allFetchedPosts.length && box) {
        box.innerHTML = `<div class="card empty">
          <i data-lucide="clock"></i>
          <h3>Taking longer than usual…</h3>
-         <p class="muted">The campus network might be slow. You can try refreshing or use demo mode.</p>
+         <p class="muted">The campus network might be slow. Try refreshing to reload the feed.</p>
          <button class="btn sm primary" style="margin-top:12px" onclick="location.reload()">Refresh Feed</button>
        </div>`;
        window.lucide?.createIcons();
@@ -217,19 +147,37 @@ async function loadPosts(){
       items = page.items;
     } catch(e) {
       console.warn('Feed load error:', e);
-      items = FALLBACK_POSTS;
+      loadError = e;
     }
+  } else {
+    loadError = new Error('Service unavailable.');
   }
   clearTimeout(timeoutId);
-  if (!items.length) {
-    items = FALLBACK_POSTS.map(p => ({ ...p }));
+
+  if (loadError) {
+    allFetchedPosts = [];
+    if (box) {
+      box.innerHTML = `<div class="card empty">
+        <i data-lucide="wifi-off"></i>
+        <h3>Could not load feed</h3>
+        <p class="muted">${escapeHtml(loadError.message || 'Check your connection and try again.')}</p>
+        <button type="button" class="btn sm primary" id="retryFeedBtn" style="margin-top:12px"><i data-lucide="refresh-cw"></i>Retry</button>
+      </div>`;
+      window.lucide?.createIcons({ root: box });
+      document.getElementById('retryFeedBtn')?.addEventListener('click', () => loadPosts());
+    }
+    if (loadMoreBtn) loadMoreBtn.hidden = true;
+    return;
   }
 
   await hydrateUserReactions(items);
   allFetchedPosts = items;
   renderActivePosts();
 
-  if(loadMoreBtn && feedExhausted){ loadMoreBtn.textContent = 'No more posts'; loadMoreBtn.disabled = true; }
+  if(loadMoreBtn){
+    loadMoreBtn.hidden = items.length === 0;
+    if(feedExhausted){ loadMoreBtn.textContent = 'No more posts'; loadMoreBtn.disabled = true; }
+  }
 
   // Deep link post check
   const targetPostId = getQuery('post');
@@ -288,45 +236,20 @@ function composer(){
     submitBtn.disabled = true;
 
     try {
+      if (!db || !currentUser?.uid) {
+        throw new Error('Service unavailable.');
+      }
       let imageURL = '';
       if(file){
         try {
           $('#uploadStatus').textContent = 'Uploading image… 0%';
-          imageURL = await uploadImage(file, `posts/${currentUser?.uid||'demo'}/${Date.now()}-${file.name.replace(/[^a-zA-Z0-9._-]/g,'_')}`, pct => {
+          imageURL = await uploadImage(file, `posts/${currentUser.uid}/${Date.now()}-${file.name.replace(/[^a-zA-Z0-9._-]/g,'_')}`, pct => {
             $('#uploadStatus').textContent = `Uploading image… ${pct}%`;
           });
           $('#uploadStatus').innerHTML = `<span style="color:var(--success)">\u2713 Uploaded</span>`;
         } catch(uploadErr) {
-          console.warn('Image upload fallback:', uploadErr);
-          // if upload fails, still allow the post text to go through
+          console.warn('Image upload failed:', uploadErr);
         }
-      }
-
-      if(!db || isDemo()){
-        const newLocalPost = {
-          id: `local-${Date.now()}`,
-          text,
-          imageURL,
-          authorId: currentUser?.uid || 'demo-user',
-          authorName: profile?.displayName || 'Campus Student',
-          photoURL: profile?.photoURL || '',
-          branch: profile?.branch || 'Student',
-          college: profile?.college || 'Campus',
-          likes: 0,
-          hearts: 0,
-          fires: 0,
-          comments: 0,
-          reposts: 0,
-          shares: 0,
-          saves: 0,
-          _reactions: new Set(),
-          createdAt: new Date()
-        };
-        allFetchedPosts.unshift(newLocalPost);
-        document.querySelector('.modal-backdrop')?.remove();
-        toast('Post published!');
-        renderActivePosts();
-        return;
       }
 
       await createPost({
@@ -386,20 +309,16 @@ function renderCommentTree(comments){
   return html;
 }
 
-const LOCAL_COMMENTS = new Map();
-
 async function openComments(postId){
   let commentList = [], loadFailed = false;
-  if(db && !postId.startsWith('demo') && !postId.startsWith('local')){
+  if(db){
     try {
       commentList = await getPostComments(postId);
     } catch(e) {
       loadFailed = true;
     }
   } else {
-    commentList = LOCAL_COMMENTS.get(postId) || [
-      { id: 'c-1', authorName: 'Kavita Roy', text: 'Great point! Let us connect on this.', createdAt: new Date(Date.now() - 3600000) }
-    ];
+    loadFailed = true;
   }
 
   const body = loadFailed
@@ -448,7 +367,7 @@ async function openComments(postId){
         const newText = ev.currentTarget.querySelector('textarea').value.trim();
         if(!newText) return;
         try {
-          if (db && !postId.startsWith('demo')) await editComment(postId, commentId, newText);
+          await editComment(postId, commentId, newText);
           row.dataset.raw = newText;
           textBody.innerHTML = linkifyHtml(newText);
           toast('Comment updated');
@@ -463,7 +382,7 @@ async function openComments(postId){
       if(!confirm('Delete this comment?')) return;
       const commentId = delBtn.closest('[data-comment-id]').dataset.commentId;
       try {
-        if (db && !postId.startsWith('demo')) await deleteComment(postId, commentId);
+        await deleteComment(postId, commentId);
         toast('Comment deleted');
         document.querySelector('.modal-backdrop')?.remove();
         await loadPosts();
@@ -489,27 +408,12 @@ async function openComments(postId){
     if(btn) btn.disabled = true;
 
     try {
-      if(!db || postId.startsWith('demo') || postId.startsWith('local')){
-        const currentList = LOCAL_COMMENTS.get(postId) || [];
-        currentList.push({
-          id: `local-c-${Date.now()}`,
-          authorName: profile?.displayName || 'Campus Student',
-          authorId: currentUser?.uid || 'demo-user',
-          text: textVal,
-          parentId: replyTo || null,
-          createdAt: new Date()
-        });
-        LOCAL_COMMENTS.set(postId, currentList);
-        toast(replyTo ? 'Reply added' : 'Comment added');
-        document.querySelector('.modal-backdrop')?.remove();
-        openComments(postId);
-        return;
-      }
+      if(!db || !currentUser?.uid) throw new Error('Service unavailable.');
 
       await addComment(postId, {
         authorId: currentUser.uid,
-        authorName: profile.displayName,
-        photoURL: profile.photoURL||'',
+        authorName: profile?.displayName || 'Student',
+        photoURL: profile?.photoURL||'',
         parentId: replyTo || null,
         text: textVal
       });
@@ -525,7 +429,7 @@ async function openComments(postId){
 
 async function moreMenu(post){
   const id = post.dataset.postId;
-  const isMine = (post.dataset.authorId && currentUser && post.dataset.authorId === currentUser.uid) || id.startsWith('local');
+  const isMine = Boolean(post.dataset.authorId && currentUser && post.dataset.authorId === currentUser.uid);
   showModal('Post actions', `<div class="stack">
     <a class="btn" href="report.html?type=post&targetId=${encodeURIComponent(id)}"><i data-lucide="flag"></i>Report post</a>
     ${isMine ? `<button class="btn" id="editPost"><i data-lucide="pencil"></i>Edit post</button><button class="btn danger" id="deletePost"><i data-lucide="trash-2"></i>Delete post</button>` : ''}
@@ -535,9 +439,8 @@ async function moreMenu(post){
   $('#deletePost')?.addEventListener('click', async () => {
     if(!confirm('Delete this post? This cannot be undone.')) return;
     try {
-      if (db && !id.startsWith('local')) {
-        await deleteDoc(doc(db, 'posts', id));
-      }
+      if (!db) throw new Error('Service unavailable.');
+      await deleteDoc(doc(db, 'posts', id));
       allFetchedPosts = allFetchedPosts.filter(x => x.id !== id);
       document.querySelector('.modal-backdrop')?.remove();
       toast('Post deleted');
@@ -564,9 +467,8 @@ async function moreMenu(post){
       const btn = ev.currentTarget.querySelector('button[type="submit"]');
       btn.disabled = true;
       try {
-        if (db && !id.startsWith('local')) {
-          await updateDoc(doc(db,'posts',id), { text, searchText: text.toLowerCase(), edited: true, updatedAt: serverTimestamp() });
-        }
+        if (!db) throw new Error('Service unavailable.');
+        await updateDoc(doc(db,'posts',id), { text, searchText: text.toLowerCase(), edited: true, updatedAt: serverTimestamp() });
         const item = allFetchedPosts.find(x => x.id === id);
         if (item) { item.text = text; }
         document.querySelector('.modal-backdrop')?.remove();
@@ -629,6 +531,11 @@ document.addEventListener('click', async e => {
       }
     };
 
+    if(!db || !currentUser?.uid){
+      toast('Please sign in to react.', 'error');
+      return;
+    }
+
     applyUi(nextActive, nextCount);
     if(nextActive){
       btn.classList.remove('is-popping');
@@ -636,35 +543,20 @@ document.addEventListener('click', async e => {
       btn.classList.add('is-popping');
     }
 
-    const persistLocal = (active) => {
-      const map = loadLocalReactions();
-      const set = new Set(Array.isArray(map[id]) ? map[id] : []);
-      if(active) set.add(type);
-      else set.delete(type);
-      if(set.size) map[id] = [...set];
-      else delete map[id];
-      saveLocalReactions(map);
-    };
-
-    persistLocal(nextActive);
-
-    if (db && !id.startsWith('demo') && !id.startsWith('local')) {
-      togglePostReaction(id, currentUser.uid, type).catch(err => {
-        if (err?.code === 'permission-denied' || /permission|insufficient/i.test(err?.message || '')) {
-          console.warn('Reaction persisted locally (Firestore rules update needed for global sync):', err.message);
-          return;
-        }
-        persistLocal(wasActive);
-        applyUi(wasActive, prevCount);
-        toast(err.message || 'Could not save reaction.', 'error');
-      });
-    }
+    togglePostReaction(id, currentUser.uid, type).catch(err => {
+      applyUi(wasActive, prevCount);
+      toast(err?.message || 'Could not save reaction.', 'error');
+    });
     return;
   }
 
   if(e.target.closest('[data-comment]')) return openComments(id);
 
   if(e.target.closest('[data-repost]')){
+    if(!db || !currentUser?.uid){
+      toast('Please sign in to repost.', 'error');
+      return;
+    }
     const btn = e.target.closest('[data-repost]');
     const span = btn.querySelector('span');
     const n = Number(span.textContent||0);
@@ -673,34 +565,40 @@ document.addEventListener('click', async e => {
 
     btn.classList.toggle('active', nextActive);
     span.textContent = String(Math.max(0, n + (nextActive ? 1 : -1)));
-    toast(nextActive ? 'Reposted to your profile' : 'Repost removed');
 
-    if (db && !id.startsWith('demo') && !id.startsWith('local')) {
-      toggleRepost(id, currentUser.uid, profile?.displayName).catch(err => {
+    toggleRepost(id, currentUser.uid, profile?.displayName)
+      .then(() => {
+        toast(nextActive ? 'Reposted to your profile' : 'Repost removed');
+      })
+      .catch(err => {
         btn.classList.toggle('active', wasActive);
         span.textContent = String(n);
-        toast(err.message||'Could not save repost.','error');
+        toast(err?.message||'Could not save repost.','error');
       });
-    }
     return;
   }
 
   if(e.target.closest('[data-save]')){
+    if(!db || !currentUser?.uid){
+      toast('Please sign in to save posts.', 'error');
+      return;
+    }
     const btn = e.target.closest('[data-save]');
     const wasActive = btn.classList.contains('active');
     const nextActive = !wasActive;
     btn.classList.toggle('active', nextActive);
     const sp = btn.querySelector('span');
     if(sp) sp.textContent = nextActive ? 'Saved' : 'Save';
-    toast(nextActive ? 'Post saved' : 'Removed from saved');
 
-    if (db && !id.startsWith('demo') && !id.startsWith('local')) {
-      toggleSave(id, currentUser.uid).catch(err => {
+    toggleSave(id, currentUser.uid)
+      .then(() => {
+        toast(nextActive ? 'Post saved' : 'Removed from saved');
+      })
+      .catch(err => {
         btn.classList.toggle('active', wasActive);
         if(sp) sp.textContent = wasActive ? 'Saved' : 'Save';
-        toast(err.message||'Could not save post.','error');
+        toast(err?.message||'Could not save post.','error');
       });
-    }
     return;
   }
 
@@ -708,7 +606,7 @@ document.addEventListener('click', async e => {
     const url = new URL('feed.html', location.href);
     url.searchParams.set('post', id);
     try {
-      if(db && !id.startsWith('demo') && !id.startsWith('local')) {
+      if(db) {
         updateDoc(doc(db,'posts',id),{shares:increment(1)}).catch(()=>{});
       }
       if(navigator.share) {
